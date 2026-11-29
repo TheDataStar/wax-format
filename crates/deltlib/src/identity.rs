@@ -86,7 +86,7 @@ impl IdentitydLink {
     /// `record_progress` writes, but changes no session, so it keeps the cache
     /// too (it runs on every page read).
     const READS: &'static [&'static str] =
-        &["session", "session_for_partition", "tap_list", "password_allowed", "list_devices", "list_members", "record_progress", "holds", "class_progress"];
+        &["session", "session_for_partition", "tap_list", "password_allowed", "list_devices", "list_members", "list_profiles", "record_progress", "holds", "class_progress"];
 
     pub fn new(socket: impl Into<std::path::PathBuf>) -> Self {
         IdentitydLink { client: deltos_identity::Client::new(socket), cache: Default::default() }

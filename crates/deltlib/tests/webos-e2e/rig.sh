@@ -72,6 +72,7 @@ chmod 666 "$DIR/identityd.sock"  # tests only: on a box a group grants this
 printf 'mode=hotspot\ninterface=wlan0\naddress=10.42.0.1/24\nuplink_interface=eth0\nssid=Class 5a library\npassphrase=rig-passphrase-1\ncountry=GB\nchannel=6\n' > "$DIR/sh/net.conf"
 "$BIN/deltos-net-provision" "$DIR/sh/net/registry.sqlite" "$DIR/sh/net.conf" >/dev/null
 cp "$DIR/packs/"*.wax "$DIR/sh/incoming/" 2>/dev/null || true
+echo "not a pack" > "$DIR/sh/incoming/notes.wax"  # a file named like a pack that is not one
 # a "USB stick": shelld lists only real mount points as drives
 mount -t tmpfs -o size=64m tmpfs "$DIR/sh/drives/usb-stick"
 chown -R nobody "$DIR/sh"

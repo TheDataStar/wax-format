@@ -17,6 +17,9 @@ pub struct Drive {
     pub id: String,
     pub writable: bool,
     pub free_bytes: Option<u64>,
+    /// The backups on the drive's top folder, newest first, by file name and
+    /// size only: nothing in one can be read without its passphrase.
+    pub backups: Vec<deltos_backup::BackupInfo>,
 }
 
 pub struct DrivesDir(pub PathBuf);
@@ -49,6 +52,7 @@ impl DrivesDir {
                 (plain(&id) && m.is_dir() && m.dev() != top.dev()).then(|| Drive {
                     writable: !read_only(&e.path()),
                     free_bytes: crate::addons::free_bytes(&e.path()).ok(),
+                    backups: deltos_backup::list(&e.path()).unwrap_or_default(),
                     id,
                 })
             })

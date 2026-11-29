@@ -60,7 +60,7 @@ One JSON object per line each way. A request is `{"call": "<name>", ...}`; the a
 
 | Caller | Calls |
 |---|---|
-| `deltd` (user `deltos-deltd`) | `session`, `session_for_partition`, `tap_list`, `password_allowed`, `sign_in_password`, `sign_in_card`, `sign_in_device`, `sign_in_tap`, `sign_out`, `sign_out_everywhere`, `issue_card`, `list_devices`, `remove_device`, `create_profile`, `list_members`, `change_password`, `set_password`, `issue_ticket`, `record_progress`, `holds` (does this session's person hold a permission at a scope), `class_progress` (deltd API §6.6: for a class's teacher over a secure session, which of the class's students opened or completed each page asked about, and nothing else) |
+| `deltd` (user `deltos-deltd`) | `session`, `session_for_partition`, `tap_list`, `password_allowed`, `sign_in_password`, `sign_in_card`, `sign_in_device`, `sign_in_tap`, `sign_out`, `sign_out_everywhere`, `issue_card`, `list_devices`, `remove_device`, `create_profile`, `list_members`, `list_profiles` (everyone but the guest, for an admin over a secure session; added 2026-11-29), `change_password`, `set_password`, `issue_ticket`, `record_progress`, `holds` (does this session's person hold a permission at a scope), `class_progress` (deltd API §6.6: for a class's teacher over a secure session, which of the class's students opened or completed each page asked about, and nothing else) |
 | `deltos-shelld` (user `deltos-shelld`, once it exists) | `session`, `has_permission`, `redeem_ticket` only: its second check (privilege boundary §5 step 6) and ticket redemption. It can write nothing. |
 | anyone else | disconnected before a byte is read |
 

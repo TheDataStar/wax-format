@@ -9,23 +9,33 @@
 // first-run wizard wait on their shelld actions (docs/webos.md §7).
 import { h, fill, initials } from "../dom.js";
 import { icon } from "../icons.js";
-import { t, agoText, bytesText, languageName } from "../i18n.js";
+import { t, agoText, bytesText, dateText, languageName } from "../i18n.js";
 import { api, get } from "../api.js";
 import { ctx, loadPacks, openApp, packColour, toast } from "../shell.js";
 import { appIcon } from "../wm.js";
 import { byId } from "../apps.js";
 import { ask, form } from "../ask.js";
+import { showCard } from "./classroom.js";
 
 const SECTIONS = [
   { id: "overview", icon: "home", needs: "admin.console" },
   { id: "library", icon: "book", needs: "content.install", group: "content" },
   { id: "addons", icon: "grid", needs: "apps.manage", group: "content" },
+  { id: "people", icon: "people", needs: "admin.console", group: "box" },
   { id: "network", icon: "wifi", needs: "network.configure", group: "box" },
   { id: "backups", icon: "shield", needs: "backup.manage", group: "care" },
   { id: "activity", icon: "clock", needs: "admin.console", group: "care" },
   { id: "about", icon: "info", needs: null, group: "end" },
 ];
 const enc = encodeURIComponent;
+let lastMade = null;
+// the built-in role bundles (contract §4.2); a composed role shows by its own name
+const ROLES = ["admin", "teacher", "student", "guest"];
+/** `YYYYMMDDTHHMMSSZ`, from a backup's file name, as a date and time here. */
+const madeText = (stamp) => {
+  const m = /^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z$/.exec(stamp || "");
+  return m ? new Date(Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6])).toLocaleString() : stamp;
+};
 
 /** Whether the signed-in person holds a box-wide permission. */
 export const holds = (p, s = ctx.session) => !!s && (s.all_permissions || (s.permissions || []).some((x) => x.permission === p && !x.scope));
@@ -166,13 +176,13 @@ const PAGES = {
     const offered = (sources.packs || []).map((s) => h("div.row",
       h("span.lico", icon("download")),
       h("div.tx", h("b", s.source.split("/").pop()), h("small", [t("admin.from", { where: s.source.split("/")[0] }), bytesText(s.bytes), s.signed ? t("admin.signed") : t("admin.unsigned")].join(" · "))),
-      s.signed
+      !s.archive_uuid
+        ? h("span.pill.warn", { "data-tip": t("admin.notAPack.more") }, t("admin.notAPack"))
+        : s.signed
         ? btn(t("admin.install"), "plus", async () => {
-          const v = await form({ title: t("admin.install.title", { file: s.source.split("/").pop() }), more: t("admin.install.more"),
-            fields: [{ key: "archive_uuid", label: t("admin.packId"), help: t("admin.packId.help") }],
-            check: (x) => (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(x.archive_uuid.trim()) ? "" : t("admin.packId.bad")), ok: t("admin.install") });
-          if (!v) return;
-          try { await change("POST", "/installs", { source: s.source, archive_uuid: v.archive_uuid.trim() }, { working: t("admin.installing") }); toast(t("admin.installed")); redraw(); } catch (e) { failed(e); }
+          const file = s.source.split("/").pop();
+          if (!(await ask({ title: t("admin.install.title", { file }), more: t("admin.install.more"), ok: t("admin.install") }))) return;
+          try { await change("POST", "/installs", { source: s.source, archive_uuid: s.archive_uuid }, { working: t("admin.installing") }); toast(t("admin.installed")); redraw(); } catch (e) { failed(e); }
         }, ".primary")
         : h("span.pill.warn", { "data-tip": t("admin.unsigned.more") }, t("admin.cannotInstall"))));
     return [
@@ -211,6 +221,66 @@ const PAGES = {
       head(t("admin.addons")),
       card(t("admin.addons.installed"), apps.length ? h("div.rows", apps.map(appRow)) : empty("grid", t("admin.addons.none"), t("admin.addons.none.more"))),
       card(t("admin.addons.offered"), bundles.length ? h("div.rows", bundles.map(bundleRow)) : empty("download", t("admin.addons.noneOffered"), t("admin.addons.noneOffered.more"))),
+    ];
+  },
+
+  async people({ redraw }) {
+    const all = (await get("/profiles")).items || [];
+    const roleText = (m) => (m.roles || []).map((g) => t("admin.role." + (ROLES.includes(g.role) ? g.role : "other"), { role: g.role, scope: g.scope || "" }) + (g.scope ? " · " + g.scope : "")).join(", ");
+    const add = btn(t("admin.people.add"), "plus", async () => {
+      const v = await form({ title: t("admin.people.add"), more: t("admin.people.add.more"), ok: t("admin.people.add.ok"),
+        fields: [
+          { key: "name", label: t("admin.people.name") },
+          { key: "role", type: "select", label: t("admin.people.role"), value: "student", options: [["student", t("admin.role.student")], ["teacher", t("admin.role.teacher")], ["admin", t("admin.role.admin")]] },
+          { key: "cls", label: t("admin.people.class"), help: t("admin.people.class.help") },
+          { key: "sign_in_name", label: t("admin.people.signInName"), help: t("admin.people.signInName.help") },
+          { key: "password", type: "password", label: t("admin.people.password"), help: t("admin.people.password.help") },
+        ],
+        check: (x) => {
+          if (!x.name.trim()) return t("admin.people.name.bad");
+          if (x.role !== "admin" && !x.cls.trim()) return t("admin.people.class.bad");
+          if (x.role === "student") return "";
+          if (!/^[a-z0-9._-]{1,32}$/.test(x.sign_in_name.trim())) return t("admin.people.signInName.bad");
+          return [...x.password].length < 10 ? t("admin.people.password.bad") : "";
+        } });
+      if (!v) return;
+      const cls = v.cls.trim() || null;
+      const body = v.role === "student"
+        ? { display_name: v.name.trim(), kind: "passwordless", class_or_group: cls, roles: [{ role: "student" }] }
+        : { display_name: v.name.trim(), kind: "passworded", sign_in_name: v.sign_in_name.trim(), password: v.password, class_or_group: cls,
+          roles: [{ role: v.role, scope: v.role === "teacher" ? cls : null }] };
+      try { await change("POST", "/profiles", body); toast(t("admin.people.added", { name: body.display_name })); redraw(); } catch (e) { failed(e); }
+    }, ".primary");
+    const row = (m) => h("div.row.item",
+      h("div.open", h("span.lico", icon(m.kind === "passworded" ? "key" : "user")),
+        h("div.tx", h("b", m.display_name),
+          h("small", [roleText(m), m.sign_in_name ? t("admin.people.signsInAs", { name: m.sign_in_name }) : null,
+            m.kind === "passwordless" ? (m.card_expires_at ? t("class.cardUntil", { when: dateText(new Date(m.card_expires_at * 1000)) }) : t("admin.people.noCard")) : null,
+            m.devices ? t("admin.people.devices", { n: m.devices }) : null].filter(Boolean).join(" · ")))),
+      h("div.acts",
+        m.kind === "passwordless" && m.class_or_group ? btn(t("class.newCard"), "card", async () => {
+          if (!(await ask({ title: t("class.newCard.ask", { name: m.display_name }), more: t("class.newCard.more"), ok: t("class.newCard") }))) return;
+          try { const c = await change("POST", `/classes/${enc(m.class_or_group)}/members/${enc(m.profile_id)}/sign-in-card`, {}); showCard(m.display_name, c, m.class_or_group); redraw(); } catch (e) { failed(e); }
+        }) : null,
+        m.kind === "passworded" && m.profile_id !== ctx.session.profile_id ? btn(t("admin.people.reset"), "key", async () => {
+          const v = await form({ title: t("admin.people.reset.title", { name: m.display_name }), more: t("admin.people.reset.more"), ok: t("admin.people.reset"),
+            fields: [{ key: "pw", type: "password", label: t("admin.people.password"), help: t("admin.people.password.help") }],
+            check: (x) => ([...x.pw].length < 10 ? t("admin.people.password.bad") : "") });
+          if (!v) return;
+          try { await change("PUT", `/profiles/${enc(m.profile_id)}/password`, { new_password: v.pw }); toast(t("admin.people.resetDone", { name: m.display_name })); } catch (e) { failed(e); }
+        }) : null));
+    const groups = new Map();
+    for (const m of all) {
+      const k = m.class_or_group || "";
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(m);
+    }
+    const keys = [...groups.keys()].sort((a, b) => (a === "" ? -1 : b === "" ? 1 : a.localeCompare(b)));
+    return [
+      head(t("admin.people"), add),
+      h("p.muted", t("admin.people.more", { n: all.length })),
+      keys.map((k) => card(k ? t("class.name", { c: k }) : t("admin.people.noClass"), h("div.rows", groups.get(k).map(row)))),
+      card(t("admin.notYet"), h("p.muted", t("admin.people.notYet"))),
     ];
   },
 
@@ -258,10 +328,12 @@ const PAGES = {
     ];
   },
 
-  async backups() {
+  async backups({ redraw }) {
     const drives = (await get("/drives")).drives || [];
     const opts = drives.map((d) => [d.id, `${d.id}${d.free_bytes != null ? " · " + t("admin.free", { size: bytesText(d.free_bytes) }) : ""}${d.writable ? "" : " · " + t("admin.readOnly")}`]);
-    const out = h("div.backupout");
+    // a backup's summary stays on screen while the page redraws to list it
+    const out = h("div.backupout", lastMade);
+    lastMade = null;
     const make = btn(t("admin.backup.make"), "shield", async () => {
       const v = await form({ title: t("admin.backup.make"), more: t("admin.backup.more"), ok: t("admin.backup.go"),
         fields: [{ key: "drive", type: "select", label: t("admin.drive"), options: opts.filter((_, i) => drives[i].writable), value: drives.find((d) => d.writable)?.id },
@@ -273,18 +345,21 @@ const PAGES = {
         const r = await change("POST", "/backups", { drive: v.drive, passphrase: v.passphrase }, { working: t("admin.backup.working") });
         const c = r?.created || {};
         toast(t("admin.backup.done"), { more: c.backup_id || "" });
-        fill(out, card(t("admin.backup.done"), h("dl.kv", h("dt", t("admin.backup.file")), h("dd.mono", c.backup_id || ""), h("dt", t("admin.drive")), h("dd", v.drive),
+        lastMade = card(t("admin.backup.done"), h("dl.kv", h("dt", t("admin.backup.file")), h("dd.mono", c.backup_id || ""), h("dt", t("admin.drive")), h("dd", v.drive),
           h("dt", t("admin.size")), h("dd", bytesText(c.bytes || 0)), h("dt", t("admin.backup.packs")), h("dd", String(c.packs_listed ?? 0))),
-          h("p.muted", t("admin.backup.keep"))));
+          h("p.muted", t("admin.backup.keep")));
+        redraw();
       } catch (e) { failed(e); }
     }, ".primary");
+    const found = drives.flatMap((d) => (d.backups || []).map((b) => ({ ...b, drive: d.id })));
     const restore = btn(t("admin.restore"), "back", async () => {
       const v = await form({ title: t("admin.restore"), more: t("admin.restore.more"), ok: t("admin.restore.review"),
-        fields: [{ key: "drive", type: "select", label: t("admin.drive"), options: opts, value: drives[0]?.id },
-          { key: "file", label: t("admin.backup.file"), help: t("admin.backup.file.help") },
+        fields: [{ key: "pick", type: "select", label: t("admin.backup.file"), options: found.map((b, i) => [String(i), `${madeText(b.made)} · ${b.drive} · ${bytesText(b.bytes)}`]), value: "0" },
           { key: "passphrase", type: "password", label: t("admin.passphrase") }],
-        check: (x) => (!x.drive ? t("admin.drive.none") : !/^deltos-backup-[\w-]+\.age$/.test(x.file.trim()) ? t("admin.backup.file.bad") : "") });
+        check: (x) => (!x.passphrase ? t("admin.passphrase.none") : "") });
       if (!v) return;
+      const b = found[Number(v.pick)];
+      v.drive = b.drive; v.file = b.backup_id;
       let review;
       try { review = (await change("POST", `/backups/${enc(v.file.trim())}/review`, { drive: v.drive, passphrase: v.passphrase }, { working: t("admin.restore.reading") }))?.review; } catch (e) { return failed(e); }
       if (!review) return;
@@ -307,7 +382,10 @@ const PAGES = {
       card(t("admin.drives"), drives.length
         ? h("div.rows", drives.map((d) => h("div.row", h("span.lico", icon("box")), h("div.tx", h("b", d.id), h("small", [d.free_bytes != null ? t("admin.free", { size: bytesText(d.free_bytes) }) : null, d.writable ? null : t("admin.readOnly")].filter(Boolean).join(" · "))))))
         : empty("box", t("admin.noDrives"), t("admin.noDrives.more"))),
-      card(t("admin.restore"), h("p.muted", t("admin.restore.explain")), h("div", restore)),
+      card(t("admin.restore"), h("p.muted", t("admin.restore.explain")),
+        found.length
+          ? [h("div.rows", found.map((b) => h("div.row", h("span.lico", icon("shield")), h("div.tx", h("b", madeText(b.made)), h("small.mono", `${b.backup_id} · ${b.drive} · ${bytesText(b.bytes)}`))))), h("div", restore)]
+          : empty("shield", t("admin.restore.none"), t("admin.restore.none.more"))),
       out,
     ];
   },
