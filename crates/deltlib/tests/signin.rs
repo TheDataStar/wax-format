@@ -47,6 +47,7 @@ struct Box_ {
     admin_pw: String,
     sock: PathBuf,
     reg: Arc<Register>,
+    personal: Arc<deltlib::personal::Store>,
 }
 
 /// A browser: keeps the cookies the box sets, sends them back, and sends
@@ -91,9 +92,9 @@ fn boot() -> Box_ {
     std::thread::spawn(move || protocol::serve(l, served, Callers { deltd: vec![me], shelld: vec![] }));
     let personal = Arc::new(deltlib::personal::Store::in_memory().unwrap());
     let app = router(
-        AppState::new(Arc::clone(&lib), Arc::new(IdentitydLink::new(&sock)), WEBOS).with_https(true).with_personal(Some(personal)),
+        AppState::new(Arc::clone(&lib), Arc::new(IdentitydLink::new(&sock)), WEBOS).with_https(true).with_personal(Some(Arc::clone(&personal))),
     );
-    Box_ { _dir: dir, app, lib, admin_pw, sock, reg }
+    Box_ { _dir: dir, app, lib, admin_pw, sock, reg, personal }
 }
 
 fn origin(conn: &ConnInfo) -> String {
@@ -630,4 +631,48 @@ async fn a_teacher_assigns_a_list_and_sees_progress_on_its_items_only() {
     assert_eq!(s, StatusCode::OK);
     let (s, _, _) = b.req(&mut t, LAPTOP, "GET", &path, None, &[]).await;
     assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
+/// The role editor and changing or removing a person (deltd API §6.1),
+/// through the real sign-in service: HTTPS and `admin.console` only; removal
+/// asks the password again and takes what deltd kept for the person too.
+#[tokio::test]
+async fn an_admin_edits_roles_and_removes_a_person_and_their_reading() {
+    let b = boot();
+    let mut t = b.teacher().await;
+    let amara = b.student(&mut t, "Amara").await;
+    let mut a = b.admin().await;
+    // a teacher may not see or change roles
+    let (s, _, _) = b.req(&mut t, LAPTOP, "GET", "/api/v1/roles", None, &[]).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, v, _) = b.req(&mut a, LAPTOP, "GET", "/api/v1/roles", None, &[]).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert!(v["permissions"].as_array().unwrap().iter().any(|p| p == "content.install"));
+    assert!(v["items"].as_array().unwrap().iter().any(|r| r["name"] == "admin" && r["all_permissions"] == true));
+    let (s, v, _) = b
+        .req(&mut a, LAPTOP, "PUT", "/api/v1/roles/librarian", Some(json!({ "permissions": ["content.install"] })), &[])
+        .await;
+    assert_eq!((s, v["name"].as_str()), (StatusCode::OK, Some("librarian")), "{v}");
+    let (s, v, _) = b.req(&mut a, LAPTOP, "PUT", "/api/v1/roles/admin", Some(json!({ "permissions": [] })), &[]).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    // Amara gets a new class
+    let (s, v, _) = b
+        .req(&mut a, LAPTOP, "PATCH", &format!("/api/v1/profiles/{amara}"), Some(json!({ "class_or_group": "5b" })), &[])
+        .await;
+    assert_eq!((s, v["class_or_group"].as_str()), (StatusCode::OK, Some("5b")), "{v}");
+    let (s, _, _) = b.req(&mut a, LAPTOP, "DELETE", "/api/v1/roles/librarian", None, &[]).await;
+    assert_eq!(s, StatusCode::OK);
+    // something of Amara's, kept by deltd
+    b.personal.add_bookmark(&amara, PACK_ID, "index.html", "Home").unwrap();
+    let f = deltlib::personal::Filter { pack: None, path: None };
+    assert_eq!(b.personal.bookmarks(&amara, &f, None, 10).unwrap().len(), 1);
+    let path = format!("/api/v1/profiles/{amara}");
+    let (s, v, _) = b.req(&mut a, LAPTOP, "DELETE", &path, None, &[]).await;
+    assert_eq!((s, v["code"].as_str()), (StatusCode::FORBIDDEN, Some("confirmation_required")), "{v}");
+    assert_eq!(b.personal.bookmarks(&amara, &f, None, 10).unwrap().len(), 1, "nothing removed yet");
+    let (s, v, _) = b.req(&mut a, LAPTOP, "DELETE", &path, Some(json!({ "confirm_password": b.admin_pw })), &[]).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert!(b.personal.bookmarks(&amara, &f, None, 10).unwrap().is_empty(), "their reading goes with them");
+    let (_, v, _) = b.req(&mut a, LAPTOP, "GET", "/api/v1/profiles", None, &[]).await;
+    assert!(v["items"].as_array().unwrap().iter().all(|m| m["profile_id"] != amara.as_str()));
 }

@@ -565,3 +565,112 @@ fn class_progress_answers_only_the_items_asked_for_the_class_s_teacher() {
     assert!(!b.reg.holds(&s, "lists.assign", Some("5a")).unwrap());
     assert!(!b.reg.holds("not-a-token", "lists.assign", Some("5a")).unwrap());
 }
+
+// ---------------------------------------------------------------- role editor
+
+#[test]
+fn an_admin_composes_a_role_and_it_takes_effect_on_the_next_check() {
+    let b = Box_::new();
+    let a = b.admin();
+    let cat = b.reg.catalogue(&https(), &a).unwrap();
+    assert!(cat.contains(&"content.install".to_string()) && cat.contains(&"lists.assign".to_string()));
+    let lib = b.reg.put_role(&https(), &a, "librarian", &["content.install".into(), "progress.view".into()]).unwrap();
+    assert!(!lib.built_in && !lib.all_permissions && lib.holders == 0);
+    assert_eq!(lib.permissions, vec!["content.install", "progress.view"]);
+    // give it to a teacher, box-wide
+    let t = b.teacher("Okafor", "5a");
+    let pid = b.reg.session(&t).unwrap().unwrap().profile_id;
+    assert!(!b.reg.session(&t).unwrap().unwrap().holds("content.install", None));
+    let m = b
+        .reg
+        .update_profile(
+            &https(),
+            &a,
+            &pid,
+            &deltos_identity::ProfileChange {
+                roles: Some(vec![
+                    Grant { role: "teacher".into(), scope: Some("5a".into()) },
+                    Grant { role: "librarian".into(), scope: None },
+                ]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(m.roles.len(), 2);
+    assert!(b.reg.session(&t).unwrap().unwrap().holds("content.install", None), "a live session sees the change");
+    // change the bundle itself
+    b.reg.put_role(&https(), &a, "librarian", &["progress.view".into()]).unwrap();
+    assert!(!b.reg.session(&t).unwrap().unwrap().holds("content.install", None));
+    let roles = b.reg.list_roles(&https(), &a).unwrap();
+    assert_eq!(roles.iter().find(|r| r.name == "librarian").unwrap().holders, 1);
+    assert!(roles.iter().find(|r| r.name == "admin").unwrap().all_permissions);
+    // held: cannot be deleted; then freed, it can
+    assert!(matches!(b.reg.delete_role(&https(), &a, "librarian"), Err(Error::Invalid(_))));
+    let only_teacher = deltos_identity::ProfileChange {
+        roles: Some(vec![Grant { role: "teacher".into(), scope: Some("5a".into()) }]),
+        ..Default::default()
+    };
+    b.reg.update_profile(&https(), &a, &pid, &only_teacher).unwrap();
+    b.reg.delete_role(&https(), &a, "librarian").unwrap();
+    assert!(b.reg.list_roles(&https(), &a).unwrap().iter().all(|r| r.name != "librarian"));
+}
+
+#[test]
+fn the_role_editor_refuses_what_would_break_the_box() {
+    let b = Box_::new();
+    let a = b.admin();
+    let bad = |r: Result<deltos_identity::RoleView, Error>| assert!(matches!(r, Err(Error::Invalid(_))), "{r:?}");
+    bad(b.reg.put_role(&https(), &a, "admin", &[]));
+    bad(b.reg.put_role(&https(), &a, "guest", &["admin.console".into()]));
+    assert!(b.reg.put_role(&https(), &a, "guest", &["progress.view.self".into()]).is_ok(), "guest may be edited");
+    b.reg.put_role(&https(), &a, "guest", &[]).unwrap();
+    bad(b.reg.put_role(&https(), &a, "Bad Name", &[]));
+    bad(b.reg.put_role(&https(), &a, "x", &["made.up".into()]));
+    assert!(matches!(b.reg.delete_role(&https(), &a, "teacher"), Err(Error::Invalid(_))), "built in");
+    // only over HTTPS, only an admin
+    assert_eq!(b.reg.list_roles(&http(), &a).unwrap_err(), Error::SecureRequired);
+    let t = b.teacher("Okafor", "5a");
+    assert_eq!(b.reg.list_roles(&https(), &t).unwrap_err(), Error::PermissionDenied);
+    assert_eq!(b.reg.put_role(&https(), &t, "x", &[]).unwrap_err(), Error::PermissionDenied);
+    // the last admin keeps admin, and Guest is not a role to give
+    let me = b.reg.session(&a).unwrap().unwrap().profile_id;
+    let none = deltos_identity::ProfileChange { roles: Some(vec![]), ..Default::default() };
+    assert!(matches!(b.reg.update_profile(&https(), &a, &me, &none), Err(Error::Invalid(_))));
+    let guest = deltos_identity::ProfileChange { roles: Some(vec![Grant { role: "guest".into(), scope: None }]), ..Default::default() };
+    let tid = b.reg.session(&t).unwrap().unwrap().profile_id;
+    assert!(matches!(b.reg.update_profile(&https(), &a, &tid, &guest), Err(Error::Invalid(_))));
+    // a second admin made from a composed role, then the first may step down
+    b.reg.put_role(&https(), &a, "keeper", &["admin.console".into()]).unwrap();
+    let keep = deltos_identity::ProfileChange { roles: Some(vec![Grant { role: "keeper".into(), scope: None }]), ..Default::default() };
+    b.reg.update_profile(&https(), &a, &tid, &keep).unwrap();
+    // ...but taking admin.console out of the only bundle that gives it back is refused
+    let plain = deltos_identity::ProfileChange { roles: Some(vec![Grant { role: "teacher".into(), scope: Some("5a".into()) }]), ..Default::default() };
+    b.reg.update_profile(&https(), &a, &me, &plain).unwrap();
+    assert!(matches!(b.reg.put_role(&https(), &t, "keeper", &[]), Err(Error::Invalid(_))));
+}
+
+#[test]
+fn removing_a_person_asks_the_password_and_takes_everything_of_theirs() {
+    let b = Box_::new();
+    let a = b.admin();
+    let t = b.teacher("Okafor", "5a");
+    let amara = b.student(&t, "Amara", "5a");
+    let me = b.reg.session(&a).unwrap().unwrap().profile_id;
+    assert_eq!(b.reg.remove_profile(&https(), &a, &amara, None).unwrap_err(), Error::ConfirmationRequired);
+    assert_eq!(b.reg.remove_profile(&https(), &a, &amara, Some("wrong")).unwrap_err(), Error::ConfirmationRequired);
+    assert!(matches!(b.reg.remove_profile(&https(), &a, &me, Some(&b.admin_pw)), Err(Error::Invalid(_))), "not yourself");
+    assert_eq!(b.reg.remove_profile(&https(), &t, &amara, Some("teacher password 1")).unwrap_err(), Error::PermissionDenied);
+    let s = b.reg.sign_in_tap(&kiosk(), &amara).unwrap();
+    b.reg.remove_profile(&https(), &a, &amara, Some(&b.admin_pw)).unwrap();
+    assert!(b.reg.session(&s.session_token).unwrap().is_none(), "their sessions end");
+    assert!(b.reg.list_profiles(&https(), &a).unwrap().iter().all(|m| m.profile_id != amara));
+    // a name and class change
+    let tid = b.reg.session(&t).unwrap().unwrap().profile_id;
+    let ch = deltos_identity::ProfileChange {
+        display_name: Some("Mrs Okafor".into()),
+        class_or_group: Some(None),
+        ..Default::default()
+    };
+    let m = b.reg.update_profile(&https(), &a, &tid, &ch).unwrap();
+    assert_eq!((m.display_name.as_str(), m.class_or_group), ("Mrs Okafor", None));
+}

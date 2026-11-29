@@ -233,7 +233,10 @@ impl Api {
                 | ["me", "device"]
                 | ["me", "password"]
                 | ["profiles"]
+                | ["profiles", _]
                 | ["profiles", _, "password"]
+                | ["roles"]
+                | ["roles", _]
                 | ["classes", _, "members"]
                 | ["classes", _, "members", _, "sign-in-card"]
                 | ["classes", _, "members", _, "devices"]
@@ -354,6 +357,55 @@ impl Api {
                     .forward_blocking(json!({ "call": "create_profile", "ctx": ctx, "token": need_token()?, "profile": b }))
                     .await?;
                 Ok(private_json(StatusCode::CREATED, &json!({ "profile_id": id }), conn, vec![]))
+            }
+            (Method::PATCH, ["profiles", pid]) => {
+                write_allowed(headers, conn, &self.webos_host, session.as_ref())?;
+                let b = body_json(headers, body)?;
+                let v = self
+                    .forward_blocking(json!({ "call": "update_profile", "ctx": ctx, "token": need_token()?,
+                                              "profile_id": pid, "change": b }))
+                    .await?;
+                Ok(ok(v))
+            }
+            (Method::DELETE, ["profiles", pid]) => {
+                write_allowed(headers, conn, &self.webos_host, session.as_ref())?;
+                // a body is optional: the first try has none, and is answered
+                // confirmation_required (API §6.1)
+                let b = if body.is_empty() { json!({}) } else { body_json(headers, body)? };
+                self.forward_blocking(json!({ "call": "remove_profile", "ctx": ctx, "token": need_token()?,
+                                              "profile_id": pid, "password": b.get("confirm_password") }))
+                    .await?;
+                // the register has dropped them; now what deltd kept for them
+                if let Some(p) = &self.personal {
+                    let (p, pid) = (std::sync::Arc::clone(p), pid.to_string());
+                    tokio::task::spawn_blocking(move || p.forget(&pid))
+                        .await
+                        .map_err(|e| Problem::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Something went wrong.").detail(e.to_string()))?
+                        .map_err(|e| Problem::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Something went wrong.").detail(e.to_string()))?;
+                }
+                self.exports.forget(pid);
+                Ok(ok(json!({ "removed": true })))
+            }
+            (Method::GET | Method::HEAD, ["roles"]) => {
+                let token = need_token()?;
+                let roles = self.forward(json!({ "call": "list_roles", "ctx": ctx, "token": token }))?;
+                let cat = self.forward(json!({ "call": "catalogue", "ctx": ctx, "token": token }))?;
+                Ok(ok(json!({ "items": roles, "permissions": cat, "next": null })))
+            }
+            (Method::PUT, ["roles", name]) => {
+                write_allowed(headers, conn, &self.webos_host, session.as_ref())?;
+                let b = body_json(headers, body)?;
+                let v = self
+                    .forward_blocking(json!({ "call": "put_role", "ctx": ctx, "token": need_token()?,
+                                              "name": name, "permissions": b.get("permissions").cloned().unwrap_or(json!([])) }))
+                    .await?;
+                Ok(ok(v))
+            }
+            (Method::DELETE, ["roles", name]) => {
+                write_allowed(headers, conn, &self.webos_host, session.as_ref())?;
+                self.forward_blocking(json!({ "call": "delete_role", "ctx": ctx, "token": need_token()?, "name": name }))
+                    .await?;
+                Ok(ok(json!({ "removed": true })))
             }
             (Method::PUT, ["profiles", pid, "password"]) => {
                 write_allowed(headers, conn, &self.webos_host, session.as_ref())?;

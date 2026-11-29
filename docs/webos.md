@@ -59,12 +59,13 @@ The Classroom app shows for anyone in a class (the session's `class_or_group`) o
 | Overview | Whether everything is working, packs, devices connected now, add-ons, the last backup (from the action log), what needs them (damaged packs, never backed up), the last five changes, the box's software and drives. |
 | Packs | Every pack on the box, with remove and (when an earlier edition is kept) go back; packs found on a plugged-in drive, with install for signed ones and "Cannot install" for unsigned ones. |
 | Add-ons | Installed add-ons (start, stop, go back, remove keeping or dropping their data) and bundles found on a drive. Empty until an add-on key exists and G1 can start add-ons. |
+| Roles | Every role, what it may do in plain words and how many people have it; make a role from the box's permissions, change any but Admin, delete one no one has (stage 8). |
 | Wi-Fi and network | Change the hotspot (name, password, country, channel; asks for the password again), devices connected now with name-it and keep-this-address, names on the network, and sharing an uplink. |
 | Backups | Drives, "Back up now" (drive, passphrase typed twice, 10 characters minimum), and restore as two steps: open the backup and review what it would bring back (people, admins, packs to reinstall, Wi-Fi, whether the certificate is the same), then restore. |
 | Activity | Every change from shelld's action log, in plain words, who made it and how it went. |
 | About | The box software, its features, the certificate's fingerprint, and what Box settings will gain later. |
 
-**Stage 6 (2026-11-29)** closed the three gaps stage 4 found (§7): Packs installs a signed pack with one confirmation, because the listing now gives each file's id (and shows a file that is not a pack as "Not a pack"); a **People** section lists everyone who can sign in, by class, adds a student, teacher or admin, makes a student's sign-in card and sets a new password for a teacher or admin; and Backups lists the backups on each drive, so restoring is picking one and typing its passphrase. Changing what a person may do, composing roles and removing someone wait for F1's role editor.
+**Stage 6 (2026-11-29)** closed the three gaps stage 4 found (§7): Packs installs a signed pack with one confirmation, because the listing now gives each file's id (and shows a file that is not a pack as "Not a pack"); a **People** section lists everyone who can sign in, by class, adds a student, teacher or admin, makes a student's sign-in card and sets a new password for a teacher or admin; and Backups lists the backups on each drive, so restoring is picking one and typing its passphrase. **Stage 8 (2026-11-29), the role editor:** a **Roles** section lists every role with what it may do in plain words and how many people have it, makes a new one (a name and a switch for each permission), changes any but Admin, and deletes one no one has; People changes a person's name, class and roles, and removes a person after the admin's password is asked again, with everything kept about them (`identityd.md` §5.2).
 
 Only what the box can carry out today is shown. Health and services, storage, power and time, the home screen, updates, other boxes and the first-run wizard (`base-addons-admin.md` §8) wait for their shelld actions (`docs/shelld.md` §6); About says they come later rather than showing controls that do nothing.
 
@@ -167,7 +168,7 @@ The QR check needs a QR reader: Python with `zxing-cpp` and `Pillow`, named by `
 | 5 | Measured load on the minimum spec | Only measured on Chromium on x86 so far; the real Pi waits (no real-Pi testing yet) | Directive 01 rigs |
 | 6 | ~~Pictures in reader view~~ | Closed 2026-11-29: the WebOS loads them from `GET /packs/{uuid}/image` on its own origin, so the pack zone keeps `Cross-Origin-Resource-Policy: same-origin`. Images only, and served with `sandbox`, so an SVG with a script runs nothing, even opened on its own (checked in the browser). | |
 | 7 | ~~The pack id for an install~~ | Closed 2026-11-29: `GET /installs/sources` gives each file's `archive_uuid` from its header. | |
-| 8 | ~~Everyone on the box~~ | Closed 2026-11-29 by `GET /profiles` and the People section. Editing roles and removing people still wait for F1's role editor. | Track F |
+| 8 | ~~Everyone on the box~~ | Closed 2026-11-29 by `GET /profiles` and the People section. Editing roles and removing people followed in stage 8. | |
 | 9 | ~~Backups on a drive~~ | Closed 2026-11-29: `GET /drives` lists each drive's backups. | |
 
 ## 8. Stages
@@ -177,3 +178,6 @@ The QR check needs a QR reader: Python with `zxing-cpp` and `Pillow`, named by `
 3. **Classroom** (built 2026-11-29): a teacher's lists assigned to a class and who opened or completed each item (API §6.6, HTTPS), sign-in cards to print, the class's students.
 4. **Box settings, the Admin Dashboard** (built 2026-11-29): `base-addons-admin.md` §8 on the admin endpoints (API §6.8), over HTTPS with re-confirmation: overview, packs, add-ons, Wi-Fi and network, backups and restore review, activity.
 5. **Measure** (done on the emulated ARM64 box 2026-11-29, §5): the same bytes as on x86, forty phones at once whole, `deltd` about 1 MiB more; the capacity record counts the screen. Speed on a real board waits for hardware testing.
+6. **What the WebOS found** (built 2026-11-29): People, pack installs without an id, backups listed on a drive.
+7. **Pictures in reader view** (built 2026-11-29).
+8. **The role editor** (built 2026-11-29): roles made, changed and deleted; people changed and removed (API §6.1, `identityd.md` §5.2).
