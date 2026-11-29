@@ -16,14 +16,14 @@ export function setCsrf(token) { csrf = token || null; }
 let onSignedOut = () => {};
 export function whenSignedOut(fn) { onSignedOut = fn; }
 
-export async function api(method, path, body, { quiet401 = false } = {}) {
+export async function api(method, path, body, { quiet401 = false, keepalive = false } = {}) {
   const headers = { Accept: "application/json" };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (method !== "GET" && method !== "HEAD" && csrf) headers["X-Delt-CSRF"] = csrf;
   let r;
   try {
     r = await fetch("/api/v1" + path, {
-      method, headers, credentials: "same-origin", cache: "no-cache",
+      method, headers, credentials: "same-origin", cache: "no-cache", keepalive,
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch (e) {
@@ -42,6 +42,7 @@ export async function api(method, path, body, { quiet401 = false } = {}) {
 export const get = (p, o) => api("GET", p, undefined, o);
 export const post = (p, b = {}, o) => api("POST", p, b, o);
 export const del = (p, o) => api("DELETE", p, undefined, o);
+export const patch = (p, b = {}, o) => api("PATCH", p, b, o);
 
 /** Every page of a cursor list (§3 rule 7), up to `max` items. */
 export async function all(path, max = 1000) {

@@ -1,6 +1,6 @@
 # The DeltOS WebOS
 
-**What this document owns:** the screen the box serves to every phone, tablet and laptop on its Wi-Fi at `http://home.deltos.lan/` (and `https://` for teachers and admins): how `deltd` serves its files, how a person gets signed in, what the first stage holds, what it costs to load, the values chosen while building it, what stays open, and the stages after this one.
+**What this document owns:** the screen the box serves to every phone, tablet and laptop on its Wi-Fi at `http://home.deltos.lan/` (and `https://` for teachers and admins): how `deltd` serves its files, how a person gets signed in, what each stage holds, what it costs to load, the values chosen while building it, what stays open, and the stages after this one.
 
 **What it does not own:** the API it calls (`deltd-api-v1.md`), who may change the box (`privilege-boundary.md`), the look (`design-language.md`, with the dark default of `base-addons-admin.md` §8), the Admin Dashboard's design (`base-addons-admin.md` §8). Where this document and one of those disagree, that one wins.
 
@@ -12,7 +12,9 @@ Anyone who joins the box's Wi-Fi and opens a browser gets a small operating syst
 
 Nothing is installed on the device. The page is a few small files the browser keeps; the next visit downloads almost nothing.
 
-## 2. What stage 1 holds
+## 2. What is built
+
+### Stage 1, the shell
 
 | Part | What it does |
 |---|---|
@@ -24,6 +26,17 @@ Nothing is installed on the device. The page is a few small files the browser ke
 | Search | One query across every pack (`/search`), more results by page, the packs that could not be searched named. |
 | Settings | Appearance (dark by default, light, colour-blind colours, larger text, less motion, flat surfaces), language, and account: sign out, sign out everywhere, forget this device, change password (secure connection only). Kept per device in the browser (`localStorage`), never on the box. |
 | About | The box's version, API and format, packs and damaged packs, the connection (plain or secure), the certificate, the WebOS version. |
+
+### Stage 2, personal reading
+
+Signed-in people only; Guest keeps nothing, so a guest never sees these tools or the Saved app.
+
+| Part | What it does |
+|---|---|
+| Reader tools | A star bookmarks the page showing. "Add to a reading list" adds it to one of the person's lists, takes it out again, or starts a new list with it. "Save as a file" makes the page an HTML page, an EPUB book or the print-ready page (API §6.7), and offers the download when the box has made it. |
+| Reader view (Aa) | The same page drawn from the box's readable text (`/reader`) inside the WebOS: larger, calmer text that follows the text-size setting, and the contents jump within it. It is the one place words can be selected, because the pack's own page is another site the WebOS cannot read; select words and press Highlight, press a highlight to add or edit its note or remove it. Highlights the box could not find again after an update are named at the top. |
+| Saved | A new app: bookmarks (open, rename, remove), highlights with their notes (the ones that need a look after an update first), reading lists (make, rename, reorder, take pages out, save as a file, delete), history by day (clear it all), and "Download all of it" (`/me/export`). |
+| Progress | `pack_opened` when a Reader window shows a pack and `pack_closed` when it closes or the browser leaves the page (sent so it survives the page going away). The box credits both to the signed-in person (API §8.2). |
 
 Every word on the screen comes from one message table (`js/strings-en.js`), so the shell is translatable (contract §16); English is the only table so far.
 
@@ -64,14 +77,17 @@ None of these is a contract value; each is the WebOS's own and can change withou
 5. **The QR link's code is wiped** from the address bar as soon as it is read (`history.replaceState`), so it is not left in the browser's history.
 6. **Per-device settings stay in the browser**, as the desktop app keeps its own; nothing about how someone likes the screen is sent to the box.
 7. **The reader learns which page is open from history**, the only place the box records it; a guest's reader shows the pack name instead of the page title, because a guest's reading is never recorded.
+8. **Highlights are made in reader view.** A pack page is another site; the WebOS cannot see what is selected in it, and no pack message exists for it (§7). Reader view is the WebOS's own page, so selection works there on every device.
+9. **Progress events carry no payload.** Contract §5.2 names no payload fields for `pack_opened` or `pack_closed`, so none is invented. Event ids are 128 random bits made in the page (a plain-HTTP page cannot use `crypto.randomUUID`).
+10. **At most three notices on screen**; older ones give way.
 
 ## 5. What it costs to load
 
-Measured by the browser check (2026-11-29, Chromium, 13 files):
+Measured by the browser check (2026-11-29, Chromium, 13 files). An app's own files load the first time it is opened, so Saved, the reader tools and the dialogs are not in the first visit:
 
 | | Bytes over the network |
 |---|---|
-| First visit, everything gzipped | **42,924** |
+| First visit, everything gzipped | **45,674** (stage 2; 42,924 at stage 1) |
 | Every visit after (the page's `304` and nothing else) | **506** |
 
 `deltlib/tests/webos.rs` fails if the first visit passes **60,000 bytes**: the first measured build plus room. On the box's Wi-Fi (`base-addons-admin.md` §4, the radio is the limit) forty phones joining at once cost under 2 MB together, once. A jump in this number means something heavy slipped in.
@@ -79,7 +95,7 @@ Measured by the browser check (2026-11-29, Chromium, 13 files):
 ## 6. How it is checked
 
 * `cargo test -p deltlib --test webos` and the unit tests in `webos.rs`: headers, caching, gzip round trip, `304`, `404`/`405`, the WebOS on its hostname only and the API unchanged, the size budget, no inline script, every file listed.
-* `crates/deltlib/tests/webos-e2e/`: `rig.sh DIR` builds and starts a whole box on this machine (three packs made with `wss`, certificates, `identityd`, `deltd` on HTTP and HTTPS), `setup.py` adds a teacher and a class with sign-in cards, and `e2e.mjs DIR [SHOTS]` drives Chromium as a laptop, a phone and a teacher: 44 checks, including no script error, missing message or CSP refusal anywhere. `rig.sh DIR stop` ends it. Result 2026-11-29: **44/44**. The rig listens on the machine's own network address, not loopback, because `deltd` treats loopback as the box's own screen (kiosk).
+* `crates/deltlib/tests/webos-e2e/`: `rig.sh DIR` builds and starts a whole box on this machine (three packs made with `wss`, certificates, `identityd`, `deltd` on HTTP and HTTPS), `setup.py` adds a teacher and a class with sign-in cards, and `e2e.mjs DIR [SHOTS]` drives Chromium as a laptop, a phone and a teacher: 57 checks (stage 2 adds bookmark, list, reader view, highlight and note, file export with its licence, every Saved section, the whole-data download, and both progress events accepted by the box), including no script error, missing message or CSP refusal anywhere. `rig.sh DIR stop` ends it. Every run starts a fresh box (no people or personal data left from the last). Result 2026-11-29: **57/57** (44/44 at stage 1). The rig listens on the machine's own network address, not loopback, because `deltd` treats loopback as the box's own screen (kiosk).
 
 ## 7. Open, not filled in here
 
@@ -90,11 +106,12 @@ Measured by the browser check (2026-11-29, Chromium, 13 files):
 | 3 | The messages a pack may send its frame (`unit_completed`, `quiz_scored`, API §8.2) | Their shape is not defined anywhere; the WebOS accepts none until it is, so no pack can report progress yet | Contract §5.2 / API §8.2 |
 | 4 | Translations beyond English | The table is ready; no other language's text exists | Shell translators |
 | 5 | Measured load on the minimum spec | Only measured on Chromium on x86 so far; the real Pi waits (no real-Pi testing yet) | Directive 01 rigs |
+| 6 | Pictures in reader view | The API says reader view's images are "for the WebOS to load from the person's pack hostname" (§6.4), but every pack-zone answer carries `Cross-Origin-Resource-Policy: same-origin` (§4.2), which stops the WebOS loading them. Reader view shows each picture's description instead. The fix is the API's to choose (a CORP exception for images, or images served through `/api/`); filed here as a defect, not decided. | `deltd-api-v1.md` |
 
 ## 8. Stages
 
-1. **The shell** (this stage): sign-in, the desktop and phone shell, Library, Reader, Search, Settings, About. Served by `deltd`, checked in a real browser.
-2. **Personal reading**: bookmarks, highlights with notes, reading lists, history and export (API §6.5, §6.7) as apps and as reader tools; reader mode; `pack_opened` and `pack_closed` progress events.
+1. **The shell** (built 2026-11-29): sign-in, the desktop and phone shell, Library, Reader, Search, Settings, About. Served by `deltd`, checked in a real browser.
+2. **Personal reading** (built 2026-11-29): bookmarks, highlights with notes, reading lists, history and export (API §6.5, §6.7) as apps and as reader tools; reader mode; `pack_opened` and `pack_closed` progress events.
 3. **Classroom**: a teacher's lists assigned to a class and who opened or completed each item (API §6.6, HTTPS), sign-in cards to print, the class's students.
 4. **Admin Dashboard**: `base-addons-admin.md` §8 on the admin endpoints (API §6.8), over HTTPS with re-confirmation.
 5. **Measure** on the emulated ARM64 box (and the real one when testing starts), and fix what that finds.

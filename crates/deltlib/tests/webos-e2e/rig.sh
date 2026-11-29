@@ -7,7 +7,7 @@
 #   rig.sh DIR        build packs, start everything, write DIR/state.json
 #   rig.sh DIR stop   stop what the first call started
 #
-# Then: node e2e.mjs DIR  (Playwright; maps *.lan to 127.0.0.1 itself).
+# Then: node e2e.mjs DIR  (Playwright; maps *.lan to the rig's address itself).
 set -euo pipefail
 DIR=$(realpath -m "${1:?usage: rig.sh DIR [stop]}")
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -27,6 +27,8 @@ cargo build --release -q -p deltlib -p deltos-identity -p deltos-tls -p wss-core
 mkdir -p "$DIR"/{packs,b4,deltd,id,ca,tls,src}
 for p in deltd identityd; do [ -f "$DIR/$p.pid" ] && kill "$(cat "$DIR/$p.pid")" 2>/dev/null || true; done
 sleep 0.3
+# every run is a fresh box: no people, sessions or personal data left over
+rm -rf "$DIR"/deltd "$DIR"/id "$DIR"/admin-password "$DIR"/state.json && mkdir -p "$DIR"/deltd "$DIR"/id
 
 # --- three small packs: English (open to guests), English, French ---
 python3 -I "$HERE/make-sources.py" "$DIR/src"
@@ -46,11 +48,9 @@ build volcans volcans "Les volcans" fr 2026.11.1
 # --- the box's certificates (its own CA, name-constrained to deltos.lan) ---
 "$BIN/deltos-tls-provision" --ca-dir "$DIR/ca" --tls-dir "$DIR/tls" --key-group root >/dev/null
 
-# --- identityd, and the first admin once ---
-if [ ! -f "$DIR/admin-password" ]; then
-  "$BIN/deltos-identity-provision" --dir "$DIR/id" --display-name "Ms Reyes" --sign-in-name admin \
-    | sed -n 's/^Password, shown this once and never stored: //p' > "$DIR/admin-password"
-fi
+# --- identityd, and the first admin ---
+"$BIN/deltos-identity-provision" --dir "$DIR/id" --display-name "Ms Reyes" --sign-in-name admin \
+  | sed -n 's/^Password, shown this once and never stored: //p' > "$DIR/admin-password"
 "$BIN/deltos-identityd" --dir "$DIR/id" --socket "$DIR/identityd.sock" --deltd-uid 0 --shelld-uid 0 \
   >"$DIR/identityd.log" 2>&1 & echo $! > "$DIR/identityd.pid"
 for _ in $(seq 50); do [ -S "$DIR/identityd.sock" ] && break; sleep 0.1; done

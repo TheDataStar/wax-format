@@ -25,9 +25,9 @@ export function openApp(id, arg = null, fromEl = null, forceNew = false) {
   return wm.openWindow(a, arg, fromEl, forceNew);
 }
 
-/** Open a page of a pack in a reader window. */
-export function openPage(pack, path = null, fromEl = null) {
-  return openApp("reader", { pack, path }, fromEl);
+/** Open a page of a pack in a reader window ("read": in reader view). */
+export function openPage(pack, path = null, fromEl = null, view = null) {
+  return openApp("reader", { pack, path, view }, fromEl);
 }
 
 let recents = [];
@@ -129,7 +129,7 @@ function shelf() {
     h("button.sbtn#qsBtn", { type: "button", "data-tip": t("qs"), "aria-label": t("qs"), "aria-expanded": "false", onclick: () => toggle("qs") }, icon("sliders")));
 }
 
-const pinned = () => (prefs.prefs().pinned || DEFAULT_PINS).filter((id) => byId[id]);
+const pinned = () => (prefs.prefs().pinned || DEFAULT_PINS).filter((id) => byId[id] && !(byId[id].personal && ctx.session?.guest));
 
 function renderShelf() {
   const ids = [...new Set([...pinned(), ...wm.S.wins.map((w) => w.app.id)])];
@@ -409,6 +409,8 @@ export function toast(text, { more = "", error = false, action = null } = {}) {
       action ? h("div", { style: { "margin-top": "8px" } }, h("button.btn", { type: "button", onclick: () => { el.remove(); action.run(); } }, action.label)) : null),
     h("button.ibtn", { type: "button", "aria-label": t("dismiss"), onclick: () => el.remove() }, icon("x")));
   $("#toasts").append(el);
+  // three at most: older news gives way (Miller's law, and a phone's height)
+  while ($("#toasts").children.length > 3) $("#toasts").firstElementChild.remove();
   setTimeout(() => el.remove(), error ? 10000 : 6000);
 }
 
