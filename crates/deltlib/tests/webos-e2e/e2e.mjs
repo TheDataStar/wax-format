@@ -27,8 +27,12 @@ function check(what, ok, detail = "") {
   else { fails++; console.log(`not ok ${n} - ${what}`); if (detail) console.log(`# ${String(detail).slice(0, 500)}`); }
   return !!ok;
 }
+let current = null; // the page a step is driving, shot when the step fails
 async function step(name, fn) {
-  try { await fn(); } catch (e) { check(`${name} ran to the end`, false, e.stack || e); }
+  try { await fn(); } catch (e) {
+    check(`${name} ran to the end`, false, e.stack || e);
+    await current?.screenshot({ path: path.join(SHOTS, `failed-${name}.png`) }).catch(() => {});
+  }
 }
 
 // this machine's own web proxy must not be used for the box's names
@@ -67,6 +71,9 @@ await step("laptop", async () => {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
   const page = await ctx.newPage();
   const done = watch(page, "laptop");
+  current = page;
+  const progress = [];
+  page.on("response", (r) => { if (r.url().endsWith("/api/v1/progress-events")) progress.push({ type: r.request().postDataJSON()?.event_type, status: r.status() }); });
   let bytes = 0, files = 0;
   page.on("requestfinished", async (r) => {
     if (!r.url().startsWith("http://home.deltos.lan/") || r.url().includes("/api/")) return;
@@ -188,6 +195,85 @@ await step("laptop", async () => {
   await page.waitForSelector(".win.front .choice");
   await shot(page, "07-settings-light.png");
   await page.locator(".win.front .choice", { hasText: "Dark" }).click();
+
+  // ---------- stage 2: what the box keeps for Chidi ----------
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type("The Amazon");
+  await page.waitForSelector("#sres button:has-text('The Amazon')");
+  await page.locator("#sres button .tl", { hasText: /^The Amazon$/ }).first().click();
+  await page.waitForFunction(() => document.querySelector(".win.front .tool .ttl")?.textContent === "The Amazon", null, { timeout: 8000 });
+  const W = ".win.front";
+  check("the WebOS reports the pack opened, and the box accepts it", progress.some((e) => e.type === "pack_opened" && e.status < 300), JSON.stringify(progress));
+
+  await page.waitForSelector(`${W} [aria-label="Bookmark this page"]:not([disabled])`);
+  await page.click(`${W} [aria-label="Bookmark this page"]`);
+  await page.waitForSelector(`${W} [aria-label="Remove bookmark"][aria-pressed="true"]`);
+  check("the star bookmarks the page showing", true);
+
+  await page.click(`${W} [aria-label="Add to a reading list"]`);
+  await page.locator(".menu button", { hasText: "New list with this page" }).click();
+  await page.fill(".ask input", "Rivers to read");
+  await page.click(".ask button[type=submit]");
+  await page.waitForSelector(".toast:has-text('Made the list')");
+  check("a new reading list is made with the page in it, named in the shell's own dialog", true);
+
+  await page.click(`${W} [aria-label="Reader view: plain text, highlights and notes"]`);
+  await page.waitForSelector(`${W} .readtext h1:has-text('The Amazon')`);
+  check("reader view draws the page's text from the box", (await page.locator(`${W} .readtext p:has-text('more water')`).count()) === 1);
+  // select a few words the way a person would, then press Highlight
+  await page.locator(`${W} .readtext p:has-text('more water')`).evaluate((p) => {
+    const tn = p.firstChild, s = tn.textContent.indexOf("more water"), r = document.createRange();
+    r.setStart(tn, s); r.setEnd(tn, s + "more water than any other river".length);
+    getSelection().removeAllRanges(); getSelection().addRange(r);
+  });
+  await page.waitForSelector(`${W} .markbtn:not([hidden])`);
+  await page.click(`${W} .markbtn`);
+  await page.waitForSelector(`${W} .readtext mark:has-text('more water than any other river')`);
+  check("selected words become a highlight, kept by the box", true);
+  await page.click(`${W} .readtext mark`);
+  await page.locator(`${W} .notepop button`, { hasText: "Add a note" }).click();
+  await page.fill(".ask textarea", "Check this against the Nile.");
+  await page.click(".ask button[type=submit]");
+  await page.waitForSelector(`${W} .readtext mark[data-note="1"]`);
+  check("a note is added to the highlight", true);
+  await shot(page, "13-reader-view-highlight.png");
+
+  await page.click(`${W} [aria-label="Save as a file"]`);
+  await page.locator(".menu button", { hasText: "A web page (HTML)" }).click();
+  const ready = page.locator(".toast:has-text('Your file is ready')");
+  await ready.waitFor({ timeout: 15000 });
+  const [dl] = await Promise.all([page.waitForEvent("download"), ready.locator("button", { hasText: "Download" }).click()]);
+  const file = fs.readFileSync(await dl.path(), "utf8");
+  check("the page is saved as a file with the pack's licence written in", file.includes("The Amazon") && /Licen[cs]e/.test(file), dl.suggestedFilename());
+
+  await page.click('[data-shelf="saved"]');
+  await page.waitForSelector(`${W} .saved .row`);
+  check("Saved lists the bookmark", (await page.locator(`${W} .saved .row b`).allTextContents()).includes("The Amazon"));
+  await page.locator(`${W} .side button`, { hasText: "Highlights and notes" }).click();
+  await page.waitForSelector(`${W} .hl blockquote`);
+  check("Saved lists the highlight with its note", (await page.textContent(`${W} .hl`)).includes("Check this against the Nile."));
+  await shot(page, "14-saved-highlights.png");
+  await page.locator(`${W} .side button`, { hasText: "Reading lists" }).click();
+  await page.locator(`${W} .saved .row`, { hasText: "Rivers to read" }).click();
+  await page.waitForSelector(`${W} .saved .row.item`);
+  check("the reading list holds the page", (await page.textContent(`${W} .saved .row.item`)).includes("The Amazon"));
+  await page.locator(`${W} .side button`, { hasText: "History" }).click();
+  await page.waitForSelector(`${W} .saved .day`);
+  const read = await page.locator(`${W} .saved .row b`).allTextContents();
+  check("History lists the pages read, newest first", read[0] === "The Amazon" && read.includes("The Nile"), read.join(","));
+  const [all] = await Promise.all([page.waitForEvent("download"), page.click(`${W} .takeaway`)]);
+  const mine = JSON.parse(fs.readFileSync(await all.path(), "utf8"));
+  check("everything kept can be downloaded as one file", JSON.stringify(mine).includes("Check this against the Nile."));
+
+  // closing a reader reports the pack closed
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type("The Amazon");
+  await page.waitForSelector("#sres button:has-text('The Amazon')");
+  await page.locator("#sres button .tl", { hasText: /^The Amazon$/ }).first().click();
+  await page.waitForFunction(() => document.querySelector(".win.front .tool .ttl")?.textContent === "The Amazon", null, { timeout: 8000 });
+  const closed = page.waitForResponse((r) => r.url().endsWith("/api/v1/progress-events") && r.request().postDataJSON()?.event_type === "pack_closed");
+  await page.click(`${W} .wc.x`);
+  check("closing a reader reports the pack closed, and the box accepts it", (await closed).status() < 300);
 
   // sign out shuts this person's pack addresses in this browser
   const packUrl = fr.url();

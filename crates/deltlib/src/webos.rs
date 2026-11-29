@@ -42,6 +42,8 @@ pub const FILES: &[(&str, &[u8])] = &[
     ("js/prefs.js", include_bytes!("../webos/js/prefs.js")),
     ("js/apps.js", include_bytes!("../webos/js/apps.js")),
     ("js/wm.js", include_bytes!("../webos/js/wm.js")),
+    ("js/ask.js", include_bytes!("../webos/js/ask.js")),
+    ("js/personal.js", include_bytes!("../webos/js/personal.js")),
     ("js/shell.js", include_bytes!("../webos/js/shell.js")),
     ("js/signin.js", include_bytes!("../webos/js/signin.js")),
     ("js/apps/library.js", include_bytes!("../webos/js/apps/library.js")),
@@ -49,6 +51,7 @@ pub const FILES: &[(&str, &[u8])] = &[
     ("js/apps/search.js", include_bytes!("../webos/js/apps/search.js")),
     ("js/apps/settings.js", include_bytes!("../webos/js/apps/settings.js")),
     ("js/apps/about.js", include_bytes!("../webos/js/apps/about.js")),
+    ("js/apps/saved.js", include_bytes!("../webos/js/apps/saved.js")),
 ];
 
 /// The page's Content-Security-Policy (deltd API §3 rule 12): its own files
