@@ -286,6 +286,17 @@ check "after sign-out the phone's pack hostname is shut" bash -c "[ \"\$($C -L h
 check "after sign-out the API refuses the phone (401)" test "$(G $J/phone http /status)" = 401
 rm -f $J/phone.csrf
 check "the remembered phone starts a new session without the card" test "$(W $J/phone http POST /session '')" = 200
+
+# --- the learning half, against the real packs -------------------------------
+# The learning half (personal data, reading, Classroom, progress, export,
+# admin from the WebOS), from the phone, in Python: learning-flow.py.
+LF() { local t=/tmp/lf-$1.txt
+  $P python3 $S/system/tests/vm/learning-flow.py $CA "$ADMIN_PW" /root/learning-state.json "$@" > $t 2>&1
+  tee -a "$OUT" < $t > /dev/console
+  FAILS=$((FAILS + $(grep -c "^not ok" $t)))
+  grep -q "^# learning-flow" $t || bad "learning-flow $1 ran to its end"; }
+LF flow
+
 check "Android's check is answered 'internet works' (204)" test "$($C http://connectivitycheck.gstatic.com/generate_204)" = 204
 check "Apple's check is answered 'Success'" bash -c "$P curl -s --max-time 5 http://captive.apple.com/hotspot-detect.html | grep -q Success"
 check "a name deltd does not serve is refused" test "$($C -H 'Host: evil.example' http://10.42.0.1/)" = 404
@@ -306,6 +317,8 @@ old=$(pid deltos-identityd); kill -9 "$old"
 if until_t 30 bash -c "p=\$(systemctl show -p MainPID --value deltos-identityd); [ \"\$p\" != 0 ] && [ \"\$p\" != $old ] && systemctl is-active --quiet deltos-identityd"; then ok "identityd is restarted after a crash"; else bad "identityd is restarted after a crash"; fi
 sleep 6
 check "sessions survive an identityd restart (they are in the register)" test "$(G $J/phone http /status)" = 200
+# deltd was restarted above: personal data lasts, finished exports do not
+LF after-restart
 
 # --- certificate renewal ------------------------------------------------------
 # Nothing due: nothing changes and deltd is left alone.
@@ -407,6 +420,7 @@ check "the restore left this hardware's own capability record in place" cmp -s $
 rm -f $J/phone.csrf
 check "the student's remembered phone signs in again without the card" test "$(W $J/phone http POST /session '')" = 200
 check "search still finds the page after the restore" bash -c "[ \"\$(G $J/phone http '/search?q=evaporation')\" = 200 ] && grep -q 'Water cycle' $J/phone.out"
+LF after-restore
 check "the replaced state is kept once, root-only" test "$(stat -c '%a %U' /var/lib/deltos/.restore-previous)" = "700 root"
 rm -f /root/fresh-admin.txt
 
