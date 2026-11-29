@@ -3,7 +3,7 @@
   "info": {
     "title": "deltd API",
     "version": "1.0.0",
-    "description": "docs/deltd-api-v1.md. Implemented subset: Session (§6.1, sign-in through deltos-identityd, docs/identityd.md), Library (§6.2) and Search (§6.3) groups, /status, progress events (§8), Classroom lists and progress (§6.6), the admin endpoints through deltos-shelld (§6.8), the outline and reader reads of Reading (§6.4) and the Personal group (§6.5, private to the signed-in person, not Guest, Cache-Control: no-store). Every endpoint except sign-in needs identityd's session cookie (delt_session, or __Host-delt_session over HTTPS). Every POST, PUT, PATCH and DELETE needs Origin equal to the WebOS origin and, once signed in, X-Delt-CSRF equal to the session's csrf_token. Pack content is served on pack hostnames, not here (§4)."
+    "description": "docs/deltd-api-v1.md. Implemented subset: Session (§6.1, sign-in through deltos-identityd, docs/identityd.md), Library (§6.2) and Search (§6.3) groups, /status, progress events (§8), Export (§6.7), Classroom lists and progress (§6.6), the admin endpoints through deltos-shelld (§6.8), the outline and reader reads of Reading (§6.4) and the Personal group (§6.5, private to the signed-in person, not Guest, Cache-Control: no-store). Every endpoint except sign-in needs identityd's session cookie (delt_session, or __Host-delt_session over HTTPS). Every POST, PUT, PATCH and DELETE needs Origin equal to the WebOS origin and, once signed in, X-Delt-CSRF equal to the session's csrf_token. Pack content is served on pack hostnames, not here (§4)."
   },
   "paths": {
     "/api/v1/status": {
@@ -3471,7 +3471,7 @@
     "/api/v1/jobs/{id}": {
       "get": {
         "summary": "State of a job",
-        "x-permission": "The person who started it · Secure",
+        "x-permission": "The person who started it · Secure (an export's job: the person who asked, any connection)",
         "parameters": [
           {
             "name": "id",
@@ -3716,6 +3716,162 @@
             "$ref": "#/components/responses/Problem"
           },
           "405": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/api/v1/exports": {
+      "post": {
+        "summary": "Export a page, one section of it, or one of my reading lists as HTML, EPUB or PDF (PDF: a print-ready page for now). Returns a job.",
+        "x-permission": "Signed in, not Guest",
+        "responses": {
+          "202": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "410": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "format"
+                ],
+                "properties": {
+                  "format": {
+                    "type": "string",
+                    "enum": [
+                      "html",
+                      "epub",
+                      "pdf"
+                    ]
+                  },
+                  "pack": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "section": {
+                    "type": "integer",
+                    "description": "A passage ordinal from the page's outline"
+                  },
+                  "list_id": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/exports/{id}": {
+      "get": {
+        "summary": "State of an export job",
+        "x-permission": "The person who asked",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/api/v1/exports/{id}/file": {
+      "get": {
+        "summary": "Download the finished file",
+        "x-permission": "The person who asked",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "409": {
             "$ref": "#/components/responses/Problem"
           }
         }

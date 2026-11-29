@@ -625,8 +625,9 @@ async fn openapi_lists_every_route_the_api_answers() {
     }
     for p in paths.keys() {
         let probe = p.replace("{uuid}", SCIENCE_ID);
-        let (st, _) = b.api(&format!("{probe}?q=x"), Some("alice-token")).await;
-        assert_ne!(st, StatusCode::NOT_FOUND, "{p} is documented but not answered");
+        let (st, v) = b.api(&format!("{probe}?q=x"), Some("alice-token")).await;
+        // a route that answers "no such job" for a made-up id is still a route
+        assert!(st != StatusCode::NOT_FOUND || v["title"] != "No such endpoint.", "{p} is documented but not answered: {v}");
     }
 }
 

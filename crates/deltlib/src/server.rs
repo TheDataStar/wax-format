@@ -42,6 +42,8 @@ pub struct AppState {
     pub ca_cert: Option<std::path::PathBuf>,
     /// The key holder, for the admin endpoints (deltd API §6.8).
     pub shell: Option<Arc<dyn crate::admin::Shell>>,
+    /// Export jobs and their finished files, in memory (deltd API §6.7).
+    pub exports: Arc<crate::export::Exports>,
 }
 
 impl AppState {
@@ -54,6 +56,7 @@ impl AppState {
             https_available: false,
             ca_cert: None,
             shell: None,
+            exports: Arc::default(),
         }
     }
 
@@ -117,6 +120,7 @@ async fn dispatch(State(st): State<AppState>, req: Request) -> Response<Body> {
             ca_cert: st.ca_cert.clone(),
             personal: st.zone.personal.clone(),
             shell: st.shell.clone(),
+            exports: Arc::clone(&st.exports),
         };
         return api.handle(&parts.method, &path, parts.uri.query(), &parts.headers, &body, &conn).await;
     }

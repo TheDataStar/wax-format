@@ -103,3 +103,11 @@ Built against deltd API §6.4 and §6.5 and §11 step 3.
 * The Delt desktop app still keeps its own store (`delt-desktop/src/store.rs`, one person, notes without passages). Moving it onto `deltlib::personal` changes what is on people's disks, so it is its own step.
 * A highlight check decodes the page twice (once for the text, once inside `passages()`); pages are small and this runs only after an update. A `wax-core` call that returns both would remove it.
 * History is one SQLite write per page read. Not yet measured on an SD card; if it shows, writes can be batched.
+
+## Export (2026-11-29, API §6.7)
+
+`src/export.rs`, tested in `tests/export.rs`. One page, one section of it (a passage ordinal), or one of the person's own reading lists, as one HTML file or an EPUB 3 book; `pdf` gives the print-ready HTML page with a note, because no PDF engine has been measured on the minimum spec (API §10 #11). The content is `reading::readable`'s (text and images, never scripts or styles), images carried inside the file within 2 MiB each and 16 MiB in all, SVG left out. Every file ends with each pack's name, edition, licence, attribution and source from its manifest, "not stated in the pack" when the manifest is silent.
+
+**Retention, decided here (API §10 #8):** memory only, the newest 5 per person within 64 MiB for the box, gone when `deltd` restarts. Nothing touches the disk. A job is `x` + 64 random bits, answered on `/exports/{id}` and on `/jobs/{id}` (ids starting `x` are routed to export before admin, so shelld never sees them).
+
+**Not done.** A real PDF (needs a measured engine). Exporting from the desktop app (its API has no `personal` store). Large exports are built in memory in one go; 32 MiB is the cap.
