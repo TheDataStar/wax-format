@@ -54,6 +54,7 @@ pub const FILES: &[(&str, &[u8])] = &[
     ("js/apps/about.js", include_bytes!("../webos/js/apps/about.js")),
     ("js/apps/saved.js", include_bytes!("../webos/js/apps/saved.js")),
     ("js/apps/classroom.js", include_bytes!("../webos/js/apps/classroom.js")),
+    ("js/apps/admin.js", include_bytes!("../webos/js/apps/admin.js")),
 ];
 
 /// The page's Content-Security-Policy (deltd API §3 rule 12): its own files

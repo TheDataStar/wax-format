@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # A whole box on this machine for the WebOS browser checks (docs/webos.md §8):
 # the real identityd, the box's own certificates, deltd on ports 80 and 443,
-# and three small packs built by wss. Run as root (ports 80/443, and identityd
-# trusts uid 0 as deltd here: --deltd-uid, tests only).
+# deltos-shelld on a test root (as nobody), and three small packs built by wss.
+# Run as root (ports 80/443); identityd trusts uid 0 as deltd here (--deltd-uid,
+# tests only).
 #
 #   rig.sh DIR        build packs, start everything, write DIR/state.json
 #   rig.sh DIR stop   stop what the first call started
@@ -19,16 +20,22 @@ ADDR=${RIG_ADDR:-$(hostname -I 2>/dev/null | awk '{print $1}')}
 ADDR=${ADDR:-127.0.0.1}
 
 if [ "${2:-}" = stop ]; then
-  for p in deltd identityd; do [ -f "$DIR/$p.pid" ] && kill "$(cat "$DIR/$p.pid")" 2>/dev/null || true; done
+  for p in deltd identityd shelld; do [ -f "$DIR/$p.pid" ] && kill "$(cat "$DIR/$p.pid")" 2>/dev/null || true; done
+  mountpoint -q "$DIR/sh/drives/usb-stick" && umount "$DIR/sh/drives/usb-stick"
   exit 0
 fi
 
-cargo build --release -q -p deltlib -p deltos-identity -p deltos-tls -p wss-core --bins --manifest-path "$ROOT/Cargo.toml"
+mkdir -p "$DIR"
+if ! setpriv --reuid=nobody --regid=nogroup --clear-groups test -x "$DIR"; then
+  echo "rig.sh: $DIR must be reachable by user nobody (shelld runs as nobody); use a folder under /tmp" >&2; exit 1
+fi
+cargo build --release -q -p deltlib -p deltos-identity -p deltos-tls -p wss-core -p deltos-shelld -p deltos-net --bins --manifest-path "$ROOT/Cargo.toml"
 mkdir -p "$DIR"/{packs,b4,deltd,id,ca,tls,src}
-for p in deltd identityd; do [ -f "$DIR/$p.pid" ] && kill "$(cat "$DIR/$p.pid")" 2>/dev/null || true; done
+for p in deltd identityd shelld; do [ -f "$DIR/$p.pid" ] && kill "$(cat "$DIR/$p.pid")" 2>/dev/null || true; done
 sleep 0.3
+mountpoint -q "$DIR/sh/drives/usb-stick" && umount "$DIR/sh/drives/usb-stick"
 # every run is a fresh box: no people, sessions or personal data left over
-rm -rf "$DIR"/deltd "$DIR"/id "$DIR"/admin-password "$DIR"/state.json && mkdir -p "$DIR"/deltd "$DIR"/id
+rm -rf "$DIR"/deltd "$DIR"/id "$DIR"/admin-password "$DIR"/state.json "$DIR"/sh && mkdir -p "$DIR"/deltd "$DIR"/id "$DIR"/sh/{root,drives/usb-stick,net,incoming}
 
 # --- three small packs: English (open to guests), English, French ---
 python3 -I "$HERE/make-sources.py" "$DIR/src"
@@ -51,13 +58,32 @@ build volcans volcans "Les volcans" fr 2026.11.1
 # --- identityd, and the first admin ---
 "$BIN/deltos-identity-provision" --dir "$DIR/id" --display-name "Ms Reyes" --sign-in-name admin \
   | sed -n 's/^Password, shown this once and never stored: //p' > "$DIR/admin-password"
-"$BIN/deltos-identityd" --dir "$DIR/id" --socket "$DIR/identityd.sock" --deltd-uid 0 --shelld-uid 0 \
+# shelld runs as its own user, as on a box: identityd tells its two callers apart by user
+SH_UID=$(id -u nobody)
+rm -f "$DIR/identityd.sock"  # a stale socket would end the wait below too early
+"$BIN/deltos-identityd" --dir "$DIR/id" --socket "$DIR/identityd.sock" --deltd-uid 0 --shelld-uid "$SH_UID" \
   >"$DIR/identityd.log" 2>&1 & echo $! > "$DIR/identityd.pid"
 for _ in $(seq 50); do [ -S "$DIR/identityd.sock" ] && break; sleep 0.1; done
+chmod 666 "$DIR/identityd.sock"  # tests only: on a box a group grants this
+
+# --- deltos-shelld, the key holder, on a test root (rule: only deltd may call it).
+# A hotspot box's network settings; a "USB stick" to back up to; no pack or
+# add-on key, so installs are refused exactly as on a box without one.
+printf 'mode=hotspot\ninterface=wlan0\naddress=10.42.0.1/24\nuplink_interface=eth0\nssid=Class 5a library\npassphrase=rig-passphrase-1\ncountry=GB\nchannel=6\n' > "$DIR/sh/net.conf"
+"$BIN/deltos-net-provision" "$DIR/sh/net/registry.sqlite" "$DIR/sh/net.conf" >/dev/null
+cp "$DIR/packs/"*.wax "$DIR/sh/incoming/" 2>/dev/null || true
+# a "USB stick": shelld lists only real mount points as drives
+mount -t tmpfs -o size=64m tmpfs "$DIR/sh/drives/usb-stick"
+chown -R nobody "$DIR/sh"
+setpriv --reuid=nobody --regid=nogroup --clear-groups "$BIN/deltos-shelld" --socket "$DIR/sh/shelld.sock" --identityd "$DIR/identityd.sock" --action-log "$DIR/sh/actions.log" \
+  --deltd-uid 0 --net-registry "$DIR/sh/net/registry.sqlite" --net-settings "$DIR/sh/net/run" --root "$DIR/sh/root" \
+  --drives "$DIR/sh/drives" --pack-source incoming="$DIR/sh/incoming" --pack-check "$BIN/deltos-pack-check" \
+  >"$DIR/shelld.log" 2>&1 & echo $! > "$DIR/shelld.pid"
+for _ in $(seq 50); do [ -S "$DIR/sh/shelld.sock" ] && break; sleep 0.1; done
 
 # --- deltd: plain HTTP for visitors, HTTPS for admins and teachers ---
 "$BIN/deltd" --packs "$DIR/packs" --catalog-dir "$DIR/b4" --state-dir "$DIR/deltd" --webos-host home.deltos.lan \
-  --identity-socket "$DIR/identityd.sock" --listen $ADDR:80 --tls-listen $ADDR:443 --tls-cert-dir "$DIR/tls" \
+  --identity-socket "$DIR/identityd.sock" --shelld-socket "$DIR/sh/shelld.sock" --listen $ADDR:80 --tls-listen $ADDR:443 --tls-cert-dir "$DIR/tls" \
   >"$DIR/deltd.log" 2>&1 & echo $! > "$DIR/deltd.pid"
 for _ in $(seq 100); do curl -s -o /dev/null --noproxy '*' --resolve home.deltos.lan:80:$ADDR http://home.deltos.lan/ && break; sleep 0.1; done
 

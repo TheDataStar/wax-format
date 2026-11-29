@@ -216,6 +216,7 @@ function renderBrandMenu() {
   fill($("#brandmenu"), h("div.menu-in",
     item("info", t("brand.about"), () => openApp("about")),
     item("gear", t("brand.settings"), () => openApp("settings")),
+    available(byId.admin) ? item("sliders", t("app.admin"), () => openApp("admin")) : null,
     h("hr"),
     item("wins", t("ov"), overview),
     item("home", t("brand.desktop"), () => wm.goHome()),

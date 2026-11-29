@@ -345,6 +345,7 @@ await step("teacher", async () => {
   await page.waitForSelector("#homein .widget");
   check("over HTTPS the teacher signs in, and the top bar shows the secure connection", (await page.textContent("#connChip")).includes("Secure"));
   await page.click("#brandBtn");
+  check("a teacher is not offered Box settings", (await page.locator("#brandmenu button", { hasText: "Box settings" }).count()) === 0);
   await page.locator("#brandmenu button", { hasText: "About this box" }).click();
   await page.waitForSelector(".win.front .kv");
   await page.waitForTimeout(300);
@@ -422,6 +423,102 @@ await step("teacher", async () => {
   await page.locator(`${W} .hl button`, { hasText: "Who has read it" }).click();
   await page.waitForSelector(`${W} .meter`);
   check("the teacher sees the student's opening at once", (await page.textContent(`${W} .saved`)).includes("Opened by 2 of 2"));
+  done();
+  await ctx.close();
+});
+
+// ---------- stage 4: the admin looks after the box, over HTTPS only ----------
+await step("admin", async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, ignoreHTTPSErrors: true });
+  const page = await ctx.newPage();
+  const done = watch(page, "admin");
+  current = page;
+  const W = ".win.front";
+  await page.goto("https://home.deltos.lan/");
+  await page.click("text=Sign in with a password instead");
+  await page.fill("#who", state.admin.name);
+  await page.click("form button[type=submit]");
+  await page.waitForSelector("#pw");
+  await page.fill("#pw", state.admin.password);
+  await page.click("form button[type=submit]");
+  await page.waitForSelector("#homein .widget");
+  await page.click("#brandBtn");
+  await page.locator("#brandmenu button", { hasText: "Box settings" }).click();
+  await page.waitForSelector(`${W} .stats`);
+  await page.waitForTimeout(300);
+  const ov = await page.textContent(`${W} .saved`);
+  check("Box settings opens on an overview: working, packs, last backup never, and what needs the admin", ov.includes("Everything is working") && ov.includes("Never") && ov.includes("This box has never been backed up"), ov.slice(0, 400));
+  await shot(page, "17-admin-overview.png");
+
+  // a change the box wants the password for: answer the prompt if it comes
+  let asked = 0;
+  async function confirmIfAsked(until) {
+    const first = await Promise.race([
+      page.waitForSelector(".ask input[type=password]", { timeout: 60000 }).then(() => "ask"),
+      page.waitForSelector(until, { timeout: 60000 }).then(() => "done"),
+    ]);
+    if (first === "ask") {
+      asked++;
+      await page.fill(".ask input[type=password]", state.admin.password);
+      await page.click(".ask button[type=submit]");
+      await page.waitForSelector(until, { timeout: 60000 });
+    }
+  }
+
+  await page.locator(`${W} .side button`, { hasText: "Packs" }).click();
+  await page.waitForSelector(`${W} .row.item`);
+  const lib = await page.textContent(`${W} .saved`);
+  check("Packs lists the packs on the box, and a pack on the drive that is not signed cannot be installed", (await page.locator(`${W} .row.item`).count()) >= 3 && lib.includes("Cannot install") && lib.includes("not signed"), lib.slice(0, 400));
+  await shot(page, "18-admin-packs.png");
+
+  await page.locator(`${W} .side button`, { hasText: "Backups" }).click();
+  await page.waitForSelector(`${W} .card2:has-text('usb-stick')`);
+  await page.locator(`${W} .head button`, { hasText: "Back up now" }).click();
+  const pass = "river-lantern-42";
+  await page.locator(".formsheet input[type=password]").nth(0).fill(pass);
+  await page.locator(".formsheet input[type=password]").nth(1).fill("not-the-same-1");
+  await page.click(".formsheet button[type=submit]");
+  check("two different passphrases are caught before anything is sent", (await page.textContent(".formsheet .err")).includes("not the same"));
+  await page.locator(".formsheet input[type=password]").nth(1).fill(pass);
+  await page.click(".formsheet button[type=submit]");
+  await confirmIfAsked(`${W} .card2:has-text('Backup made')`);
+  const file = (await page.textContent(`${W} .card2:has-text('Backup made') dd.mono`)).trim();
+  check("a backup is made to the plugged-in drive and its file is named", /^deltos-backup-[\w-]+\.age$/.test(file), file);
+  await shot(page, "19-admin-backup.png");
+
+  await page.locator(`${W} button`, { hasText: "Restore from a backup" }).click();
+  await page.locator(".formsheet input[type=text]").fill(file);
+  await page.locator(".formsheet input[type=password]").fill(pass);
+  await page.click(".formsheet button[type=submit]");
+  await confirmIfAsked(`${W} .card2:has-text('What restoring would bring back')`);
+  const rv = await page.textContent(`${W} .card2:has-text('What restoring would bring back')`);
+  check("restoring first opens the backup and shows what it would bring back, changing nothing yet", rv.includes(file) && (await page.locator(`${W} button.dangerfill`, { hasText: "Restore" }).count()) === 1, rv.slice(0, 400));
+  await shot(page, "20-admin-restore-review.png");
+
+  await page.locator(`${W} .side button`, { hasText: "Wi-Fi and network" }).click();
+  await page.locator(`${W} .head button`, { hasText: "Change Wi-Fi" }).click();
+  const sheet = page.locator(".formsheet");
+  await sheet.locator("input").nth(0).fill("DeltOS Library");
+  await sheet.locator("input[type=password]").fill("short");
+  await sheet.locator("input").nth(2).fill("gb");
+  await page.click(".formsheet button[type=submit]");
+  check("a Wi-Fi password under 8 characters is caught before anything is sent", (await page.textContent(".formsheet .err")).includes("8 to 63"));
+  await sheet.locator("input[type=password]").fill("reading-room-7");
+  const askedBefore = asked;
+  await page.click(".formsheet button[type=submit]");
+  await confirmIfAsked(".toast:has-text('Wi-Fi changed')");
+  check("changing the Wi-Fi asks for the admin's password again, then is done", asked === askedBefore + 1);
+  await shot(page, "21-admin-network.png");
+
+  await page.locator(`${W} .side button`, { hasText: "Activity" }).click();
+  await page.waitForSelector(`${W} .table .tr:not(.th)`);
+  const act = await page.textContent(`${W} .table`);
+  check("Activity lists every change: the backup, its review and the Wi-Fi, made by you", act.includes("Backed up the box") && act.includes("Opened a backup to review") && act.includes("Changed the Wi-Fi") && act.includes("You"), act.slice(0, 500));
+  await shot(page, "22-admin-activity.png");
+
+  await page.locator(`${W} .side button`, { hasText: "Overview" }).click();
+  await page.waitForSelector(`${W} .stats`);
+  check("the overview now shows the last backup and nothing needing the admin", !(await page.textContent(`${W} .saved`)).includes("never been backed up"));
   done();
   await ctx.close();
 });

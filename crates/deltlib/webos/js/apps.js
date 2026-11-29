@@ -13,6 +13,9 @@ function inAClass(s) {
   return !!s?.class_or_group || (s?.permissions || []).some((p) => p.scope && TEACHING.includes(p.permission));
 }
 
+// Box settings is for people who may run the box (admin.console, box-wide).
+const boxWide = (s, p) => !!s && (s.all_permissions || (s.permissions || []).some((x) => x.permission === p && !x.scope));
+
 export const APPS = [
   { id: "library", group: "learn", icon: "book", colour: "#c0612a", load: () => import("./apps/library.js") },
   { id: "reader", group: null, icon: "page", colour: "#3c6b9e", multi: true, load: () => import("./apps/reader.js") },
@@ -20,6 +23,7 @@ export const APPS = [
   { id: "classroom", group: "learn", icon: "people", colour: "#2f7d6d", personal: true, when: inAClass, load: () => import("./apps/classroom.js") },
   { id: "search", group: "learn", icon: "search", colour: "#2f6fb3", load: () => import("./apps/search.js") },
   { id: "settings", group: "system", icon: "gear", colour: "#555b66", load: () => import("./apps/settings.js") },
+  { id: "admin", group: "system", icon: "sliders", colour: "#7a5c2e", when: (s) => boxWide(s, "admin.console"), load: () => import("./apps/admin.js") },
   { id: "about", group: "system", icon: "info", colour: "#3f7a63", load: () => import("./apps/about.js") },
 ];
 

@@ -50,6 +50,22 @@ The Classroom app shows for anyone in a class (the session's `class_or_group`) o
 
 `GET /session` now also gives the person's own `class_or_group` (API §6.1, changed 2026-11-29), which is how a student's screen knows which class's lists to ask for.
 
+### Stage 4, Box settings (the Admin Dashboard)
+
+"Box settings" is in the launcher and the DeltOS menu for anyone holding `admin.console` box-wide, and for no one else. It works over the secure connection only; opened over plain HTTP it says so and points to About. Every change goes `deltd` → `deltos-shelld` (API §6.8), checked by both; work that takes a while is a job the screen follows to its end; when the box answers `confirmation_required`, the screen asks for the password once and sends it inside that one request only (it is never kept).
+
+| Section | What the admin can do |
+|---|---|
+| Overview | Whether everything is working, packs, devices connected now, add-ons, the last backup (from the action log), what needs them (damaged packs, never backed up), the last five changes, the box's software and drives. |
+| Packs | Every pack on the box, with remove and (when an earlier edition is kept) go back; packs found on a plugged-in drive, with install for signed ones and "Cannot install" for unsigned ones. |
+| Add-ons | Installed add-ons (start, stop, go back, remove keeping or dropping their data) and bundles found on a drive. Empty until an add-on key exists and G1 can start add-ons. |
+| Wi-Fi and network | Change the hotspot (name, password, country, channel; asks for the password again), devices connected now with name-it and keep-this-address, names on the network, and sharing an uplink. |
+| Backups | Drives, "Back up now" (drive, passphrase typed twice, 10 characters minimum), and restore as two steps: open the backup and review what it would bring back (people, admins, packs to reinstall, Wi-Fi, whether the certificate is the same), then restore. |
+| Activity | Every change from shelld's action log, in plain words, who made it and how it went. |
+| About | The box software, its features, the certificate's fingerprint, and what Box settings will gain later. |
+
+Only what the box can carry out today is shown. Health and services, storage, power and time, the home screen, updates, other boxes and the first-run wizard (`base-addons-admin.md` §8) wait for their shelld actions (`docs/shelld.md` §6); About says they come later rather than showing controls that do nothing.
+
 Every word on the screen comes from one message table (`js/strings-en.js`), so the shell is translatable (contract §16); English is the only table so far.
 
 ## 3. How `deltd` serves it
@@ -95,6 +111,10 @@ None of these is a contract value; each is the WebOS's own and can change withou
 11. **A teacher gives a class a list from Saved.** Lists are made once, in Saved, and a copy is given (API §6.6); Classroom does not have a second list editor.
 12. **Opening an open app again refreshes it** (`win.onReopen`), so a student coming back to Classroom sees the pages they have just read ticked.
 13. **"Completed" shows only when a pack reports it.** Static pages send no `unit_completed` (§7 #3), so for most packs only "opened" fills in; the screen says nothing it cannot know.
+14. **Box settings is a separate app, not a separate look.** It is a window like any other, in the same visual language (CLAUDE.md "one WebOS"), shown only to `admin.console` holders.
+15. **The password for a re-confirmation is asked for when the box asks**, not before every change, so the box (not the screen) decides which actions need it.
+16. **Forms check what they can before sending** (a Wi-Fi password of 8 to 63 characters, a two-letter country, passphrases that match), in the screen's own words; the box checks everything again.
+17. **The "last backup" comes from the action log**, the only record the box has of one; there is no backup listing yet (§7 #9).
 
 ## 5. What it costs to load
 
@@ -102,15 +122,17 @@ Measured by the browser check (2026-11-29, Chromium, 13 files). An app's own fil
 
 | | Bytes over the network |
 |---|---|
-| First visit, everything gzipped | **47,423** (stage 3; 45,674 at stage 2, 42,924 at stage 1) |
+| First visit, everything gzipped | **51,156** (stage 4, the larger message table; 47,423 at stage 3, 45,674 at stage 2, 42,924 at stage 1) |
 | Every visit after (the page's `304` and nothing else) | **506** |
 
-The browser check fails if the first visit passes **60,000 bytes**. `deltlib/tests/webos.rs` also adds up every file the screen has, apps not yet opened included (**64,801 bytes** gzipped at stage 3), and fails past **100,000**: the measured build plus room for the Admin Dashboard. On the box's Wi-Fi (`base-addons-admin.md` §4, the radio is the limit) forty phones joining at once cost under 2 MB together, once. A jump in this number means something heavy slipped in.
+The browser check fails if the first visit passes **60,000 bytes**. `deltlib/tests/webos.rs` also adds up every file the screen has, apps not yet opened included (**75,896 bytes** gzipped at stage 4; 64,801 at stage 3), and fails past **100,000**. On the box's Wi-Fi (`base-addons-admin.md` §4, the radio is the limit) forty phones joining at once cost under 2 MB together, once. A jump in this number means something heavy slipped in.
 
 ## 6. How it is checked
 
 * `cargo test -p deltlib --test webos` and the unit tests in `webos.rs`: headers, caching, gzip round trip, `304`, `404`/`405`, the WebOS on its hostname only and the API unchanged, the size budget, no inline script, every file listed.
-* `crates/deltlib/tests/webos-e2e/`: `rig.sh DIR` builds and starts a whole box on this machine (three packs made with `wss`, certificates, `identityd`, `deltd` on HTTP and HTTPS), `setup.py` adds a teacher and a class with sign-in cards, and `e2e.mjs DIR [SHOTS]` drives Chromium as a laptop, a phone and a teacher: 67 checks (stage 3 adds a teacher making a list, giving it to the class, seeing who opened it, making a new card, the card's QR code read back by an independent reader and used to sign the student in on a new phone, the student's ticked class list, and the teacher's view updating; stage 2 adds bookmark, list, reader view, highlight and note, file export with its licence, every Saved section, the whole-data download, and both progress events accepted by the box), including no script error, missing message or CSP refusal anywhere. `rig.sh DIR stop` ends it. Every run starts a fresh box (no people or personal data left from the last). Result 2026-11-29: **67/67** (57/57 at stage 2, 44/44 at stage 1).
+* `crates/deltlib/tests/webos-e2e/`: `rig.sh DIR` builds and starts a whole box on this machine (three packs made with `wss`, certificates, `identityd`, `deltd` on HTTP and HTTPS), `setup.py` adds a teacher and a class with sign-in cards, and `e2e.mjs DIR [SHOTS]` drives Chromium as a laptop, a phone, a teacher and the admin: 78 checks (stage 4 adds the admin over HTTPS: Box settings hidden from a teacher, the overview, packs with unsigned ones refused, a backup made to a drive with mismatched passphrases caught first, the backup opened for review without restoring, the Wi-Fi changed after the password is asked again, every change in Activity, and the overview updated; stage 3 adds a teacher making a list, giving it to the class, seeing who opened it, making a new card, the card's QR code read back by an independent reader and used to sign the student in on a new phone, the student's ticked class list, and the teacher's view updating; stage 2 adds bookmark, list, reader view, highlight and note, file export with its licence, every Saved section, the whole-data download, and both progress events accepted by the box), including no script error, missing message or CSP refusal anywhere. `rig.sh DIR stop` ends it. Every run starts a fresh box (no people or personal data left from the last). Result 2026-11-29: **78/78** (67/67 at stage 3, 57/57 at stage 2, 44/44 at stage 1).
+
+Since stage 4 the rig also runs the real `deltos-shelld` on a test root, **as user `nobody`** (as on a box, `identityd` tells `deltd` and shelld apart by user id), with a small tmpfs mounted as the drive `usb-stick` (shelld lists only real mount points) and the packs offered from an `incoming` folder. So `DIR` must be a folder `nobody` can reach, such as `/tmp/webos-rig`; `rig.sh` refuses one it cannot.
 
 The QR check needs a QR reader: Python with `zxing-cpp` and `Pillow`, named by `QR_PYTHON` (default `python3`). Without one it prints a `SKIPPED (` line and signs the student in with the typed code instead; `DELTOS_REQUIRE_QR=1` makes a missing reader a failure, as the other require flags do (CLAUDE.md). The rig listens on the machine's own network address, not loopback, because `deltd` treats loopback as the box's own screen (kiosk).
 
@@ -124,11 +146,14 @@ The QR check needs a QR reader: Python with `zxing-cpp` and `Pillow`, named by `
 | 4 | Translations beyond English | The table is ready; no other language's text exists | Shell translators |
 | 5 | Measured load on the minimum spec | Only measured on Chromium on x86 so far; the real Pi waits (no real-Pi testing yet) | Directive 01 rigs |
 | 6 | Pictures in reader view | The API says reader view's images are "for the WebOS to load from the person's pack hostname" (§6.4), but every pack-zone answer carries `Cross-Origin-Resource-Policy: same-origin` (§4.2), which stops the WebOS loading them. Reader view shows each picture's description instead. The fix is the API's to choose (a CORP exception for images, or images served through `/api/`); filed here as a defect, not decided. | `deltd-api-v1.md` |
+| 7 | The pack id for an install | `POST /installs` needs the pack's `archive_uuid`, but `GET /installs/sources` gives only the file, its size and whether it is signed, so the screen has to ask the admin to type the id. The listing should give the id `deltos-pack-check` already reads. Filed here as a defect for API §6.8; the screen asks rather than guessing. | `deltd-api-v1.md` §6.8, shelld |
+| 8 | Everyone on the box | There is no box-wide people listing (only a class's members, §6.6), so Box settings has no People section yet: an admin cannot list, add or remove people, or edit roles, from the screen. Needs `GET /profiles` and F1's role editing. | `deltd-api-v1.md` §6.1, Track F |
+| 9 | Backups on a drive | No action lists the backups on a drive, so restoring asks for the backup file's name (the screen shows it after each backup). | `docs/shelld.md`, privilege boundary §8 |
 
 ## 8. Stages
 
 1. **The shell** (built 2026-11-29): sign-in, the desktop and phone shell, Library, Reader, Search, Settings, About. Served by `deltd`, checked in a real browser.
 2. **Personal reading** (built 2026-11-29): bookmarks, highlights with notes, reading lists, history and export (API §6.5, §6.7) as apps and as reader tools; reader mode; `pack_opened` and `pack_closed` progress events.
 3. **Classroom** (built 2026-11-29): a teacher's lists assigned to a class and who opened or completed each item (API §6.6, HTTPS), sign-in cards to print, the class's students.
-4. **Admin Dashboard**: `base-addons-admin.md` §8 on the admin endpoints (API §6.8), over HTTPS with re-confirmation.
+4. **Box settings, the Admin Dashboard** (built 2026-11-29): `base-addons-admin.md` §8 on the admin endpoints (API §6.8), over HTTPS with re-confirmation: overview, packs, add-ons, Wi-Fi and network, backups and restore review, activity.
 5. **Measure** on the emulated ARM64 box (and the real one when testing starts), and fix what that finds. The capacity record's `first_visit_bytes` (`crates/deltos-apps/capacity/measured-x86-dev-one-core.toml`, 829,968, measured before the WebOS existed) is to be measured again against the real screen then.
