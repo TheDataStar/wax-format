@@ -19,14 +19,17 @@ use crate::secret;
 /// The database's schema version (contract §10: refuse a newer one).
 /// 2 (2026-11-27): `progress_events` (contract §5.2), added to a schema-1
 /// register in place when it is opened.
-pub const SCHEMA_VERSION: i64 = 2;
+/// 3 (2026-11-29): the built-in `teacher` bundle holds `lists.assign`
+/// (contract §13.2, answered on deltd API §10 #3's recommendation); a
+/// schema-2 register's built-in `teacher` gains it when opened.
+pub const SCHEMA_VERSION: i64 = 3;
 
 /// The built-in role bundles (contract §4.2's seed values). `admin` holds
 /// every permission, including ones apps add later, as a property of the
 /// bundle rather than a list.
 const SEED_ROLES: &[(&str, bool, &[&str])] = &[
     ("admin", true, &[]),
-    ("teacher", false, &["profile.manage", "progress.view", "progress.view.self"]),
+    ("teacher", false, &["profile.manage", "progress.view", "progress.view.self", "lists.assign"]),
     ("student", false, &["progress.view.self"]),
     ("guest", false, &[]),
 ];
@@ -169,6 +172,9 @@ pub struct SessionView {
     pub partition: String,
     pub expires_at: i64,
     pub idle_seconds: i64,
+    /// The person's class or group (Track F §3), if any.
+    #[serde(default)]
+    pub class_or_group: Option<String>,
     /// `true` when a role holds every permission (`admin`).
     pub all_permissions: bool,
     pub permissions: Vec<Held>,
@@ -439,6 +445,39 @@ pub struct Recorded {
     pub seq: i64,
 }
 
+/// Most items one class progress question may ask about: a reading list's
+/// own limit (`deltlib::personal::MAX_LIST_ITEMS`).
+pub const MAX_PROGRESS_ITEMS: usize = 100;
+
+/// One page on an assigned list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProgressItem {
+    pub pack_id: String,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClassMember {
+    pub profile_id: String,
+    pub display_name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemProgress {
+    pub pack_id: String,
+    pub path: String,
+    /// Members who opened the page, by `profile_id`.
+    pub opened: Vec<String>,
+    /// Members whose pack reported the page completed.
+    pub completed: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClassProgress {
+    pub members: Vec<ClassMember>,
+    pub items: Vec<ItemProgress>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProgressEvent {
     pub event_id: String,
@@ -532,6 +571,16 @@ impl Register {
                     "BEGIN; {PROGRESS_SCHEMA} UPDATE meta SET value = '2' WHERE key = 'schema_version'; COMMIT;"
                 ))?;
             }
+            if v < 3 {
+                // 2 -> 3: the built-in teacher bundle assigns reading lists
+                c.execute_batch(
+                    "BEGIN;
+                     INSERT OR IGNORE INTO role_permissions
+                         SELECT name, 'lists.assign' FROM roles WHERE name = 'teacher' AND built_in = 1;
+                     UPDATE meta SET value = '3' WHERE key = 'schema_version';
+                     COMMIT;",
+                )?;
+            }
         }
         Ok(Register {
             db: Mutex::new(c),
@@ -584,7 +633,7 @@ impl Register {
         let row = c
             .query_row(
                 "SELECT s.profile_id, p.display_name, p.kind, s.browser_hash, s.secure, s.kiosk, s.csrf,
-                        s.last_active, s.idle_limit, s.expires_at
+                        s.last_active, s.idle_limit, s.expires_at, p.class_or_group
                  FROM sessions s JOIN profiles p USING (profile_id) WHERE s.session_hash = ?1",
                 [session_hash],
                 |r| {
@@ -599,11 +648,12 @@ impl Register {
                         r.get::<_, i64>(7)?,
                         r.get::<_, i64>(8)?,
                         r.get::<_, i64>(9)?,
+                        r.get::<_, Option<String>>(10)?,
                     ))
                 },
             )
             .optional()?;
-        let Some((pid, name, kind, browser, secure, kiosk, csrf, last, idle, expires)) = row else {
+        let Some((pid, name, kind, browser, secure, kiosk, csrf, last, idle, expires, class_or_group)) = row else {
             return Ok(None);
         };
         if now >= expires || now - last >= idle {
@@ -635,6 +685,7 @@ impl Register {
             partition,
             expires_at: expires.min(now.max(last) + idle),
             idle_seconds: idle,
+            class_or_group,
             all_permissions: all,
             permissions: perms,
         }))
@@ -1366,6 +1417,64 @@ impl Register {
     /// One person's events from one source after `after_seq`, in order, at
     /// most `limit`. For the box's own readers (the class progress view,
     /// rollups); not a socket call.
+    /// Whether this live session's person holds `permission` at `scope`
+    /// (a box-wide grant covers every scope). `false` when not signed in.
+    pub fn holds(&self, token: &str, permission: &str, scope: Option<&str>) -> Result<bool> {
+        Ok(self.session(token)?.is_some_and(|s| s.holds(permission, scope)))
+    }
+
+    /// For each item of a class's assigned list, which members of the class
+    /// opened it (`entry_viewed`) and which completed it (`unit_completed`),
+    /// for a teacher holding `progress.view` for that class, over a secure
+    /// session (contract §4.2, deltd API §6.6). Only the items asked about
+    /// are looked at; nothing else a member read is answered, and no note
+    /// is here to answer. An item is a page: an event counts for it when its
+    /// `pack_id` is the item's pack and its payload's `path` the item's path.
+    pub fn class_progress(&self, ctx: &Ctx, token: &str, class: &str, items: &[ProgressItem]) -> Result<ClassProgress> {
+        let s = self.secure_session(ctx, token)?;
+        if !s.holds("progress.view", Some(class)) {
+            return Err(Error::PermissionDenied);
+        }
+        valid_text(class, "class", 64)?;
+        if items.len() > MAX_PROGRESS_ITEMS {
+            return Err(Error::Invalid(format!("at most {MAX_PROGRESS_ITEMS} items")));
+        }
+        let c = self.db();
+        let members: Vec<ClassMember> = c
+            .prepare(
+                "SELECT profile_id, display_name FROM profiles
+                 WHERE class_or_group = ?1 AND kind != 'guest' ORDER BY display_name, profile_id",
+            )?
+            .query_map([class], |r| Ok(ClassMember { profile_id: r.get(0)?, display_name: r.get(1)? }))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .into_iter()
+            // the class's own teachers are not reported on
+            .filter(|m| {
+                effective(&c, &m.profile_id).map_or(true, |(all, held)| {
+                    !(all || held.iter().any(|h| h.permission == "progress.view" && (h.scope.is_none() || h.scope.as_deref() == Some(class))))
+                })
+            })
+            .collect();
+        let member_ids: BTreeSet<&str> = members.iter().map(|m| m.profile_id.as_str()).collect();
+        let mut st = c.prepare(
+            "SELECT DISTINCT e.profile_id FROM progress_events e JOIN profiles p USING (profile_id)
+             WHERE p.class_or_group = ?1 AND p.kind != 'guest' AND e.event_source = 'wax_pack'
+               AND e.pack_id = ?2 AND e.event_type = ?3 AND json_extract(e.payload, '$.path') = ?4
+             ORDER BY e.profile_id",
+        )?;
+        let mut out = Vec::with_capacity(items.len());
+        for it in items {
+            let mut who = |t: &str| -> rusqlite::Result<Vec<String>> {
+                st.query_map(params![class, it.pack_id, t, it.path], |r| r.get(0))?.collect()
+            };
+            let only_members = |v: Vec<String>| -> Vec<String> { v.into_iter().filter(|p| member_ids.contains(p.as_str())).collect() };
+            let opened = only_members(who("entry_viewed")?);
+            let completed = only_members(who("unit_completed")?);
+            out.push(ItemProgress { pack_id: it.pack_id.clone(), path: it.path.clone(), opened, completed });
+        }
+        Ok(ClassProgress { members, items: out })
+    }
+
     pub fn progress_events(&self, profile_id: &str, source: &str, after_seq: i64, limit: usize) -> Result<Vec<ProgressEvent>> {
         let c = self.db();
         let mut st = c.prepare(

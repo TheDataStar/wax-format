@@ -200,6 +200,14 @@ Classes are `identityd`'s `class_or_group` (Track F §3).
 
 The progress view reports **only the items on the assigned list.** The events behind it record more (contract §5.2), but no endpoint shows a teacher anything else a student read, and never their notes.
 
+**As built (2026-11-29, `crates/deltlib/src/classes.rs`).**
+
+- `POST /classes/{id}/lists` takes `{"list_id"}`, one of the teacher's own §6.5 lists, and assigns a **copy** of it as it is then (`201`). Later edits to the teacher's own list change nothing the class was given. `DELETE /classes/{id}/lists/{list}` takes an assigned list back, with the same permission (added here).
+- `GET /classes/{id}/lists` answers anyone whose class is `{id}`, and anyone holding `lists.assign` or `progress.view` for it. Assigned lists are kept in `deltd`'s store beside personal data (`personal.sqlite`, schema 2).
+- `GET /classes/{id}/lists/{list}/progress` gives `members` (the class's students, not its teachers) and, for each item, `opened` and `completed`, each a list of `{profile_id, display_name}`. `identityd` answers it (`class_progress`): it checks `progress.view` for the class over a secure session itself, and it is asked about exactly the list's items.
+- **An event counts for an item** when its `pack_id` is the item's pack and its payload's `path` is the item's path. *Opened* is `entry_viewed`, which `deltd` records with the page path (§8.2). *Completed* is `unit_completed`, relayed from the pack with the page in `payload.path` (decided 2026-11-29: contract §5.2 leaves the payload to the source, and a static page sends no `unit_completed`, so for most packs *completed* stays empty and says so rather than guessing).
+- Every answer is `Cache-Control: no-store`. Another class's list, or one that is gone, answers `item_not_found`, or `permission_denied` to someone who may not see that class's progress.
+
 ### 6.7 Export
 
 | Endpoint | Does | Needs |
@@ -327,7 +335,7 @@ Not answered here, and not to be filled in by whoever implements first. Items th
 |---|---|---|---|---|
 | 1 | ~~**The WebOS hostname**~~ | Needs a fixed name every client can reach; this API shares it | **Answered 2026-11-21: `home.deltos.lan`** (contract §8) | Contract §8 |
 | 2 | ~~**Where personal data lives**~~ | **Answered 2026-11-27 on this recommendation:** `/var/lib/deltos/deltd/personal.sqlite`, `deltd`'s alone, schema in `PRAGMA user_version` (contract §10); carried by every backup, and a newer schema refused on restore (`docs/box-backup.md` §3) | — | Closed |
-| 3 | **Who gets `lists.assign` by default** | Teachers need it on a fresh box | The shipped `teacher` bundle | Contract §4 |
+| 3 | ~~**Who gets `lists.assign` by default**~~ | **Answered 2026-11-29 on this recommendation:** the shipped `teacher` bundle, at its class's scope (contract §13.2, `identityd` register schema 3) | — | Closed |
 | 4 | ~~Teacher and admin passwords over plain HTTP~~ | **Decided 2026-11-20: HTTPS only** (§6.1) | — | Closed |
 | 5 | ~~How students sign in on their own phones~~ | **Decided 2026-11-20: teacher-issued sign-in card** (§6.1) | — | Closed |
 | 6 | ~~**How long a session lasts**~~ | **Answered 2026-11-21** (contract §13.2, `docs/identityd.md` §5) | — | Closed |
@@ -347,7 +355,7 @@ The first draft's questions 1 and 2 (the 32-profile limit and progress tied to a
 1. **Pack serving.** Hostname routing and the §4.4 checks, every row of §4.1, ETags per encoding, ranges, and the zstd and dictionary paths. Tested against the conformance corpus, including tombstones and rolled-back editions.
 2. **Sessions, library and search.** §6.1 through §6.3 and `/status`, with snippets behind a switch until their speed is measured. Tested with packs in several languages and tokenizers, and with a pack whose tokenizer the box cannot run.
 3. **Personal data and reading.** Bookmarks, highlights, lists, history, export of one's own data, reader mode, read-aloud, and the three progress paths. Highlights are tested across a real edition update, including the flagged case. *Built 2026-11-27 except read-aloud and the progress paths:* §6.5 in full and `outline` and `reader` from §6.4 (`crates/deltlib/src/me.rs`, `personal.rs`, `reading.rs`; `tests/personal.rs`). History is recorded by `deltd` as it serves a page on the person's pack hostname, the same path as `entry_viewed` (§8.2). Read-aloud waits on a measured text-to-speech engine. *The three progress paths, built 2026-11-27:* `POST /progress-events` (`crates/deltlib/src/progress.rs`) and `entry_viewed` as `deltd` serves a page, both stored by `identityd` in its register (`docs/identityd.md` §2; `tests/progress.rs`, and `tests/signin.rs` against the real service).
-4. **Admin, Classroom and export.** Every §6.8 endpoint through `deltos-shelld`, built to `docs/privilege-boundary.md`. Classroom lists, then HTML, EPUB and PDF export. *Admin endpoints built 2026-11-27 for every action shelld has* (packs, backups, the network, add-ons, the action log, jobs): `crates/deltlib/src/admin.rs`, tested end to end against the real `identityd` and `deltos-shelld` in `crates/deltlib/tests/admin.rs`. The rest of §6.8 follows its shelld actions; Classroom and export are not started.
+4. **Admin, Classroom and export.** Every §6.8 endpoint through `deltos-shelld`, built to `docs/privilege-boundary.md`. Classroom lists, then HTML, EPUB and PDF export. *Admin endpoints built 2026-11-27 for every action shelld has* (packs, backups, the network, add-ons, the action log, jobs): `crates/deltlib/src/admin.rs`, tested end to end against the real `identityd` and `deltos-shelld` in `crates/deltlib/tests/admin.rs`. The rest of §6.8 follows its shelld actions; *Classroom lists and their progress view built 2026-11-29* (§6.6, `crates/deltlib/src/classes.rs`, tested through the real `identityd` in `tests/signin.rs`). Export is not started.
 
 **In CI on every change:**
 
