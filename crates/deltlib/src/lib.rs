@@ -43,6 +43,7 @@ pub mod search;
 pub mod server;
 pub mod signin;
 pub mod tls;
+pub mod webos;
 
 pub use catalog::Catalog;
 pub use identity::{Identity, IdentitydLink, Session, StaticIdentity};

@@ -1,7 +1,8 @@
 //! `deltd`'s front door: one listener, routed by `Host` (Track A §20.3), so
 //! pack isolation holds at every profile, with or without a reverse proxy.
 //!
-//! * the WebOS hostname → the API ([`crate::api`]);
+//! * the WebOS hostname → the WebOS's own files ([`crate::webos`]) and,
+//!   under `/api/`, the API ([`crate::api`]);
 //! * a pack hostname in `deltos-packs.lan` → the pack zone ([`crate::packzone`]);
 //! * a phone's internet check, when switched on ([`AppState::answer_connectivity_checks`]),
 //!   answered from `deltos_net::connectivity`'s closed list;
@@ -105,6 +106,14 @@ async fn dispatch(State(st): State<AppState>, req: Request) -> Response<Body> {
     let (parts, body) = req.into_parts();
     let path = parts.uri.path().to_string();
 
+    if host == st.zone.webos_host && !path.starts_with("/api/") {
+        // the WebOS's own files (docs/webos.md §3); nothing else lives here
+        let mut r = crate::webos::serve(&parts.method, &path, &parts.headers).unwrap_or_else(refused);
+        if conn.https {
+            crate::api::hsts(r.headers_mut());
+        }
+        return r;
+    }
     if host == st.zone.webos_host {
         // API bodies are small JSON; anything bigger is refused unread
         let Ok(body) = axum::body::to_bytes(body, MAX_API_BODY).await else {
