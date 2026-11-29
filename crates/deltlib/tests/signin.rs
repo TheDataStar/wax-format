@@ -206,6 +206,7 @@ async fn a_student_signs_in_on_a_phone_with_a_card_reads_and_signs_out() {
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(v["secure"], false);
     assert_eq!(v["profile_id"], amara.as_str());
+    assert_eq!(v["class_or_group"], "5a", "a student's session names their own class (for its assigned lists)");
     assert!(v.get("browser").is_none(), "the browser id's hash is never shown");
     // the three cookies, each host-only, HttpOnly, SameSite=Strict
     let set: Vec<String> = r.headers().get_all("set-cookie").iter().map(|c| c.to_str().unwrap().to_string()).collect();

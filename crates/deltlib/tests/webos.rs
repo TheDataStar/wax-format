@@ -118,10 +118,13 @@ async fn the_screen_lives_on_the_webos_hostname_only_and_the_api_is_unchanged() 
 }
 
 #[test]
-fn the_first_visit_stays_small() {
-    // docs/webos.md §5: the whole screen, gzipped as browsers get it. The
-    // budget is the first measured build plus room; a jump means a heavy
-    // dependency slipped in, which every phone on the Wi-Fi would pay for.
-    let (gz, plain) = deltlib::webos::first_visit_bytes();
-    assert!(gz < 60_000, "first visit grew to {gz} bytes gzipped ({plain} plain)");
+fn the_whole_screen_stays_small() {
+    // docs/webos.md §5: every file the screen has, gzipped as browsers get
+    // them, including apps loaded only when first opened. What one device
+    // fetches on its first visit is less, and is measured in a real browser
+    // by tests/webos-e2e (budget 60 kB). This budget is the measured build
+    // plus room for the Admin Dashboard; a jump means a heavy dependency
+    // slipped in, which every phone on the Wi-Fi would pay for.
+    let (gz, plain) = deltlib::webos::whole_screen_bytes();
+    assert!(gz < 100_000, "the screen's files grew to {gz} bytes gzipped ({plain} plain)");
 }

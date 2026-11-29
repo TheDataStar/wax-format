@@ -7,10 +7,17 @@ import { ctx } from "./shell.js";
 
 export const GROUPS = ["learn", "system"];
 
+// Classroom is for people in a class or teaching one (a grant at a class's scope).
+const TEACHING = ["lists.assign", "progress.view", "profile.manage"];
+function inAClass(s) {
+  return !!s?.class_or_group || (s?.permissions || []).some((p) => p.scope && TEACHING.includes(p.permission));
+}
+
 export const APPS = [
   { id: "library", group: "learn", icon: "book", colour: "#c0612a", load: () => import("./apps/library.js") },
   { id: "reader", group: null, icon: "page", colour: "#3c6b9e", multi: true, load: () => import("./apps/reader.js") },
   { id: "saved", group: "learn", icon: "bookmarks", colour: "#8a5a9e", personal: true, load: () => import("./apps/saved.js") },
+  { id: "classroom", group: "learn", icon: "people", colour: "#2f7d6d", personal: true, when: inAClass, load: () => import("./apps/classroom.js") },
   { id: "search", group: "learn", icon: "search", colour: "#2f6fb3", load: () => import("./apps/search.js") },
   { id: "settings", group: "system", icon: "gear", colour: "#555b66", load: () => import("./apps/settings.js") },
   { id: "about", group: "system", icon: "info", colour: "#3f7a63", load: () => import("./apps/about.js") },
@@ -21,5 +28,6 @@ export const appName = (a) => t(`app.${a.id}`);
 export const appDesc = (a) => t(`app.${a.id}.desc`);
 /** Apps a person can start from the launcher (the reader opens from a page). */
 // Guest keeps nothing, so the apps that only show what is kept are left out.
-export const launchable = () => APPS.filter((a) => a.group && !(a.personal && ctx.session?.guest));
-export const DEFAULT_PINS = ["library", "search", "saved", "settings"];
+export const available = (a) => !!a && !(a.personal && ctx.session?.guest) && (!a.when || a.when(ctx.session));
+export const launchable = () => APPS.filter((a) => a.group && available(a));
+export const DEFAULT_PINS = ["library", "search", "saved", "classroom", "settings"];

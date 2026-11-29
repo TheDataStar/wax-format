@@ -98,12 +98,14 @@ export function appIcon(app, { label, colour } = {}) {
  * Open a window for `app`. `app.load()` gives a module whose `mount(win, arg)`
  * draws into `win.body`; it may set `win.onArg(arg)` (opened again with a new
  * argument), `win.onBack()` (return true if it went back), `win.onClose()`
- * and `win.matches(arg)` (this window already shows that argument).
+ * `win.matches(arg)` (this window already shows that argument) and
+ * `win.onReopen()` (opened again with nothing new: show what is current).
  */
 export async function openWindow(app, arg = null, fromEl = null, forceNew = false) {
   let w = forceNew ? null : S.wins.find((x) => x.app.id === app.id && (!app.multi || (arg != null && x.matches?.(arg))));
   if (w) {
     if (arg != null && w.onArg) w.onArg(arg);
+    else w.onReopen?.();
     if (w.min) restore(w); else focus(w);
     return w;
   }

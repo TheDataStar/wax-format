@@ -44,6 +44,7 @@ pub const FILES: &[(&str, &[u8])] = &[
     ("js/wm.js", include_bytes!("../webos/js/wm.js")),
     ("js/ask.js", include_bytes!("../webos/js/ask.js")),
     ("js/personal.js", include_bytes!("../webos/js/personal.js")),
+    ("js/qr.js", include_bytes!("../webos/js/qr.js")),
     ("js/shell.js", include_bytes!("../webos/js/shell.js")),
     ("js/signin.js", include_bytes!("../webos/js/signin.js")),
     ("js/apps/library.js", include_bytes!("../webos/js/apps/library.js")),
@@ -52,6 +53,7 @@ pub const FILES: &[(&str, &[u8])] = &[
     ("js/apps/settings.js", include_bytes!("../webos/js/apps/settings.js")),
     ("js/apps/about.js", include_bytes!("../webos/js/apps/about.js")),
     ("js/apps/saved.js", include_bytes!("../webos/js/apps/saved.js")),
+    ("js/apps/classroom.js", include_bytes!("../webos/js/apps/classroom.js")),
 ];
 
 /// The page's Content-Security-Policy (deltd API §3 rule 12): its own files
@@ -132,9 +134,9 @@ pub fn version() -> &'static str {
     &built().version
 }
 
-/// How many bytes a device fetches on its first visit, gzipped as a browser
-/// gets them and in full: the page and every file it loads (docs/webos.md §5).
-pub fn first_visit_bytes() -> (usize, usize) {
+/// The size of every file the screen has, gzipped as a browser gets them and
+/// in full, including apps fetched only when first opened (docs/webos.md §5).
+pub fn whole_screen_bytes() -> (usize, usize) {
     let b = built();
     b.assets.values().fold((0, 0), |(gz, plain), a| {
         (gz + a.gz.as_ref().map_or(a.plain.len(), Vec::len), plain + a.plain.len())

@@ -151,6 +151,8 @@ fn session_json(v: &Value) -> Value {
         "idle_seconds": v["idle_seconds"],
         "all_permissions": v["all_permissions"],
         "permissions": v["permissions"],
+        // the person's own class, so the WebOS can show its assigned lists
+        "class_or_group": v["class_or_group"],
         "csrf_token": v["csrf"],
     })
 }
