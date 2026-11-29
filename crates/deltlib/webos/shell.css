@@ -458,3 +458,35 @@ body.dragging iframe { pointer-events: none; }
   body.printing .cardsheet > :not(.printcard) { display: none; }
   body.printing .printcard { border: 1px dashed #999; width: 85mm; margin: 0 auto; }
 }
+
+/* ---------- stage 4: Box settings (the Admin Dashboard) ---------- */
+.saved.wide { max-width: 900px; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.stat { padding: 12px 14px; border-radius: var(--r-md); background: var(--raised); border: 1px solid var(--line); display: grid; gap: 4px; min-width: 0; }
+.stat small { color: var(--ink-2); font-size: 12px; }
+.stat b { font: 600 17px var(--ui); display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
+.dot.ok { background: var(--ok); }
+.dot.warn { background: var(--warn); }
+.card2 { padding: 14px 16px; border-radius: var(--r-lg); background: var(--surface); border: 1px solid var(--line); display: grid; gap: 10px; min-width: 0; }
+.card2 h3 { margin: 0; font: 600 15px var(--ui); }
+.card2 .kv { margin: 0; }
+.card2 .acts { display: flex; gap: 8px; flex-wrap: wrap; }
+.row .lico.warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 15%, transparent); }
+.pill.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 55%, var(--line)); min-height: 30px; font-size: 13px; }
+.empty.small { padding: 20px 16px; }
+.empty.small svg { width: 28px; height: 28px; }
+.table { display: grid; font-size: 13px; border: 1px solid var(--line); border-radius: var(--r-md); overflow: hidden; }
+.table .tr { display: grid; grid-template-columns: 110px 80px minmax(0, 1fr) minmax(0, 1.2fr); gap: 10px; padding: 8px 12px; border-top: 1px solid var(--line); align-items: center; }
+.table .tr > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.table .tr.th { border-top: 0; background: var(--raised); color: var(--ink-2); font-weight: 600; font-size: 12px; }
+.formsheet { width: min(460px, 100%); max-height: calc(100vh - 32px); overflow: auto; }
+.frow { display: grid; gap: 4px; }
+.frow .fl { font-weight: 600; font-size: 13px; }
+.frow.sw { grid-template-columns: 1fr auto; align-items: center; }
+.frow.sw small { grid-column: 1 / -1; }
+.frow input[type="checkbox"] { width: 22px; height: 22px; accent-color: var(--accent); }
+select.field { appearance: auto; }
+@media (max-width: 640px) {
+  .table .tr { grid-template-columns: 1fr 1fr; }
+  .table .tr.th { display: none; }
+}

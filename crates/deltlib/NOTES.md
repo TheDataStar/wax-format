@@ -119,3 +119,6 @@ Built against deltd API §6.4 and §6.5 and §11 step 3.
 **Found while building.** `deltd` treats a loopback peer as the box's own screen (kiosk), so a WebOS opened on `localhost` shows the tap-your-name list; the browser rig listens on the machine's network address for that reason. History's `visited_at` is in milliseconds while session times are in seconds; the WebOS divides before showing either. `/packs` refuses `limit` above 100.
 
 **Not done.** The pack frame's messages (`unit_completed`, `quiz_scored`) are not accepted: no message shape is defined (API §8.2). The first visit is measured on Chromium only.
+
+**Stage 4 (Box settings).** The browser rig runs the real `deltos-shelld` as user `nobody`: `identityd` matches a caller's uid against `--deltd-uid` before `--shelld-uid`, so shelld running as root (uid 0, the rig's deltd) was taken for deltd and every admin listing answered `403`. shelld lists only real mount points as drives, so the rig mounts a tmpfs. A stale `identityd.sock` from the last run ended the rig's wait early and the `chmod` landed on the old file; the rig now removes it first.
+
