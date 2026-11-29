@@ -35,6 +35,8 @@ pub struct Session {
     /// This person's pack partition on this browser, when the source
     /// reports it with the session (the live register does).
     pub pack_partition: String,
+    /// The person's class or group (Track F §3), if any.
+    pub class_or_group: Option<String>,
 }
 
 pub trait Identity: Send + Sync {
@@ -84,7 +86,7 @@ impl IdentitydLink {
     /// `record_progress` writes, but changes no session, so it keeps the cache
     /// too (it runs on every page read).
     const READS: &'static [&'static str] =
-        &["session", "session_for_partition", "tap_list", "password_allowed", "list_devices", "list_members", "record_progress"];
+        &["session", "session_for_partition", "tap_list", "password_allowed", "list_devices", "list_members", "record_progress", "holds", "class_progress"];
 
     pub fn new(socket: impl Into<std::path::PathBuf>) -> Self {
         IdentitydLink { client: deltos_identity::Client::new(socket), cache: Default::default() }
@@ -114,6 +116,7 @@ impl IdentitydLink {
             permissions,
             csrf: o.get("csrf")?.as_str()?.to_string(),
             pack_partition: o.get("partition")?.as_str()?.to_string(),
+            class_or_group: o.get("class_or_group").and_then(|c| c.as_str()).map(str::to_string),
         };
         Some((s, o.get("partition")?.as_str()?.to_string()))
     }
@@ -207,6 +210,8 @@ struct StaticSession {
     partition: String,
     #[serde(default)]
     csrf: String,
+    #[serde(default)]
+    class_or_group: Option<String>,
 }
 
 impl StaticIdentity {
@@ -254,6 +259,7 @@ impl StaticIdentity {
                     permissions: s.permissions.into_iter().collect(),
                     csrf: s.csrf,
                     pack_partition: s.partition.clone(),
+                    class_or_group: s.class_or_group,
                 },
                 &s.partition,
             )?;

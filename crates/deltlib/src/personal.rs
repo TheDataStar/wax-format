@@ -30,7 +30,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 
 /// The schema this build writes and understands (`PRAGMA user_version`).
-pub const PERSONAL_SCHEMA_VERSION: i64 = 1;
+pub const PERSONAL_SCHEMA_VERSION: i64 = 2;
 
 /// The file under `deltd`'s state directory (contract §10).
 pub const PERSONAL_DB: &str = "personal.sqlite";
@@ -115,6 +115,18 @@ pub struct ReadingList {
     pub items: Vec<ListItem>,
     pub created_at: i64,
     pub updated_at: i64,
+}
+
+/// A reading list assigned to a class: a copy of the teacher's own list as
+/// it was when assigned, so later edits to theirs change nothing here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ClassList {
+    pub id: String,
+    pub class: String,
+    pub name: String,
+    pub assigned_by: String,
+    pub assigned_at: i64,
+    pub items: Vec<ListItem>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -214,6 +226,22 @@ impl Store {
                      visited_at INTEGER NOT NULL, PRIMARY KEY(profile_id, pack, path));
                  CREATE INDEX history_recent ON history(profile_id, visited_at);
                  PRAGMA user_version = 1;
+                 COMMIT;",
+            )?;
+        }
+        let found: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if found < 2 {
+            // 2 (2026-11-29): reading lists assigned to a class (deltd API §6.6)
+            db.execute_batch(
+                "BEGIN;
+                 CREATE TABLE class_lists(
+                     id TEXT PRIMARY KEY, class TEXT NOT NULL, name TEXT NOT NULL,
+                     assigned_by TEXT NOT NULL, assigned_at INTEGER NOT NULL);
+                 CREATE INDEX class_lists_recent ON class_lists(class, assigned_at, id);
+                 CREATE TABLE class_list_items(
+                     list_id TEXT NOT NULL REFERENCES class_lists(id) ON DELETE CASCADE, position INTEGER NOT NULL,
+                     pack TEXT NOT NULL, path TEXT NOT NULL, title TEXT NOT NULL, PRIMARY KEY(list_id, position));
+                 PRAGMA user_version = 2;
                  COMMIT;",
             )?;
         }
@@ -435,6 +463,63 @@ impl Store {
         Ok(rows)
     }
 
+    // ---- lists assigned to a class (deltd API §6.6) ----
+
+    pub fn assign_list(&self, class: &str, by: &str, name: &str, items: &[ListItem]) -> Result<ClassList> {
+        check_list(name, items)?;
+        let id = new_id();
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        tx.execute(
+            "INSERT INTO class_lists(id, class, name, assigned_by, assigned_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![id, class, name, by, now_ms()],
+        )?;
+        for (i, it) in items.iter().enumerate() {
+            tx.execute(
+                "INSERT INTO class_list_items(list_id, position, pack, path, title) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![id, i as i64, it.pack, it.path, it.title],
+            )?;
+        }
+        tx.commit()?;
+        drop(db);
+        Ok(self.class_list(class, &id)?.expect("just made"))
+    }
+
+    pub fn class_list(&self, class: &str, id: &str) -> Result<Option<ClassList>> {
+        let db = self.db();
+        let Some(mut l) = db
+            .query_row(
+                "SELECT id, class, name, assigned_by, assigned_at FROM class_lists WHERE class=?1 AND id=?2",
+                params![class, id],
+                class_list_row,
+            )
+            .optional()?
+        else {
+            return Ok(None);
+        };
+        l.items = class_items_of(&db, &l.id)?;
+        Ok(Some(l))
+    }
+
+    /// Newest first.
+    pub fn class_lists(&self, class: &str) -> Result<Vec<ClassList>> {
+        let db = self.db();
+        let mut st = db.prepare(
+            "SELECT id, class, name, assigned_by, assigned_at FROM class_lists WHERE class=?1
+             ORDER BY assigned_at DESC, id DESC LIMIT ?2",
+        )?;
+        let mut rows: Vec<ClassList> =
+            st.query_map(params![class, MAX_CLASS_LISTS as i64], class_list_row)?.collect::<std::result::Result<_, _>>()?;
+        for l in &mut rows {
+            l.items = class_items_of(&db, &l.id)?;
+        }
+        Ok(rows)
+    }
+
+    pub fn unassign_list(&self, class: &str, id: &str) -> Result<bool> {
+        Ok(self.db().execute("DELETE FROM class_lists WHERE class=?1 AND id=?2", params![class, id])? > 0)
+    }
+
     // ---- history ----
 
     /// One row per page, moved to the top on each visit. Times only ever
@@ -585,6 +670,21 @@ fn list_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ReadingList> {
 
 /// Text compared the same way on both sides: visible text only, every run of
 /// whitespace one space, trimmed.
+/// Most lists one class shows at once: a term's worth, not a contract value.
+pub const MAX_CLASS_LISTS: usize = 200;
+
+fn class_list_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ClassList> {
+    Ok(ClassList { id: r.get(0)?, class: r.get(1)?, name: r.get(2)?, assigned_by: r.get(3)?, assigned_at: r.get(4)?, items: vec![] })
+}
+
+fn class_items_of(db: &Connection, id: &str) -> Result<Vec<ListItem>> {
+    let mut st = db.prepare("SELECT pack, path, title FROM class_list_items WHERE list_id=?1 ORDER BY position")?;
+    let v = st
+        .query_map(params![id], |r| Ok(ListItem { pack: r.get(0)?, path: r.get(1)?, title: r.get(2)? }))?
+        .collect::<std::result::Result<_, _>>()?;
+    Ok(v)
+}
+
 pub fn normalize(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }

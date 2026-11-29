@@ -301,6 +301,9 @@ impl Api {
             if let Some(r) = self.admin(method, &segs, headers, body, conn).await {
                 return r;
             }
+            if let Some(r) = self.classes(method, &segs, headers, body, conn).await {
+                return r;
+            }
         }
         if method != Method::GET && method != Method::HEAD {
             let mut r = Problem::new(StatusCode::METHOD_NOT_ALLOWED, "invalid_request", "Method not allowed.").response();

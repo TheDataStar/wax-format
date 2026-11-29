@@ -4,7 +4,7 @@
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 
-use deltos_identity::register::{Clock, Error, Grant, Kind, NewEvent, NewProfile, ProgressBy, Recorded, Register, PAYLOAD_MAX_BYTES};
+use deltos_identity::register::{Clock, Error, Grant, Kind, NewEvent, NewProfile, ProgressBy, ProgressItem, Recorded, Register, PAYLOAD_MAX_BYTES};
 use deltos_identity::{policy, Ctx};
 
 struct Fake(Arc<AtomicI64>);
@@ -480,21 +480,73 @@ fn progress_refuses_guest_and_malformed_events() {
 }
 
 #[test]
-fn a_schema_1_register_gains_progress_events_in_place() {
+fn an_older_register_is_upgraded_in_place() {
     let dir = tempfile::tempdir().unwrap();
     {
         let reg = Register::open(dir.path(), "home.deltos.lan").unwrap();
         reg.provision_first_admin("Admin", "admin").unwrap();
     }
     let c = rusqlite::Connection::open(dir.path().join("identity.sqlite")).unwrap();
-    c.execute_batch("DROP TABLE progress_events; UPDATE meta SET value = '1' WHERE key = 'schema_version';").unwrap();
+    // as a schema-1 register was: no progress table, and a teacher bundle without lists.assign
+    c.execute_batch(
+        "DROP TABLE progress_events; DELETE FROM role_permissions WHERE permission = 'lists.assign';
+         UPDATE meta SET value = '1' WHERE key = 'schema_version';",
+    )
+    .unwrap();
     drop(c);
     let reg = Register::open(dir.path(), "home.deltos.lan").unwrap();
     assert!(reg.progress_events("anyone", "wax_pack", 0, 1).unwrap().is_empty());
     drop(reg);
     let c = rusqlite::Connection::open(dir.path().join("identity.sqlite")).unwrap();
     let v: String = c.query_row("SELECT value FROM meta WHERE key='schema_version'", [], |r| r.get(0)).unwrap();
-    assert_eq!(v, "2");
+    assert_eq!(v, "3", "both steps ran");
+    let t: i64 = c
+        .query_row("SELECT count(*) FROM role_permissions WHERE role = 'teacher' AND permission = 'lists.assign'", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(t, 1, "the built-in teacher bundle assigns reading lists (schema 3)");
     let admins: i64 = c.query_row("SELECT count(*) FROM profiles", [], |r| r.get(0)).unwrap();
     assert_eq!(admins, 1, "people are kept");
+}
+
+#[test]
+fn class_progress_answers_only_the_items_asked_for_the_class_s_teacher() {
+    let b = Box_::new();
+    let t = b.teacher("Okafor", "5a");
+    let t6 = b.teacher("Mensah", "6b");
+    let amara = b.student(&t, "Amara", "5a");
+    let bayo = b.student(&t, "Bayo", "5a");
+    let chidi = b.student(&t6, "Chidi", "6b");
+    let pid = "10000000-0000-4000-8000-000000000001";
+    let ev = |id: &str, kind: &str, path: &str| NewEvent { payload: serde_json::json!({ "path": path }), ..event(id, kind) };
+    let on = |who: &str| ProgressBy::Token(b.reg.sign_in_tap(&kiosk(), who).unwrap().session_token);
+    let a = on(&amara);
+    b.reg.record_progress(&a, &ev("a1", "entry_viewed", "A.html")).unwrap();
+    b.reg.record_progress(&a, &ev("a2", "unit_completed", "A.html")).unwrap();
+    b.reg.record_progress(&a, &ev("a3", "entry_viewed", "Private.html")).unwrap();
+    b.reg.record_progress(&on(&bayo), &ev("b1", "entry_viewed", "A.html")).unwrap();
+    b.reg.record_progress(&on(&chidi), &ev("c1", "entry_viewed", "A.html")).unwrap();
+
+    let items = vec![ProgressItem { pack_id: pid.into(), path: "A.html".into() }, ProgressItem { pack_id: pid.into(), path: "B.html".into() }];
+    let p = b.reg.class_progress(&https(), &t, "5a", &items).unwrap();
+    let names: Vec<&str> = p.members.iter().map(|m| m.display_name.as_str()).collect();
+    assert_eq!(names, ["Amara", "Bayo"], "the class's students, not its teacher, not another class");
+    let mut opened = p.items[0].opened.clone();
+    opened.sort();
+    let mut want = vec![amara.clone(), bayo.clone()];
+    want.sort();
+    assert_eq!(opened, want, "another class's reader is not counted");
+    assert_eq!(p.items[0].completed, vec![amara.clone()]);
+    assert!(p.items[1].opened.is_empty() && p.items[1].completed.is_empty());
+    assert!(!serde_json::to_string(&p).unwrap().contains("Private.html"), "nothing beyond the items asked about");
+
+    // another class's teacher, a plain session and a student are refused
+    assert_eq!(b.reg.class_progress(&https(), &t6, "5a", &items).unwrap_err(), Error::PermissionDenied);
+    assert_eq!(b.reg.class_progress(&http(), &t, "5a", &items).unwrap_err(), Error::SecureRequired);
+    let s = b.reg.sign_in_tap(&kiosk(), &amara).unwrap().session_token;
+    assert!(b.reg.class_progress(&kiosk(), &s, "5a", &items).is_err());
+    // a teacher assigns lists for their own class only (schema 3's seed)
+    assert!(b.reg.holds(&t, "lists.assign", Some("5a")).unwrap());
+    assert!(!b.reg.holds(&t, "lists.assign", Some("6b")).unwrap());
+    assert!(!b.reg.holds(&s, "lists.assign", Some("5a")).unwrap());
+    assert!(!b.reg.holds("not-a-token", "lists.assign", Some("5a")).unwrap());
 }

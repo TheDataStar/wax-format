@@ -89,7 +89,10 @@ fn boot() -> Box_ {
     let me = unsafe { libc::getuid() };
     let served = Arc::clone(&reg);
     std::thread::spawn(move || protocol::serve(l, served, Callers { deltd: vec![me], shelld: vec![] }));
-    let app = router(AppState::new(Arc::clone(&lib), Arc::new(IdentitydLink::new(&sock)), WEBOS).with_https(true));
+    let personal = Arc::new(deltlib::personal::Store::in_memory().unwrap());
+    let app = router(
+        AppState::new(Arc::clone(&lib), Arc::new(IdentitydLink::new(&sock)), WEBOS).with_https(true).with_personal(Some(personal)),
+    );
     Box_ { _dir: dir, app, lib, admin_pw, sock, reg }
 }
 
@@ -549,4 +552,81 @@ async fn progress_events_reach_the_register_for_the_signed_in_person() {
     let (s, _, _) = b.req(&mut phone, PHONE, "POST", "/api/v1/progress-events", Some(ev), &[]).await;
     assert_eq!(s, StatusCode::UNAUTHORIZED);
     assert_eq!(b.reg.progress_events(&amara, "wax_pack", 0, 10).unwrap().len(), 2);
+}
+
+/// The Classroom group (deltd API §6.6) through the real sign-in service: a
+/// teacher assigns one of their own lists to their class; the class sees it;
+/// the teacher sees who opened each item on it, over HTTPS only, and nothing
+/// else a student read.
+#[tokio::test]
+async fn a_teacher_assigns_a_list_and_sees_progress_on_its_items_only() {
+    let b = boot();
+    let mut t = b.teacher().await;
+    let amara = b.student(&mut t, "Amara").await;
+    let bayo = b.student(&mut t, "Bayo").await;
+
+    // the teacher's own list, then assigned to 5a
+    let (s, l, _) = b
+        .req(&mut t, LAPTOP, "POST", "/api/v1/me/lists", Some(json!({ "name": "Water cycle", "items": [{ "pack": PACK_ID, "path": "index.html" }] })), &[])
+        .await;
+    assert_eq!(s, StatusCode::CREATED, "{l}");
+    let (s, a, _) = b.req(&mut t, LAPTOP, "POST", "/api/v1/classes/5a/lists", Some(json!({ "list_id": l["id"] })), &[]).await;
+    assert_eq!(s, StatusCode::CREATED, "{a}");
+    assert_eq!(a["items"][0]["title"], "Science");
+    let list = a["id"].as_str().unwrap().to_string();
+    // not for another class, and not someone else's list
+    let (s, v, _) = b.req(&mut t, LAPTOP, "POST", "/api/v1/classes/6b/lists", Some(json!({ "list_id": l["id"] })), &[]).await;
+    assert_eq!((s, v["code"].as_str()), (StatusCode::FORBIDDEN, Some("permission_denied")));
+    let (s, _, _) = b.req(&mut t, LAPTOP, "POST", "/api/v1/classes/5a/lists", Some(json!({ "list_id": "0000000000000000" })), &[]).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+
+    // Amara signs in on a phone, sees the list, and opens the page
+    let code = b.card(&mut t, &amara).await;
+    let mut phone = Browser::default();
+    let (s, _, _) = b.req(&mut phone, PHONE, "POST", "/api/v1/session", Some(json!({ "sign_in_code": code })), &[]).await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, v, r) = b.req(&mut phone, PHONE, "GET", "/api/v1/classes/5a/lists", None, &[]).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(r.headers()["cache-control"], "no-store");
+    assert_eq!(v["items"][0]["name"], "Water cycle");
+    let (s, _, _) = b.req(&mut phone, PHONE, "GET", "/api/v1/classes/6b/lists", None, &[]).await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "another class's lists are not hers to see");
+    let (_, p, _) = b.req(&mut phone, PHONE, "GET", &format!("/api/v1/packs/{PACK_ID}"), None, &[]).await;
+    assert_eq!(b.pack_page(p["pack_hostname"].as_str().unwrap()).await, StatusCode::OK);
+    for _ in 0..100 {
+        if !b.reg.progress_events(&amara, "wax_pack", 0, 10).unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+
+    // the teacher's view: Amara opened it, Bayo did not; the teacher is not a row
+    let path = format!("/api/v1/classes/5a/lists/{list}/progress");
+    let (s, v, r) = b.req(&mut t, LAPTOP, "GET", &path, None, &[]).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(r.headers()["cache-control"], "no-store");
+    let members: Vec<&str> = v["members"].as_array().unwrap().iter().map(|m| m["display_name"].as_str().unwrap()).collect();
+    assert_eq!(members, ["Amara", "Bayo"]);
+    let opened: Vec<&str> = v["items"][0]["opened"].as_array().unwrap().iter().map(|o| o["profile_id"].as_str().unwrap()).collect();
+    assert_eq!(opened, [amara.as_str()]);
+    assert_eq!(v["items"][0]["opened"][0]["display_name"], "Amara");
+    assert!(v["items"][0]["completed"].as_array().unwrap().is_empty());
+    assert!(!opened.contains(&bayo.as_str()));
+    // the student cannot see it; nor can it be seen over plain HTTP
+    let (s, v, _) = b.req(&mut phone, PHONE, "GET", &path, None, &[]).await;
+    assert_eq!((s, v["code"].as_str()), (StatusCode::FORBIDDEN, Some("secure_connection_required")));
+
+    // editing the teacher's own list later changes nothing the class was given
+    let (s, _, _) = b
+        .req(&mut t, LAPTOP, "PATCH", &format!("/api/v1/me/lists/{}", l["id"].as_str().unwrap()), Some(json!({ "name": "Renamed", "items": [] })), &[])
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, v, _) = b.req(&mut t, LAPTOP, "GET", "/api/v1/classes/5a/lists", None, &[]).await;
+    assert_eq!((v["items"][0]["name"].as_str(), v["items"][0]["items"].as_array().map(Vec::len)), (Some("Water cycle"), Some(1)));
+
+    // taking it back
+    let (s, _, _) = b.req(&mut t, LAPTOP, "DELETE", &format!("/api/v1/classes/5a/lists/{list}"), None, &[]).await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, _, _) = b.req(&mut t, LAPTOP, "GET", &path, None, &[]).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
 }
