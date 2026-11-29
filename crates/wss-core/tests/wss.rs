@@ -295,6 +295,63 @@ fn a_japanese_epub_without_the_zip_utf8_flag_keeps_its_chapters_and_search() {
     assert_eq!(find("こう考えた")[0].path, "OPS/xhtml/一.xhtml");
 }
 
+/// An EPUB 3 package with these metadata children, one chapter, no dc:rights
+/// unless the caller puts it in.
+fn epub3_with_metadata(meta: &str) -> Vec<u8> {
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+    let mut buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut z = zip::ZipWriter::new(&mut buf);
+        let o = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        z.start_file("mimetype", o).unwrap();
+        z.write_all(b"application/epub+zip").unwrap();
+        z.start_file("META-INF/container.xml", o).unwrap();
+        z.write_all(br#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OPS/package.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#).unwrap();
+        z.start_file("OPS/package.opf", o).unwrap();
+        z.write_all(format!(r#"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">urn:uuid:3</dc:identifier><dc:title>草枕</dc:title><dc:creator>夏目 漱石</dc:creator><dc:language>ja</dc:language>{meta}</metadata><manifest><item id="c1" href="一.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>"#).as_bytes()).unwrap();
+        z.start_file("OPS/一.xhtml", o).unwrap();
+        z.write_all(r#"<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>一</title></head><body><p>山路を登りながら、こう考えた。</p></body></html>"#.as_bytes()).unwrap();
+        z.finish().unwrap();
+    }
+    buf.into_inner()
+}
+
+#[test]
+fn an_epub3_licence_stated_as_dcterms_license_is_the_packs_licence() {
+    // Found converting the IDPF 草枕 sample (2026-11-29): the book states its
+    // licence only as <meta property="dcterms:license"> (CC0 for the text,
+    // a different licence refining the audio). WSS read dc:rights only, so it
+    // asked the operator for a licence, who could easily type the wrong one.
+    const CC0: &str = "http://creativecommons.org/publicdomain/zero/1.0/";
+    let d = tempfile::tempdir().unwrap();
+    let mut r = recipe();
+    r.pack.license = None;
+    let meta = format!(
+        r##"<meta property="dcterms:rights">EPUB日本語拡張仕様策定プロジェクト</meta><meta property="dcterms:license" refines="#audio" scheme="xsd:anyURI">http://creativecommons.org/licenses/by-nc-sa/3.0/</meta><meta property="dcterms:license" scheme="xsd:anyURI">{CC0}</meta>"##
+    );
+    let book = d.path().join("k.epub");
+    fs::write(&book, epub3_with_metadata(&meta)).unwrap();
+    let out = d.path().join("k.wax");
+    let o = convert(book.to_str().unwrap(), &out, &r).unwrap();
+    assert_eq!(WaxReader::open(&out).unwrap().manifest()["license"], CC0, "the book-level licence, not the audio's");
+    assert!(!o.warnings.contains_key("license_operator_supplied"), "the book stated it");
+    // a URI is not an SPDX id: it is reviewed, never mapped by guesswork
+    assert_eq!(build_report(&out)["license_review_required"], true);
+
+    // with both, the licence wins over a copyright line in dc:rights
+    let meta = format!(r#"<dc:rights>© 2001 Somebody</dc:rights><meta property="dcterms:license">{CC0}</meta>"#);
+    fs::write(&book, epub3_with_metadata(&meta)).unwrap();
+    convert(book.to_str().unwrap(), &out, &r).unwrap();
+    assert_eq!(WaxReader::open(&out).unwrap().manifest()["license"], CC0);
+
+    // only a licence that refines something else is not the book's: asked for
+    let meta = r##"<meta property="dcterms:license" refines="#audio">http://creativecommons.org/licenses/by-nc-sa/3.0/</meta>"##;
+    fs::write(&book, epub3_with_metadata(meta)).unwrap();
+    let e = convert(book.to_str().unwrap(), &out, &r).unwrap_err().to_string();
+    assert!(e.contains("license is required"), "{e}");
+}
+
 #[test]
 fn a_drm_protected_epub_is_refused_but_font_obfuscation_is_carried() {
     let d = tempfile::tempdir().unwrap();

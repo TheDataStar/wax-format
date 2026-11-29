@@ -12,8 +12,9 @@
 //! * search over every chapter, cut into passages at its headings.
 //!
 //! What the book states is used: `dc:title` (name), `dc:creator` or
-//! `dc:publisher` (attribution), `dc:rights` (license, reviewed when it is not
-//! an SPDX id), `dc:language`, and a PNG cover as the icon.
+//! `dc:publisher` (attribution), the book-level EPUB 3 `dcterms:license`
+//! meta, else `dc:rights` (license, reviewed when it is not an SPDX id),
+//! `dc:language`, and a PNG cover as the icon.
 //!
 //! A DRM-protected book is refused: WSS cannot and does not remove DRM. Fonts
 //! that a book merely obfuscates (the IDPF and Adobe font schemes) are kept
@@ -49,6 +50,9 @@ struct Book {
     publisher: Option<String>,
     languages: Vec<String>,
     rights: Option<String>,
+    /// The book-level `dcterms:license` (EPUB 3). Preferred over `dc:rights`,
+    /// which is often a copyright line rather than a licence.
+    license: Option<String>,
     /// Spine (reading order) as pack paths.
     spine: Vec<String>,
     /// (label, path with optional #fragment) from the book's TOC.
@@ -163,7 +167,7 @@ pub fn import(file: &Path, recipe: &Recipe) -> Result<Staged> {
 
     staged.facts.name = book.title.clone();
     staged.facts.attribution = if book.creators.is_empty() { book.publisher.clone() } else { Some(book.creators.join(", ")) };
-    staged.facts.license = book.rights.clone();
+    staged.facts.license = book.license.clone().or_else(|| book.rights.clone());
     staged.facts.languages = languages;
     staged.facts.entry_point = Some(CONTENTS_PATH.to_string());
     if let Some(c) = &book.cover {
@@ -236,6 +240,13 @@ fn parse_opf<R: Read + std::io::Seek>(opf: &str, opf_path: &str, zip: &mut Conta
                 "publisher" if book.publisher.is_none() => book.publisher = text(n),
                 "language" => book.languages.extend(text(n)),
                 "rights" if book.rights.is_none() => book.rights = text(n),
+                // EPUB 3 states a licence as a meta property; one that refines
+                // another element (an audio file, say) is not the book's.
+                "meta" if n.attribute("property") == Some("dcterms:license") && n.attribute("refines").is_none() => {
+                    if book.license.is_none() {
+                        book.license = text(n)
+                    }
+                }
                 "meta" if n.attribute("name") == Some("cover") => cover_id = n.attribute("content").map(str::to_string),
                 _ => {}
             }
