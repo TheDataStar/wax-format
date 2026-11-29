@@ -4,7 +4,7 @@
 # virtual phone that everything came up on its own. No real Pi, no real
 # radio (Commander's hold on hardware testing, 2026-11-20).
 #
-#   system/tests/vm/run.sh --image IMG --debs DIR --bin-dir DIR --pack FILE [--work DIR]
+#   system/tests/vm/run.sh --image IMG --debs DIR --bin-dir DIR --pack FILE --more-packs DIR [--work DIR]
 #
 # IMG      Ubuntu 24.04 arm64 cloud image (ubuntu-24.04-server-cloudimg-arm64.img)
 # --debs   arm64 .debs the image lacks: linux-modules-extra-<its kernel>
@@ -15,6 +15,9 @@
 #          deltos-backup, deltos-shelld, deltos-pack-check and the examples
 #          configure_ap_standin and vm_test_pack
 # --pack   any .wax pack holding a page that matches "evaporation"
+# --more-packs  a folder with moby.wax (an English book with "Ishmael") and
+#          kusamakura.wax (a Japanese book titled 草枕), both made from real
+#          sources by wss (docs/e2e-check-2026-11-29.md says how)
 #
 # Needs qemu-system-aarch64, AAVMF/QEMU_EFI firmware, qemu-img,
 # cloud-localds and mkfs.ext4/debugfs. Without KVM it runs under TCG
@@ -22,18 +25,19 @@
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 SYSTEM=$(cd "$HERE/../.." && pwd)
-IMG=""; DEBS=""; BIN=""; PACK=""; WORK=""
+IMG=""; DEBS=""; BIN=""; PACK=""; MORE=""; WORK=""
 while [ $# -gt 0 ]; do
     case "$1" in
     --image) IMG=$2; shift 2 ;;
     --debs) DEBS=$2; shift 2 ;;
     --bin-dir) BIN=$2; shift 2 ;;
     --pack) PACK=$2; shift 2 ;;
+    --more-packs) MORE=$2; shift 2 ;;
     --work) WORK=$2; shift 2 ;;
     *) echo "run.sh: unknown argument $1" >&2; exit 2 ;;
     esac
 done
-[ -n "$IMG" ] && [ -n "$DEBS" ] && [ -n "$BIN" ] && [ -n "$PACK" ] || { sed -n '2,20p' "$0"; exit 2; }
+[ -n "$IMG" ] && [ -n "$DEBS" ] && [ -n "$BIN" ] && [ -n "$PACK" ] && [ -n "$MORE" ] || { sed -n '2,23p' "$0"; exit 2; }
 WORK=${WORK:-$(mktemp -d)}
 mkdir -p "$WORK"
 echo "work dir: $WORK"
@@ -66,6 +70,7 @@ for d in "$DEBS"/*.deb; do
     esac
 done
 cp "$PACK" "$SH/science.wax"
+mkdir -p "$SH/packs"; cp "$MORE/moby.wax" "$MORE/kusamakura.wax" "$SH/packs/"
 rm -f "$WORK/share.img"
 mkfs.ext4 -q -L DELTSHARE -d "$SH" "$WORK/share.img" 1G
 

@@ -98,6 +98,7 @@ fi
 # the box the way a teacher's laptop would.
 
 install -m 0644 $S/science.wax /var/lib/deltos/packs/science.wax
+for f in $S/packs/*.wax; do install -m 0644 "$f" /var/lib/deltos/packs/; done
 
 # The second boot runs the checks, then powers off.
 cat > /etc/systemd/system/deltos-vm-test.service <<UNIT
