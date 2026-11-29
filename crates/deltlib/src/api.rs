@@ -322,6 +322,9 @@ impl Api {
         let q = query_map(query);
         let snap = self.lib.snapshot();
         let segs: Vec<&str> = rest.split('/').collect();
+        if let ["packs", id, "image"] = segs.as_slice() {
+            return self.image(&snap, &session, id, &q, headers, method == Method::HEAD).await;
+        }
         let result = match segs.as_slice() {
             ["status"] => Ok(self.status(&snap, &session)),
             ["packs"] => self.packs(&snap, &session, &q),
@@ -456,6 +459,66 @@ impl Api {
             .map(|p| pack_summary(p))
             .collect();
         Ok(page_of(items, limit, |v| v["archive_uuid"].as_str().unwrap().to_string()))
+    }
+
+    /// A picture from a page, for reader view (§6.4, "the page's readable
+    /// text and images"): pack entries whose type is `image/*` only, under
+    /// the same visibility as the page. Served on the WebOS's own origin,
+    /// because the pack zone's `Cross-Origin-Resource-Policy: same-origin`
+    /// (§4.2) keeps the WebOS from loading them there; with the API's
+    /// `default-src 'none'` and a sandbox, so an SVG opened on its own can
+    /// run nothing on this origin.
+    async fn image(&self, snap: &Snapshot, s: &Session, id: &str, q: &BTreeMap<String, String>, headers: &HeaderMap, head: bool) -> Response<Body> {
+        const MAX_IMAGE_BYTES: u64 = 16 << 20;
+        let p = match self.find(snap, s, id) {
+            Ok(p) => Arc::clone(p),
+            Err(e) => return e.response(),
+        };
+        let Some(path) = q.get("path").filter(|v| !v.is_empty()).cloned() else {
+            return invalid("path is required").response();
+        };
+        let tag = format!("\"{}\"", &hex(&Sha256::digest(format!("{}\n{path}", p.state_token).as_bytes()))[..32]);
+        let mut r = Response::builder();
+        let h = r.headers_mut().unwrap();
+        api_headers(h);
+        h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("default-src 'none'; frame-ancestors 'none'; sandbox"));
+        // the person's own pack partition decides what they may see
+        h.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-cache"));
+        h.insert(header::VARY, HeaderValue::from_static("Cookie"));
+        h.insert(header::ETAG, HeaderValue::from_str(&tag).unwrap());
+        if headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()).is_some_and(|inm| etag_matches(inm, &tag)) {
+            return r.status(StatusCode::NOT_MODIFIED).body(Body::empty()).unwrap();
+        }
+        let got = tokio::task::spawn_blocking(move || {
+            p.readers.with(|r| {
+                let to_problem = |e: wax_core::WaxError| match e {
+                    wax_core::WaxError::EntryNotFound(_) => Problem::new(StatusCode::NOT_FOUND, "page_not_found", "No page at that path."),
+                    wax_core::WaxError::EntryDeleted(_) => Problem::new(StatusCode::GONE, "page_removed", "This page was removed in an update."),
+                    e => Problem::new(StatusCode::INTERNAL_SERVER_ERROR, "pack_damaged", "This pack could not be read.").detail(e.to_string()),
+                };
+                let e = r.resolve(&path).map_err(to_problem)?.entry;
+                let mime = e.mime.clone().unwrap_or_default();
+                if !mime.starts_with("image/") {
+                    return Err(invalid(format!("{} is not a picture", e.path)));
+                }
+                if e.uncompressed_length > MAX_IMAGE_BYTES {
+                    return Err(invalid(format!("{} is too large to show here", e.path)));
+                }
+                Ok((mime, r.read(&e.path).map_err(to_problem)?))
+            })
+        })
+        .await;
+        let (mime, bytes) = match got {
+            Ok(Ok(x)) => x,
+            Ok(Err(p)) => return p.response(),
+            Err(_) => return Problem::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Something went wrong on the box.").response(),
+        };
+        match HeaderValue::from_str(&mime) {
+            Ok(v) => h.insert(header::CONTENT_TYPE, v),
+            Err(_) => h.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/octet-stream")),
+        };
+        h.insert(header::CONTENT_LENGTH, HeaderValue::from(bytes.len()));
+        r.status(StatusCode::OK).body(if head { Body::empty() } else { Body::from(bytes) }).unwrap()
     }
 
     pub(crate) fn find<'a>(&self, snap: &'a Snapshot, s: &Session, id: &str) -> Result<&'a Arc<Pack>, Problem> {

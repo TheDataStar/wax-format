@@ -60,7 +60,8 @@ site("rivers", "en", [
         ("Floods", "For thousands of years the yearly flood of the Nile made its valley fertile."))),
     ("amazon.html", "The Amazon", sections(
         ("Basin", "The Amazon carries more water than any other river, through the largest rainforest."),
-        ("Wildlife", "The Amazon basin holds a tenth of all known species."))),
+        ("Wildlife", "The Amazon basin holds a tenth of all known species."))
+        + '<img src="amazon.png" alt="A green river bend"><img src="map.svg" alt="A map that tries to run a script">'),
     # the pack zone's CSP allows the pack's own script files, not inline ones
     ("escape.html", "A page that tries to get out", '<p id=out>running</p><script src="escape.js"></script>'),
 ])
@@ -71,6 +72,19 @@ with open(os.path.join(OUT, "rivers", "escape.js"), "w") as f:
             "try{note('parent-dom',parent.document?'read':'none')}catch(e){note('parent-dom','blocked')}\n"
             "try{document.cookie='x=1';note('cookie',document.cookie?'kept':'none')}catch(e){note('cookie','blocked')}\n"
             "fetch('http://home.deltos.lan/api/v1/session',{credentials:'include'}).then(function(x){note('api',x.status)},function(){note('api','blocked')});\n")
+
+# a small real picture, and an SVG with a script that must never run on the
+# WebOS's origin when reader view shows it (or someone opens it on its own)
+import struct, zlib
+def png(w, h, rgb):
+    raw = b"".join(b"\x00" + bytes(rgb) * w for _ in range(h))
+    chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+with open(os.path.join(OUT, "rivers", "amazon.png"), "wb") as f:
+    f.write(png(64, 40, (46, 125, 50)))
+with open(os.path.join(OUT, "rivers", "map.svg"), "w") as f:
+    f.write('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="40"><rect width="64" height="40" fill="#1565c0"/>'
+            '<script>fetch("/api/v1/session").then(function(){document.title="ran"});document.title="ran"</script></svg>')
 
 site("volcans", "fr", [
     ("index.html", "Les volcans", sections(
