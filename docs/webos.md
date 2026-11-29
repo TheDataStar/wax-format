@@ -1,0 +1,100 @@
+# The DeltOS WebOS
+
+**What this document owns:** the screen the box serves to every phone, tablet and laptop on its Wi-Fi at `http://home.deltos.lan/` (and `https://` for teachers and admins): how `deltd` serves its files, how a person gets signed in, what the first stage holds, what it costs to load, the values chosen while building it, what stays open, and the stages after this one.
+
+**What it does not own:** the API it calls (`deltd-api-v1.md`), who may change the box (`privilege-boundary.md`), the look (`design-language.md`, with the dark default of `base-addons-admin.md` §8), the Admin Dashboard's design (`base-addons-admin.md` §8). Where this document and one of those disagree, that one wins.
+
+Built in `crates/deltlib/webos/` (the files), `crates/deltlib/src/webos.rs` (serving them), tested in `crates/deltlib/tests/webos.rs` and the browser check `crates/deltlib/tests/webos-e2e/`.
+
+## 1. In plain words
+
+Anyone who joins the box's Wi-Fi and opens a browser gets a small operating system in the page: a top bar with "DeltOS", the clock and who is signed in; a shelf of apps along the bottom; windows that move, snap to halves and quarters, minimise and stack, like a Mac or a Chromebook. On a phone the same screen becomes one app at a time with tabs at the bottom. Reading a WAX pack is one app (Reader) next to Library, Search, Settings and About; Classroom, the personal tools and the Admin Dashboard arrive in the next stages as more apps on the same shelf.
+
+Nothing is installed on the device. The page is a few small files the browser keeps; the next visit downloads almost nothing.
+
+## 2. What stage 1 holds
+
+| Part | What it does |
+|---|---|
+| Sign-in | Every way the box signs people in (identityd §3): a teacher's sign-in card by its code or by the QR link `#card=…`; a remembered device, straight in; tap-your-name on the box's own screen (kiosk) only; name and password, which over plain HTTP first asks the box and, for a teacher or admin, sends the person to the secure connection before any password box appears. Guest when the box allows it. |
+| Trusting the box | On the secure-connection screen and in About: the box's certificate stamp, its fingerprint to compare, and the download (`/api/v1/certificate`). |
+| Shell | Top bar (DeltOS menu, the front app's name, a padlock chip when the connection is secure, clock, the person's menu), shelf with pinned and open apps, launcher, quick settings, notifications, overview of every window, `Alt+\`` switcher, spotlight search (apps, packs, page titles from `/suggest`, actions, and "search every pack for…"). Home shows the clock, the box's state, "continue reading" from the person's history, the library and the apps. |
+| Library | Every pack the person may see (`/packs`), by name, language, page count and size; opens a pack's home page in Reader. |
+| Reader | The pack's page in a sandboxed frame on its own pack hostname, with back, forward, home, the page's outline (`/outline`) and its title, which the reader learns from the person's history after each load (the pack page itself sends nothing). Several Reader windows may be open at once. |
+| Search | One query across every pack (`/search`), more results by page, the packs that could not be searched named. |
+| Settings | Appearance (dark by default, light, colour-blind colours, larger text, less motion, flat surfaces), language, and account: sign out, sign out everywhere, forget this device, change password (secure connection only). Kept per device in the browser (`localStorage`), never on the box. |
+| About | The box's version, API and format, packs and damaged packs, the connection (plain or secure), the certificate, the WebOS version. |
+
+Every word on the screen comes from one message table (`js/strings-en.js`), so the shell is translatable (contract §16); English is the only table so far.
+
+## 3. How `deltd` serves it
+
+`deltd` answers the WebOS hostname (`--webos-host`, `home.deltos.lan`) for every path outside `/api/`. The files are built into the `deltd` program (`include_bytes!`), so the screen and the server can never be different versions.
+
+| Path | Answer |
+|---|---|
+| `/` | The page, `text/html`, `Cache-Control: no-cache` with an ETag, so every load asks and a repeat visit gets `304 Not Modified` (about 500 bytes in all). |
+| `/os/<version>/<file>` | Every other file, `Cache-Control: public, max-age=31536000, immutable`. `<version>` is the first 16 hex digits of a SHA-256 over every file, so a new `deltd` names new paths and no browser keeps an old script. |
+| Anything else, an old version, a path that leaves the folder | `404`. |
+| A method other than `GET` or `HEAD` | `405`, `Allow: GET, HEAD`. |
+
+Text files of 1 KiB or more are gzipped once at start (level 9) and sent gzipped when the browser asks (`Vary: Accept-Encoding`, an ETag per encoding), as the pack zone does.
+
+Every response carries the page's Content-Security-Policy:
+
+```
+default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:;
+connect-src 'self'; font-src 'self';
+frame-src http://*.deltos-packs.lan:* https://*.deltos-packs.lan:*;
+base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+```
+
+No inline script or style anywhere (a unit test refuses one), so nothing a pack name or page title contains can run. `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, never a cookie, and `Strict-Transport-Security` only over HTTPS (API §2 rule 12).
+
+**The pack frame** is `<iframe sandbox="allow-scripts allow-same-origin">` on the pack's own hostname. Same-origin there means the pack's own origin, which is never the WebOS's: the pack can run its scripts but cannot move the top window, open pop-ups, read the WebOS, keep a cookie or reach the API (the browser check's `escape.html` tries each). The reader's back and forward keep their own list and move the frame with `location.replace`, so the browser's history is not filled with pack pages.
+
+## 4. Choices made while building
+
+None of these is a contract value; each is the WebOS's own and can change without touching another track.
+
+1. **No build step, no framework.** Plain JavaScript modules the browser loads directly. What runs is what is in the repository, and the whole screen stays small (§5).
+2. **System fonts.** The design language names no font file and fonts are the largest thing a page can carry; the screen uses each device's own interface font until a font is chosen (§7).
+3. **Placeholder line icons** (`js/icons.js`), drawn in the page, until the icon set is chosen (contract §13.2, still open).
+4. **Signing out stays signed out in that tab.** A remembered device would otherwise sign the person straight back in. After "Sign out" the tab offers "Sign in again on this device" instead; "Forget this device" removes the remembered device itself.
+5. **The QR link's code is wiped** from the address bar as soon as it is read (`history.replaceState`), so it is not left in the browser's history.
+6. **Per-device settings stay in the browser**, as the desktop app keeps its own; nothing about how someone likes the screen is sent to the box.
+7. **The reader learns which page is open from history**, the only place the box records it; a guest's reader shows the pack name instead of the page title, because a guest's reading is never recorded.
+
+## 5. What it costs to load
+
+Measured by the browser check (2026-11-29, Chromium, 13 files):
+
+| | Bytes over the network |
+|---|---|
+| First visit, everything gzipped | **42,924** |
+| Every visit after (the page's `304` and nothing else) | **506** |
+
+`deltlib/tests/webos.rs` fails if the first visit passes **60,000 bytes**: the first measured build plus room. On the box's Wi-Fi (`base-addons-admin.md` §4, the radio is the limit) forty phones joining at once cost under 2 MB together, once. A jump in this number means something heavy slipped in.
+
+## 6. How it is checked
+
+* `cargo test -p deltlib --test webos` and the unit tests in `webos.rs`: headers, caching, gzip round trip, `304`, `404`/`405`, the WebOS on its hostname only and the API unchanged, the size budget, no inline script, every file listed.
+* `crates/deltlib/tests/webos-e2e/`: `rig.sh DIR` builds and starts a whole box on this machine (three packs made with `wss`, certificates, `identityd`, `deltd` on HTTP and HTTPS), `setup.py` adds a teacher and a class with sign-in cards, and `e2e.mjs DIR [SHOTS]` drives Chromium as a laptop, a phone and a teacher: 44 checks, including no script error, missing message or CSP refusal anywhere. `rig.sh DIR stop` ends it. Result 2026-11-29: **44/44**. The rig listens on the machine's own network address, not loopback, because `deltd` treats loopback as the box's own screen (kiosk).
+
+## 7. Open, not filled in here
+
+| # | Open | Why it waits | Owner |
+|---|---|---|---|
+| 1 | The icon set | Contract §13.2; placeholders are in the page | Commander |
+| 2 | The interface font | No font in the design language; system fonts until then | Design language |
+| 3 | The messages a pack may send its frame (`unit_completed`, `quiz_scored`, API §8.2) | Their shape is not defined anywhere; the WebOS accepts none until it is, so no pack can report progress yet | Contract §5.2 / API §8.2 |
+| 4 | Translations beyond English | The table is ready; no other language's text exists | Shell translators |
+| 5 | Measured load on the minimum spec | Only measured on Chromium on x86 so far; the real Pi waits (no real-Pi testing yet) | Directive 01 rigs |
+
+## 8. Stages
+
+1. **The shell** (this stage): sign-in, the desktop and phone shell, Library, Reader, Search, Settings, About. Served by `deltd`, checked in a real browser.
+2. **Personal reading**: bookmarks, highlights with notes, reading lists, history and export (API §6.5, §6.7) as apps and as reader tools; reader mode; `pack_opened` and `pack_closed` progress events.
+3. **Classroom**: a teacher's lists assigned to a class and who opened or completed each item (API §6.6, HTTPS), sign-in cards to print, the class's students.
+4. **Admin Dashboard**: `base-addons-admin.md` §8 on the admin endpoints (API §6.8), over HTTPS with re-confirmation.
+5. **Measure** on the emulated ARM64 box (and the real one when testing starts), and fix what that finds.

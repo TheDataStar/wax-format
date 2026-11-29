@@ -111,3 +111,11 @@ Built against deltd API §6.4 and §6.5 and §11 step 3.
 **Retention, decided here (API §10 #8):** memory only, the newest 5 per person within 64 MiB for the box, gone when `deltd` restarts. Nothing touches the disk. A job is `x` + 64 random bits, answered on `/exports/{id}` and on `/jobs/{id}` (ids starting `x` are routed to export before admin, so shelld never sees them).
 
 **Not done.** A real PDF (needs a measured engine). Exporting from the desktop app (its API has no `personal` store). Large exports are built in memory in one go; 32 MiB is the cap.
+
+## WebOS (2026-11-29, stage 1)
+
+`src/webos.rs` serves the files in `webos/` on the WebOS hostname for every path outside `/api/` (design and decisions: `docs/webos.md`). The files are `include_bytes!`'d, hashed into a version at first use, and gzipped once then (level 9, text of 1 KiB or more); a new file must be added to `FILES` or a unit test fails. The page is the only file whose bytes change at start (`{{V}}` becomes the version).
+
+**Found while building.** `deltd` treats a loopback peer as the box's own screen (kiosk), so a WebOS opened on `localhost` shows the tap-your-name list; the browser rig listens on the machine's network address for that reason. History's `visited_at` is in milliseconds while session times are in seconds; the WebOS divides before showing either. `/packs` refuses `limit` above 100.
+
+**Not done.** The pack frame's messages (`unit_completed`, `quiz_scored`) are not accepted: no message shape is defined (API §8.2). The first visit is measured on Chromium only.

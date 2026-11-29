@@ -1,0 +1,273 @@
+// The WebOS in real browsers against the rig (rig.sh): a laptop, a phone and a
+// teacher's trusted device. TAP-style lines; exits 1 if any check failed.
+//
+//   node e2e.mjs DIR [SHOTS_DIR]
+//
+// Every *.lan name goes to the rig's address (the box's own DNS does this on
+// a box). Not 127.0.0.1: deltd treats loopback as the box's own screen.
+import { createRequire } from "node:module";
+import fs from "node:fs";
+import path from "node:path";
+
+// CommonJS require finds a Playwright installed anywhere on NODE_PATH or globally
+const { chromium, devices } = createRequire(import.meta.url)("playwright");
+
+const DIR = process.argv[2];
+const SHOTS = process.argv[3] || path.join(DIR, "shots");
+fs.mkdirSync(SHOTS, { recursive: true });
+const state = JSON.parse(fs.readFileSync(path.join(DIR, "state.json"), "utf8"));
+const HOME = "http://home.deltos.lan/";
+let fails = 0, n = 0;
+const results = { checks: [], bytes: {} };
+
+function check(what, ok, detail = "") {
+  n++;
+  results.checks.push({ what, ok: !!ok });
+  if (ok) console.log(`ok ${n} - ${what}`);
+  else { fails++; console.log(`not ok ${n} - ${what}`); if (detail) console.log(`# ${String(detail).slice(0, 500)}`); }
+  return !!ok;
+}
+async function step(name, fn) {
+  try { await fn(); } catch (e) { check(`${name} ran to the end`, false, e.stack || e); }
+}
+
+// this machine's own web proxy must not be used for the box's names
+const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(https?|all)_proxy$/i.test(k)));
+const browser = await chromium.launch({ env, args: [`--host-resolver-rules=MAP *.lan ${state.addr}`, "--no-proxy-server"] });
+
+function watch(page, label) {
+  const bad = [];
+  page.on("console", (m) => {
+    const t = m.text();
+    const fromShell = !m.location()?.url || m.location().url.startsWith("http://home.deltos.lan") || m.location().url.startsWith("https://home.deltos.lan");
+    // an expected refusal (no session yet, not a remembered device) is logged
+    // by the browser as a failed load; those are checked by status instead
+    if (/^Failed to load resource/.test(t)) return;
+    if (fromShell && (m.type() === "error" || /Refused to|missing message|Content Security Policy/i.test(t))) bad.push(t);
+  });
+  page.on("pageerror", (e) => bad.push(String(e)));
+  page.on("response", (r) => { if (r.status() >= 500) bad.push(`${r.status()} ${r.url()}`); });
+  return () => check(`${label}: no script errors, missing messages or CSP refusals in the shell`, !bad.length, bad.join(" | "));
+}
+
+async function signInWithCard(page, code) {
+  await page.goto(HOME + "#card=" + encodeURIComponent(code));
+  await page.waitForSelector("#homein .widget", { timeout: 15000 });
+}
+
+const shot = (page, name) => page.screenshot({ path: path.join(SHOTS, name) });
+const frameOf = async (page) => {
+  const el = await page.waitForSelector(".win.front iframe");
+  return el.contentFrame();
+};
+const titleOf = (page) => page.locator(".win.front .tbar .ttl").textContent();
+
+// ---------- laptop ----------
+await step("laptop", async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+  const page = await ctx.newPage();
+  const done = watch(page, "laptop");
+  let bytes = 0, files = 0;
+  page.on("requestfinished", async (r) => {
+    if (!r.url().startsWith("http://home.deltos.lan/") || r.url().includes("/api/")) return;
+    const s = await r.sizes().catch(() => null);
+    if (s) { bytes += s.responseBodySize + s.responseHeadersSize; files++; }
+  });
+  await page.goto(HOME);
+  await page.waitForSelector(".sheet #code");
+  check("a device that never signed in gets the sign-in sheet, asking for the card's code", await page.isVisible("#code"));
+  await page.waitForLoadState("networkidle");
+  results.bytes.first_visit = { bytes, files };
+  check(`first visit fetched the whole screen in ${bytes} bytes over ${files} files (budget 120 kB)`, bytes > 0 && bytes < 120_000);
+  await shot(page, "01-sign-in-card.png");
+
+  // a second visit asks again for the page only; everything else is kept
+  bytes = 0; files = 0;
+  await page.goto("about:blank");
+  await page.goto(HOME);
+  await page.waitForSelector(".sheet #code");
+  await page.waitForLoadState("networkidle");
+  results.bytes.second_visit = { bytes, files };
+  check(`a second visit costs the page's revalidation only (${bytes} bytes)`, bytes < 2000, `${files} files`);
+
+  await page.fill("#code", "abcde 12345");
+  check("a code typed any way is tidied to XXXXX-XXXXX", (await page.inputValue("#code")) === "ABCDE-12345");
+  await page.click("form button[type=submit]");
+  await page.waitForSelector(".sheet .err:not(:empty)");
+  check("a wrong code says it did not work, in plain words", /did not work/.test(await page.textContent(".sheet .err")));
+
+  await signInWithCard(page, state.chidi.card);
+  check("the card in the QR address signs Chidi in", (await page.textContent("#meBtn")).includes("Chidi"));
+  check("the card's code is wiped from the address bar", !page.url().includes("card="), page.url());
+  check("the top bar says DeltOS at the top left", (await page.textContent("#brandBtn")).trim() === "DeltOS");
+  check("dark is the default look", (await page.getAttribute("html", "data-theme")) === "dark");
+  await page.waitForSelector("#homein .rows .row");
+  await shot(page, "02-home-dark.png");
+
+  await page.click('[data-shelf="library"]');
+  await page.waitForSelector(".win.front .pack");
+  const packs = await page.locator(".win.front .pack").count();
+  check("Library shows the three packs on the box", packs === 3, packs);
+  check("Library offers a language filter when packs differ in language", (await page.locator(".win.front .chipbtn").count()) === 3);
+  await shot(page, "03-library.png");
+
+  await page.locator(".win.front .pack", { hasText: "Rivers of the World" }).click();
+  let fr = await frameOf(page);
+  await fr.waitForSelector("h1");
+  check("the pack's own page shows in the reader frame", (await fr.textContent("h1")) === "Rivers of the World");
+  check("the frame is on the person's own pack hostname", /^http:\/\/pack-\d+-g\d+-[0-9a-f]+\.deltos-packs\.lan\//.test(fr.url()), fr.url());
+  const sandbox = await page.getAttribute(".win.front iframe", "sandbox");
+  check("the frame's sandbox is scripts and same-origin only (no top navigation, popups or forms)", sandbox === "allow-scripts allow-same-origin", sandbox);
+  await page.waitForFunction(() => document.querySelector(".win.front .tbar .ttl")?.textContent === "Rivers of the World");
+  check("the window is titled with the page showing", (await titleOf(page)) === "Rivers of the World");
+
+  await fr.click("text=The Nile");
+  await page.waitForFunction(() => document.querySelector(".win.front .tool .ttl")?.textContent === "The Nile", null, { timeout: 8000 });
+  check("following a link inside the pack updates the window's title", (await titleOf(page)) === "The Nile");
+  await page.click('.win.front [aria-label="Contents of this page"]');
+  await page.waitForSelector(".win.front .outline button");
+  const secs = await page.locator(".win.front .outline button").allTextContents();
+  check("Contents lists the page's sections from the box", secs.includes("Course") && secs.includes("Floods"), secs.join(","));
+  await shot(page, "04-reader-contents.png");
+  await page.locator(".win.front .outline button", { hasText: "Floods" }).click();
+  await page.click('.win.front .tool [aria-label="Back"]');
+  await page.waitForFunction(() => document.querySelector(".win.front .tool .ttl")?.textContent === "Rivers of the World", null, { timeout: 8000 });
+  check("Back returns to the page before", (await titleOf(page)) === "Rivers of the World");
+
+  // search everything: titles as you type, from every pack
+  await page.keyboard.press("Control+k");
+  await page.waitForSelector("#spot:not([hidden]) input");
+  await page.keyboard.type("mars");
+  await page.waitForSelector("#sres button:has-text('Mars')");
+  await shot(page, "05-search-everything.png");
+  await page.locator("#sres button .tl", { hasText: /^Mars$/ }).first().click();
+  await page.waitForFunction(() => document.querySelector(".win.front .tbar .ttl")?.textContent === "Mars", null, { timeout: 8000 });
+  check("a page suggested in search everything opens in a new reader", (await titleOf(page)) === "Mars");
+  check("two packs open give two reader windows", (await page.locator(".win").count()) >= 3);
+
+  await page.click('[data-shelf="search"]');
+  await page.fill(".win.front .find", "river flowing ocean");
+  await page.keyboard.press("Enter");
+  await page.waitForSelector(".win.front .hit");
+  const hits = await page.locator(".win.front .hit b").allTextContents();
+  check("Search finds pages across packs, best first", hits[0] === "Rivers of the World", hits.join(","));
+  await shot(page, "06-search.png");
+
+  // window manager: snap left by keyboard, maximise, minimise into the shelf
+  await page.keyboard.press("Alt+BracketLeft");
+  await page.waitForTimeout(300);
+  const box = await page.locator(".win.front").boundingBox();
+  check("Alt [ snaps the front window to the left half", Math.abs(box.x - 8) < 2 && Math.abs(box.width - (1440 - 24) / 2) < 3, JSON.stringify(box));
+  await page.click(".win.front .wc.mn");
+  await page.waitForTimeout(400);
+  check("minimise hides the window into the shelf", await page.locator(".win[hidden]").count() >= 1);
+
+  // the escape page: every way out of the frame is closed
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type("A page that");
+  await page.waitForSelector("#sres button:has-text('A page that tries')");
+  await page.locator("#sres button", { hasText: "A page that tries" }).first().click();
+  fr = await frameOf(page);
+  await fr.waitForFunction(() => /api=/.test(document.getElementById("out")?.textContent || ""), null, { timeout: 8000 });
+  const out = await fr.textContent("#out");
+  check("a pack cannot move the WebOS page (top navigation blocked)", out.includes("top=blocked") && page.url().startsWith(HOME), out);
+  check("a pack cannot open a popup", out.includes("popup=blocked"), out);
+  check("a pack cannot read the WebOS page", out.includes("parent-dom=blocked"), out);
+  check("a pack cannot reach the box API", out.includes("api=blocked"), out);
+  check("a pack keeps no cookie", out.includes("cookie=none") || out.includes("cookie=blocked"), out);
+
+  // light theme from quick settings, then a reload keeps it and the session
+  await page.click("#qsBtn");
+  await page.locator("#qs .tile", { hasText: "Dark mode" }).click();
+  check("quick settings switch to light", (await page.getAttribute("html", "data-theme")) === "light");
+  await page.keyboard.press("Escape");
+  await page.reload();
+  await page.waitForSelector("#homein .widget");
+  check("after a reload the person is still signed in and light is kept on this device", (await page.getAttribute("html", "data-theme")) === "light");
+  await page.click('[data-shelf="settings"]');
+  await page.waitForSelector(".win.front .choice");
+  await shot(page, "07-settings-light.png");
+  await page.locator(".win.front .choice", { hasText: "Dark" }).click();
+
+  // sign out shuts this person's pack addresses in this browser
+  const packUrl = fr.url();
+  await page.click("#brandBtn");
+  await page.locator("#brandmenu button", { hasText: "Sign out" }).click();
+  await page.waitForSelector(".sheet");
+  check("after signing out, a remembered device waits to be asked instead of signing straight back in", await page.isVisible("text=Sign in again on this device"));
+  const p2 = await ctx.newPage();
+  const r = await p2.goto(packUrl);
+  check("after signing out, the pack address of that session is refused", r.status() === 404, r.status());
+  await p2.close();
+  await page.click("text=Sign in again on this device");
+  await page.waitForSelector("#homein .widget");
+  check("the remembered device signs the same person in again without the card", (await page.textContent("#meBtn")).includes("Chidi"));
+  done();
+  await ctx.close();
+});
+
+// ---------- phone ----------
+await step("phone", async () => {
+  const ctx = await browser.newContext({ ...devices["Pixel 7"] });
+  const page = await ctx.newPage();
+  const done = watch(page, "phone");
+  await signInWithCard(page, state.aiko.card);
+  check("on a phone the shelf becomes a tab bar", (await page.getAttribute("html", "data-mode")) === "phone" && await page.isVisible("#tabs"));
+  await shot(page, "08-phone-home.png");
+  await page.click('#tabs [data-tab="apps"]');
+  await page.waitForSelector("#launcher:not([hidden]) .app");
+  await shot(page, "09-phone-apps.png");
+  await page.locator("#launcher .app", { hasText: "Library" }).click();
+  await page.waitForSelector(".win.front .pack");
+  const vw = await page.locator(".win.front").evaluate((el) => parseFloat(el.style.width));
+  check("an app fills the phone's screen", Math.abs(vw - page.viewportSize().width) < 2, vw);
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
+  check("nothing scrolls sideways at phone width", !overflow);
+  await page.locator(".win.front .pack", { hasText: "Les volcans" }).click();
+  const fr = await frameOf(page);
+  await fr.waitForSelector("h1");
+  check("a French pack opens on the phone", (await fr.textContent("h1")) === "Les volcans");
+  await page.waitForTimeout(400);
+  await shot(page, "10-phone-reader.png");
+  await page.click(".win.front .pback");
+  check("one app at a time: the back button returns home", (await page.locator(".win:not([hidden])").count()) === 0);
+  done();
+  await ctx.close();
+});
+
+// ---------- a teacher: plain HTTP refuses the password before it is typed; HTTPS signs in ----------
+await step("teacher", async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, ignoreHTTPSErrors: true });
+  const page = await ctx.newPage();
+  const done = watch(page, "teacher");
+  await page.goto(HOME);
+  await page.click("text=Sign in with a password instead");
+  await page.fill("#who", state.teacher.name);
+  await page.click("form button[type=submit]");
+  await page.waitForSelector("text=Use the secure connection");
+  check("over plain HTTP a teacher is sent to the secure connection before a password box appears", !(await page.isVisible("#pw")));
+  await shot(page, "11-teacher-plain-http.png");
+  await page.goto("https://home.deltos.lan/");
+  await page.click("text=Sign in with a password instead");
+  await page.fill("#who", state.teacher.name);
+  await page.click("form button[type=submit]");
+  await page.waitForSelector("#pw");
+  await page.fill("#pw", state.teacher.password);
+  await page.click("form button[type=submit]");
+  await page.waitForSelector("#homein .widget");
+  check("over HTTPS the teacher signs in, and the top bar shows the secure connection", (await page.textContent("#connChip")).includes("Secure"));
+  await page.click("#brandBtn");
+  await page.locator("#brandmenu button", { hasText: "About this box" }).click();
+  await page.waitForSelector(".win.front .kv");
+  await page.waitForTimeout(300);
+  await shot(page, "12-teacher-about-secure.png");
+  check("About shows the box certificate's fingerprint", /[0-9A-F]{2}(:[0-9A-F]{2}){31}/.test(await page.textContent(".win.front")));
+  done();
+  await ctx.close();
+});
+
+await browser.close();
+fs.writeFileSync(path.join(DIR, "e2e-results.json"), JSON.stringify(results, null, 1));
+console.log(`1..${n}`);
+console.log(fails ? `# FAIL ${fails} of ${n}` : `# PASS ${n}/${n}`);
+process.exit(fails ? 1 : 0);
