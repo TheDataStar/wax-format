@@ -6,7 +6,7 @@ cpu_cores = 1.0
 page_cpu_seconds = 0.0001       # 0.092 to 0.118 ms CPU per page across 1 to 250 clients
 search_cpu_seconds = 0.000152   # one or two words, one pack
 page_bytes = 9123.0             # mean bytes a page brings that are its own (HTML 7,633 + its own files)
-first_visit_bytes = 829968.0    # the pack's 26 shared scripts and styles; the WebOS shell is not built yet
+first_visit_bytes = 881124.0    # the pack's 26 shared scripts and styles (829,968) + the WebOS first visit (51,156 gzipped, docs/webos.md §5)
 # The container has no radio, so the radio limits stay unmeasured.
 # RAM left for people depends on the box, not on this container.
 sign_in_ram_bytes = 19922944.0  # argon2 m = 19 MiB per password check (identity policy)

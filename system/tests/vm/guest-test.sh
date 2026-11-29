@@ -297,6 +297,13 @@ LF() { local t=/tmp/lf-$1.txt
   grep -q "^# learning-flow" $t || bad "learning-flow $1 ran to its end"; }
 LF flow
 
+# --- what the WebOS costs the box (docs/webos.md §5), from the phone ---------
+t=/tmp/webos-load.txt
+$P python3 $S/system/tests/vm/webos-load.py "$(pid deltos-deltd)" "$M" > $t 2>&1
+tee -a "$OUT" < $t > /dev/console
+FAILS=$((FAILS + $(grep -c "^not ok" $t)))
+grep -q "^# webos-load" $t || bad "webos-load ran to its end"
+
 check "Android's check is answered 'internet works' (204)" test "$($C http://connectivitycheck.gstatic.com/generate_204)" = 204
 check "Apple's check is answered 'Success'" bash -c "$P curl -s --max-time 5 http://captive.apple.com/hotspot-detect.html | grep -q Success"
 check "a name deltd does not serve is refused" test "$($C -H 'Host: evil.example' http://10.42.0.1/)" = 404
