@@ -428,3 +428,33 @@ body.dragging iframe { pointer-events: none; }
 :root[data-mode="phone"] .side hr { display: none; }
 :root[data-mode="phone"] .side .takeaway { margin: 0; flex: none; }
 :root[data-mode="phone"] .readtext { padding: 20px 16px 48px; }
+
+/* ---------- stage 3: Classroom ---------- */
+.hl h3, .saved .head h3 { margin: 0; font: 600 16px var(--ui); min-width: 0; overflow-wrap: anywhere; }
+.tick { width: 32px; height: 32px; display: grid; place-items: center; color: var(--ok); flex: none; margin-right: 6px; }
+.tick svg { width: 18px; height: 18px; }
+.meter { height: 8px; border-radius: 999px; background: var(--sunk); overflow: hidden; }
+.meter span { display: block; height: 100%; background: var(--ok); border-radius: inherit; }
+.row.item div.open { cursor: default; }
+.row .av { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-weight: 600; flex: none; }
+.row.item .acts .btn { min-height: 32px; padding: 0 10px; font-size: 13px; }
+.cardsheet { width: min(440px, 100%); max-height: calc(100vh - 32px); overflow: auto; }
+.printcard { background: #fff; color: #111; border-radius: var(--r-lg); padding: 20px; display: grid; justify-items: center; gap: 6px; text-align: center; border: 1px solid #ccc; }
+.printcard .pc-brand { display: flex; gap: 6px; align-items: center; font: 600 13px var(--ui); color: #555; }
+.printcard .pc-brand svg { width: 16px; height: 16px; }
+.printcard .pc-name { font: 700 24px/1.2 var(--ui); }
+.printcard .pc-class { font: 14px var(--ui); color: #555; }
+.printcard .pc-qr svg { width: 200px; height: 200px; display: block; }
+.printcard .pc-code { font: 700 26px/1.2 ui-monospace, "SF Mono", Menlo, Consolas, monospace; letter-spacing: .08em; }
+.printcard p { margin: 0; font: 13px/1.4 var(--ui); color: #444; max-width: 32ch; }
+:root[data-mode="phone"] .row.item { flex-wrap: wrap; }
+:root[data-mode="phone"] .row.item .acts { padding: 0 10px 10px; }
+
+@media print {
+  body.printing > :not(.cardscrim) { display: none !important; }
+  body.printing { background: #fff !important; }
+  body.printing .cardscrim { position: static; background: none; padding: 0; display: block; }
+  body.printing .cardsheet { box-shadow: none; border: 0; background: none; backdrop-filter: none; padding: 0; width: auto; max-height: none; }
+  body.printing .cardsheet > :not(.printcard) { display: none; }
+  body.printing .printcard { border: 1px dashed #999; width: 85mm; margin: 0 auto; }
+}

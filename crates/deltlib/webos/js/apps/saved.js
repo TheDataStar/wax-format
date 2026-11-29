@@ -156,5 +156,6 @@ export function mount(win, arg) {
   }
 
   win.onArg = (a) => { if (SECTIONS.includes(a)) { cur = a; openList = null; draw(); } };
+  win.onReopen = () => draw();
   draw();
 }

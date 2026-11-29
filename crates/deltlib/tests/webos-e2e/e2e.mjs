@@ -8,6 +8,7 @@
 import { createRequire } from "node:module";
 import fs from "node:fs";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 
 // CommonJS require finds a Playwright installed anywhere on NODE_PATH or globally
 const { chromium, devices } = createRequire(import.meta.url)("playwright");
@@ -85,7 +86,7 @@ await step("laptop", async () => {
   check("a device that never signed in gets the sign-in sheet, asking for the card's code", await page.isVisible("#code"));
   await page.waitForLoadState("networkidle");
   results.bytes.first_visit = { bytes, files };
-  check(`first visit fetched the whole screen in ${bytes} bytes over ${files} files (budget 120 kB)`, bytes > 0 && bytes < 120_000);
+  check(`first visit fetched the screen in ${bytes} bytes over ${files} files (budget 60 kB; apps load when opened)`, bytes > 0 && bytes < 60_000);
   await shot(page, "01-sign-in-card.png");
 
   // a second visit asks again for the page only; everything else is kept
@@ -326,6 +327,7 @@ await step("teacher", async () => {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, ignoreHTTPSErrors: true });
   const page = await ctx.newPage();
   const done = watch(page, "teacher");
+  current = page;
   await page.goto(HOME);
   await page.click("text=Sign in with a password instead");
   await page.fill("#who", state.teacher.name);
@@ -348,9 +350,92 @@ await step("teacher", async () => {
   await page.waitForTimeout(300);
   await shot(page, "12-teacher-about-secure.png");
   check("About shows the box certificate's fingerprint", /[0-9A-F]{2}(:[0-9A-F]{2}){31}/.test(await page.textContent(".win.front")));
+
+  // ---------- stage 3: Classroom ----------
+  const W = ".win.front";
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type("The Nile");
+  await page.waitForSelector("#sres button:has-text('The Nile')");
+  await page.locator("#sres button .tl", { hasText: /^The Nile$/ }).first().click();
+  await page.waitForFunction(() => document.querySelector(".win.front .tool .ttl")?.textContent === "The Nile", null, { timeout: 8000 });
+  await page.click(`${W} [aria-label="Add to a reading list"]`);
+  await page.locator(".menu button", { hasText: "New list with this page" }).click();
+  await page.fill(".ask input", "Week 1 rivers");
+  await page.click(".ask button[type=submit]");
+  await page.waitForSelector(".toast:has-text('Made the list')");
+
+  await page.click('[data-shelf="classroom"]');
+  await page.waitForSelector(`${W} .saved .head h2:has-text('Lists for the class')`);
+  await page.locator(`${W} button`, { hasText: "Give a list to the class" }).click();
+  await page.locator(".menu button", { hasText: "Week 1 rivers" }).click();
+  await page.waitForSelector(`${W} .hl h3:has-text('Week 1 rivers')`);
+  check("a teacher gives the class a copy of their reading list", true);
+  await page.locator(`${W} .hl button`, { hasText: "Who has read it" }).click();
+  await page.waitForSelector(`${W} .meter`);
+  const prog = await page.textContent(`${W} .saved`);
+  check("the class's progress shows who opened the list's page, and who has not yet", prog.includes("Opened by 1 of 2: Chidi") && prog.includes("Not opened yet: Aiko"), prog.slice(0, 300));
+  await shot(page, "15-classroom-progress.png");
+
+  await page.locator(`${W} .side button`, { hasText: "Students" }).click();
+  await page.waitForSelector(`${W} .row.item:has-text('Aiko')`);
+  check("Students lists the class with each card's expiry", (await page.textContent(`${W} .row.item:has-text('Aiko')`)).includes("Card valid until"));
+  await page.locator(`${W} .row.item:has-text('Aiko') button`, { hasText: "New card" }).click();
+  await page.click(".ask button[type=submit]");
+  await page.waitForSelector(".printcard .pc-code");
+  const code = (await page.textContent(".printcard .pc-code")).trim();
+  check("a new sign-in card shows the student's name, a QR code and the code", /^[0-9A-Z]{5}-[0-9A-Z]{5}$/.test(code) && (await page.textContent(".printcard .pc-name")) === "Aiko", code);
+  await shot(page, "16-sign-in-card.png");
+  const qrPng = path.join(DIR, "card-qr.png");
+  await page.locator(".printcard .pc-qr svg").screenshot({ path: qrPng });
+  let signInUrl = HOME + "#card=" + code;
+  const decoded = decodeQr(qrPng);
+  if (decoded == null) console.error("# SKIPPED (no QR reader: pip install zxing-cpp for the python in $QR_PYTHON, or set DELTOS_REQUIRE_QR=1 to fail)");
+  else {
+    check("the card's QR code, read by an independent reader, is the box's sign-in link with the code", decoded.replace(/-/g, "").includes("#card=" + code.replace(/-/g, "")), decoded);
+    signInUrl = decoded.replace(/^https:/, "http:");
+  }
+  await page.locator(".cardsheet button", { hasText: "Done" }).click();
+
+  // the student on a new phone: the card signs them in, the class list is there
+  const sctx = await browser.newContext({ ...devices["Pixel 7"] });
+  const sp = await sctx.newPage();
+  const sdone = watch(sp, "student");
+  await sp.goto(signInUrl);
+  await sp.waitForSelector("#homein .widget", { timeout: 15000 });
+  check("the new card signs the student in", (await sp.textContent("#meBtn")).includes("Aiko"));
+  await sp.click('#tabs [data-tab="apps"]');
+  await sp.locator("#launcher .app", { hasText: "Classroom" }).first().click();
+  await sp.waitForSelector(`${W} .hl h3:has-text('Week 1 rivers')`);
+  check("the student sees the list given to their class", (await sp.locator(`${W} .tick`).count()) === 0);
+  await sp.locator(`${W} .row.item`, { hasText: "The Nile" }).locator("button.open").click();
+  const sfr = await (await sp.waitForSelector(`${W} iframe`)).contentFrame();
+  await sfr.waitForSelector("h1:has-text('The Nile')");
+  await sp.click(`${W} .pback`);
+  await sp.click('#tabs [data-tab="apps"]');
+  await sp.locator("#launcher .app", { hasText: "Classroom" }).first().click();
+  await sp.waitForSelector(`${W} .tick`);
+  check("a page the student opened is ticked on their class list", true);
+  sdone();
+  await sctx.close();
+
+  await page.locator(`${W} .side button`, { hasText: "Lists for the class" }).click();
+  await page.locator(`${W} .hl button`, { hasText: "Who has read it" }).click();
+  await page.waitForSelector(`${W} .meter`);
+  check("the teacher sees the student's opening at once", (await page.textContent(`${W} .saved`)).includes("Opened by 2 of 2"));
   done();
   await ctx.close();
 });
+
+// Read a QR code from a picture with zxing-cpp (python). null when no reader.
+function decodeQr(png) {
+  const py = process.env.QR_PYTHON || "python3";
+  try {
+    return execFileSync(py, ["-I", "-c", "import sys,zxingcpp;from PIL import Image;r=zxingcpp.read_barcodes(Image.open(sys.argv[1]));print(r[0].text if r else '')", png], { encoding: "utf8" }).trim();
+  } catch (e) {
+    if (process.env.DELTOS_REQUIRE_QR === "1") throw e;
+    return null;
+  }
+}
 
 await browser.close();
 fs.writeFileSync(path.join(DIR, "e2e-results.json"), JSON.stringify(results, null, 1));

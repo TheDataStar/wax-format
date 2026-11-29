@@ -10,7 +10,7 @@ import { icon } from "./icons.js";
 import { t, timeText, dateText, agoText } from "./i18n.js";
 import { get, all, q } from "./api.js";
 import * as prefs from "./prefs.js";
-import { APPS, GROUPS, byId, appName, appDesc, launchable, DEFAULT_PINS } from "./apps.js";
+import { APPS, GROUPS, byId, appName, appDesc, launchable, available, DEFAULT_PINS } from "./apps.js";
 import * as wm from "./wm.js";
 
 export const ctx = { session: null, packs: [], packsById: {}, signOut: async () => {} };
@@ -129,7 +129,7 @@ function shelf() {
     h("button.sbtn#qsBtn", { type: "button", "data-tip": t("qs"), "aria-label": t("qs"), "aria-expanded": "false", onclick: () => toggle("qs") }, icon("sliders")));
 }
 
-const pinned = () => (prefs.prefs().pinned || DEFAULT_PINS).filter((id) => byId[id] && !(byId[id].personal && ctx.session?.guest));
+const pinned = () => (prefs.prefs().pinned || DEFAULT_PINS).filter((id) => available(byId[id]));
 
 function renderShelf() {
   const ids = [...new Set([...pinned(), ...wm.S.wins.map((w) => w.app.id)])];

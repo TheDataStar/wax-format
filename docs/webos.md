@@ -38,6 +38,18 @@ Signed-in people only; Guest keeps nothing, so a guest never sees these tools or
 | Saved | A new app: bookmarks (open, rename, remove), highlights with their notes (the ones that need a look after an update first), reading lists (make, rename, reorder, take pages out, save as a file, delete), history by day (clear it all), and "Download all of it" (`/me/export`). |
 | Progress | `pack_opened` when a Reader window shows a pack and `pack_closed` when it closes or the browser leaves the page (sent so it survives the page going away). The box credits both to the signed-in person (API §8.2). |
 
+### Stage 3, Classroom
+
+The Classroom app shows for anyone in a class (the session's `class_or_group`) or teaching one (a grant of `lists.assign`, `progress.view` or `profile.manage` at a class's scope); everyone else never sees it.
+
+| Who | What they see |
+|---|---|
+| A student | Their class's lists (API §6.6), each page ticked once they have opened it (from their own history). |
+| A teacher | **Lists for the class:** give the class a copy of one of their own reading lists, take it back, and "Who has read it": for each page on the list, who opened it, who has not yet, and who completed it, and nothing else anyone read. **Students** (secure connection): add a student, make a new sign-in card (the old one stops working), and see or remove a student's remembered devices. |
+| A sign-in card | The student's name and class, a QR code of the card's link and the typed code, how to use it, and until when it works; "Print" prints the card alone. The QR code is drawn on the box (`js/qr.js`, level M, versions 1–10), because the screen loads nothing from elsewhere. |
+
+`GET /session` now also gives the person's own `class_or_group` (API §6.1, changed 2026-11-29), which is how a student's screen knows which class's lists to ask for.
+
 Every word on the screen comes from one message table (`js/strings-en.js`), so the shell is translatable (contract §16); English is the only table so far.
 
 ## 3. How `deltd` serves it
@@ -80,22 +92,27 @@ None of these is a contract value; each is the WebOS's own and can change withou
 8. **Highlights are made in reader view.** A pack page is another site; the WebOS cannot see what is selected in it, and no pack message exists for it (§7). Reader view is the WebOS's own page, so selection works there on every device.
 9. **Progress events carry no payload.** Contract §5.2 names no payload fields for `pack_opened` or `pack_closed`, so none is invented. Event ids are 128 random bits made in the page (a plain-HTTP page cannot use `crypto.randomUUID`).
 10. **At most three notices on screen**; older ones give way.
+11. **A teacher gives a class a list from Saved.** Lists are made once, in Saved, and a copy is given (API §6.6); Classroom does not have a second list editor.
+12. **Opening an open app again refreshes it** (`win.onReopen`), so a student coming back to Classroom sees the pages they have just read ticked.
+13. **"Completed" shows only when a pack reports it.** Static pages send no `unit_completed` (§7 #3), so for most packs only "opened" fills in; the screen says nothing it cannot know.
 
 ## 5. What it costs to load
 
-Measured by the browser check (2026-11-29, Chromium, 13 files). An app's own files load the first time it is opened, so Saved, the reader tools and the dialogs are not in the first visit:
+Measured by the browser check (2026-11-29, Chromium, 13 files). An app's own files load the first time it is opened, so Saved, Classroom, the QR code, the reader tools and the dialogs are not in the first visit:
 
 | | Bytes over the network |
 |---|---|
-| First visit, everything gzipped | **45,674** (stage 2; 42,924 at stage 1) |
+| First visit, everything gzipped | **47,423** (stage 3; 45,674 at stage 2, 42,924 at stage 1) |
 | Every visit after (the page's `304` and nothing else) | **506** |
 
-`deltlib/tests/webos.rs` fails if the first visit passes **60,000 bytes**: the first measured build plus room. On the box's Wi-Fi (`base-addons-admin.md` §4, the radio is the limit) forty phones joining at once cost under 2 MB together, once. A jump in this number means something heavy slipped in.
+The browser check fails if the first visit passes **60,000 bytes**. `deltlib/tests/webos.rs` also adds up every file the screen has, apps not yet opened included (**64,801 bytes** gzipped at stage 3), and fails past **100,000**: the measured build plus room for the Admin Dashboard. On the box's Wi-Fi (`base-addons-admin.md` §4, the radio is the limit) forty phones joining at once cost under 2 MB together, once. A jump in this number means something heavy slipped in.
 
 ## 6. How it is checked
 
 * `cargo test -p deltlib --test webos` and the unit tests in `webos.rs`: headers, caching, gzip round trip, `304`, `404`/`405`, the WebOS on its hostname only and the API unchanged, the size budget, no inline script, every file listed.
-* `crates/deltlib/tests/webos-e2e/`: `rig.sh DIR` builds and starts a whole box on this machine (three packs made with `wss`, certificates, `identityd`, `deltd` on HTTP and HTTPS), `setup.py` adds a teacher and a class with sign-in cards, and `e2e.mjs DIR [SHOTS]` drives Chromium as a laptop, a phone and a teacher: 57 checks (stage 2 adds bookmark, list, reader view, highlight and note, file export with its licence, every Saved section, the whole-data download, and both progress events accepted by the box), including no script error, missing message or CSP refusal anywhere. `rig.sh DIR stop` ends it. Every run starts a fresh box (no people or personal data left from the last). Result 2026-11-29: **57/57** (44/44 at stage 1). The rig listens on the machine's own network address, not loopback, because `deltd` treats loopback as the box's own screen (kiosk).
+* `crates/deltlib/tests/webos-e2e/`: `rig.sh DIR` builds and starts a whole box on this machine (three packs made with `wss`, certificates, `identityd`, `deltd` on HTTP and HTTPS), `setup.py` adds a teacher and a class with sign-in cards, and `e2e.mjs DIR [SHOTS]` drives Chromium as a laptop, a phone and a teacher: 67 checks (stage 3 adds a teacher making a list, giving it to the class, seeing who opened it, making a new card, the card's QR code read back by an independent reader and used to sign the student in on a new phone, the student's ticked class list, and the teacher's view updating; stage 2 adds bookmark, list, reader view, highlight and note, file export with its licence, every Saved section, the whole-data download, and both progress events accepted by the box), including no script error, missing message or CSP refusal anywhere. `rig.sh DIR stop` ends it. Every run starts a fresh box (no people or personal data left from the last). Result 2026-11-29: **67/67** (57/57 at stage 2, 44/44 at stage 1).
+
+The QR check needs a QR reader: Python with `zxing-cpp` and `Pillow`, named by `QR_PYTHON` (default `python3`). Without one it prints a `SKIPPED (` line and signs the student in with the typed code instead; `DELTOS_REQUIRE_QR=1` makes a missing reader a failure, as the other require flags do (CLAUDE.md). The rig listens on the machine's own network address, not loopback, because `deltd` treats loopback as the box's own screen (kiosk).
 
 ## 7. Open, not filled in here
 
@@ -112,6 +129,6 @@ Measured by the browser check (2026-11-29, Chromium, 13 files). An app's own fil
 
 1. **The shell** (built 2026-11-29): sign-in, the desktop and phone shell, Library, Reader, Search, Settings, About. Served by `deltd`, checked in a real browser.
 2. **Personal reading** (built 2026-11-29): bookmarks, highlights with notes, reading lists, history and export (API §6.5, §6.7) as apps and as reader tools; reader mode; `pack_opened` and `pack_closed` progress events.
-3. **Classroom**: a teacher's lists assigned to a class and who opened or completed each item (API §6.6, HTTPS), sign-in cards to print, the class's students.
+3. **Classroom** (built 2026-11-29): a teacher's lists assigned to a class and who opened or completed each item (API §6.6, HTTPS), sign-in cards to print, the class's students.
 4. **Admin Dashboard**: `base-addons-admin.md` §8 on the admin endpoints (API §6.8), over HTTPS with re-confirmation.
-5. **Measure** on the emulated ARM64 box (and the real one when testing starts), and fix what that finds.
+5. **Measure** on the emulated ARM64 box (and the real one when testing starts), and fix what that finds. The capacity record's `first_visit_bytes` (`crates/deltos-apps/capacity/measured-x86-dev-one-core.toml`, 829,968, measured before the WebOS existed) is to be measured again against the real screen then.

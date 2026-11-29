@@ -115,7 +115,7 @@ These are `identityd`'s: `deltd` forwards them to `identityd` over its local soc
 
 | Endpoint | Does | Needs |
 |---|---|---|
-| `GET /session` | Who is signed in: display name, effective permissions, whether the session is plain or secure, when it ends, and the anti-forgery token | None (answers `not_signed_in`) |
+| `GET /session` | Who is signed in: display name, their class or group (`class_or_group`, added 2026-11-29 so the WebOS can show a student their class's lists), effective permissions, whether the session is plain or secure, when it ends, and the anti-forgery token | None (answers `not_signed_in`) |
 | `POST /session` | Sign in. Makes a new session id every time; sets `delt_session`, or `__Host-delt_session` over HTTPS | None; rate-limited per device |
 | `DELETE /session` | Sign out of this browser; shuts this person's pack hostnames on it (§4.4) | Signed in |
 | `DELETE /me/sessions` | Sign out everywhere | Signed in, not Guest |
