@@ -744,6 +744,7 @@ name = "deltlib"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64 0.22.1",
  "caseless",
  "clap",
  "deltos-backup",
@@ -772,6 +773,7 @@ dependencies = [
  "tower 0.4.13",
  "unicode-normalization",
  "wax-core",
+ "zip",
  "zstd",
 ]
 

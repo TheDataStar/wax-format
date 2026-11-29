@@ -43,6 +43,8 @@ pub struct Api {
     /// The key holder, for the admin endpoints (deltd API §6.8). `None`:
     /// this server changes nothing about the box.
     pub shell: Option<Arc<dyn crate::admin::Shell>>,
+    /// Export jobs and their files (deltd API §6.7), shared across requests.
+    pub exports: Arc<crate::export::Exports>,
 }
 
 /// An error in the RFC 9457 shape with a code from API §7's closed list.
@@ -297,6 +299,10 @@ impl Api {
                     return r;
                 }
                 return self.progress_events(headers, body, conn).await.unwrap_or_else(Problem::response);
+            }
+            // before admin: an export's job is answered on /jobs/{id} too
+            if let Some(r) = self.exports(method, &segs, headers, body, conn).await {
+                return r;
             }
             if let Some(r) = self.admin(method, &segs, headers, body, conn).await {
                 return r;
