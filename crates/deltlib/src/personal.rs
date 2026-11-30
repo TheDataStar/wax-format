@@ -528,6 +528,18 @@ impl Store {
         Ok(rows)
     }
 
+    /// A class renamed in `identityd`: the lists given to it go with it.
+    pub fn rename_class(&self, from: &str, to: &str) -> Result<()> {
+        self.db().execute("UPDATE class_lists SET class=?2 WHERE class=?1", params![from, to])?;
+        Ok(())
+    }
+
+    /// A class removed in `identityd`: the lists given to it go too.
+    pub fn forget_class(&self, class: &str) -> Result<()> {
+        self.db().execute("DELETE FROM class_lists WHERE class=?1", [class])?;
+        Ok(())
+    }
+
     pub fn unassign_list(&self, class: &str, id: &str) -> Result<bool> {
         Ok(self.db().execute("DELETE FROM class_lists WHERE class=?1 AND id=?2", params![class, id])? > 0)
     }

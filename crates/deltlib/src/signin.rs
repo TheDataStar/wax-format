@@ -214,6 +214,7 @@ impl Api {
     }
 
     /// Answer a sign-in or people endpoint, or `None` if the path is not one.
+    /// (A class in a path is percent-encoded, as the WebOS sends it.)
     #[allow(clippy::too_many_arguments)]
     pub async fn people(
         &self,
@@ -240,6 +241,8 @@ impl Api {
                 | ["guest-access"]
                 | ["security", "sessions"]
                 | ["security", "sessions", _]
+                | ["classes"]
+                | ["classes", _]
                 | ["classes", _, "members"]
                 | ["classes", _, "members", _, "sign-in-card"]
                 | ["classes", _, "members", _, "devices"]
@@ -441,28 +444,87 @@ impl Api {
                 self.forward_blocking(req).await?;
                 Ok(ok(json!({ "changed": true })))
             }
+            (Method::GET | Method::HEAD, ["classes"]) => {
+                let v = self.forward(json!({ "call": "list_classes", "ctx": ctx, "token": need_token()? }))?;
+                let mut v = v;
+                // what deltd keeps for each: the lists given to it
+                if let (Some(p), Some(items)) = (&self.personal, v.as_array_mut()) {
+                    for k in items.iter_mut() {
+                        let n = k["name"].as_str().map(|c| p.class_lists(c).map(|l| l.len()).unwrap_or(0)).unwrap_or(0);
+                        k["lists"] = json!(n);
+                    }
+                }
+                Ok(ok(json!({ "items": v, "next": null })))
+            }
+            (Method::POST, ["classes"]) => {
+                write_allowed(headers, conn, &self.webos_host, session.as_ref())?;
+                let b = body_json(headers, body)?;
+                let name = b.get("name").and_then(Value::as_str).ok_or_else(|| invalid("name: the class's name"))?;
+                let v = self.forward_blocking(json!({ "call": "create_class", "ctx": ctx, "token": need_token()?, "name": name })).await?;
+                Ok(private_json(StatusCode::CREATED, &v, conn, vec![]))
+            }
+            (Method::PATCH, ["classes", class]) => {
+                write_allowed(headers, conn, &self.webos_host, session.as_ref())?;
+                let b = body_json(headers, body)?;
+                let to = b.get("name").and_then(Value::as_str).ok_or_else(|| invalid("name: the class's new name"))?.to_string();
+                let from = dec(class);
+                let v = self
+                    .forward_blocking(json!({ "call": "rename_class", "ctx": ctx, "token": need_token()?, "from": from, "to": to }))
+                    .await?;
+                // the lists given to the class go with it
+                if let Some(p) = &self.personal {
+                    let p = std::sync::Arc::clone(p);
+                    let (f, t) = (from.clone(), to.clone());
+                    tokio::task::spawn_blocking(move || p.rename_class(&f, &t))
+                        .await
+                        .map_err(|e| Problem::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Something went wrong.").detail(e.to_string()))?
+                        .map_err(|e| Problem::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Something went wrong.").detail(e.to_string()))?;
+                }
+                self.home_class_changed(&from, Some(&to)).await?;
+                Ok(ok(v))
+            }
+            (Method::DELETE, ["classes", class]) => {
+                write_allowed(headers, conn, &self.webos_host, session.as_ref())?;
+                let name = dec(class);
+                self.forward_blocking(json!({ "call": "delete_class", "ctx": ctx, "token": need_token()?, "name": name })).await?;
+                if let Some(p) = &self.personal {
+                    let p = std::sync::Arc::clone(p);
+                    let name = name.clone();
+                    tokio::task::spawn_blocking(move || p.forget_class(&name))
+                        .await
+                        .map_err(|e| Problem::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Something went wrong.").detail(e.to_string()))?
+                        .map_err(|e| Problem::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Something went wrong.").detail(e.to_string()))?;
+                }
+                self.home_class_changed(&name, None).await?;
+                Ok(ok(json!({ "removed": true })))
+            }
             (Method::GET | Method::HEAD, ["classes", class, "members"]) => {
-                let v = self.forward(json!({ "call": "list_members", "ctx": ctx, "token": need_token()?, "class": class }))?;
+                let v = self.forward(json!({ "call": "list_members", "ctx": ctx, "token": need_token()?, "class": dec(class) }))?;
                 Ok(ok(json!({ "items": v, "next": null })))
             }
             (Method::POST, ["classes", class, "members", pid, "sign-in-card"]) => {
                 write_allowed(headers, conn, &self.webos_host, session.as_ref())?;
                 let v = self.forward(json!({ "call": "issue_card", "ctx": ctx, "token": need_token()?,
-                                             "profile_id": pid, "class": class }))?;
+                                             "profile_id": pid, "class": dec(class) }))?;
                 Ok(private_json(StatusCode::CREATED, &v, conn, vec![]))
             }
             (Method::GET | Method::HEAD, ["classes", class, "members", pid, "devices"]) => {
                 let v = self.forward(json!({ "call": "list_devices", "ctx": ctx, "token": need_token()?,
-                                             "profile_id": pid, "class": class }))?;
+                                             "profile_id": pid, "class": dec(class) }))?;
                 Ok(ok(json!({ "items": v, "next": null })))
             }
             (Method::DELETE, ["classes", class, "members", pid, "devices", device]) => {
                 write_allowed(headers, conn, &self.webos_host, session.as_ref())?;
                 self.forward(json!({ "call": "remove_device", "ctx": ctx, "token": need_token()?,
-                                     "profile_id": pid, "class": class, "device_id": device }))?;
+                                     "profile_id": pid, "class": dec(class), "device_id": device }))?;
                 Ok(ok(json!({ "removed": true })))
             }
             _ => Err(Problem::new(StatusCode::METHOD_NOT_ALLOWED, "invalid_request", "Method not allowed.")),
         }
     }
+}
+
+/// A class named in a path, as the WebOS encoded it.
+fn dec(seg: &str) -> String {
+    percent_encoding::percent_decode_str(seg).decode_utf8_lossy().into_owned()
 }

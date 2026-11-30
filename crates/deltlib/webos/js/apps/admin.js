@@ -4,9 +4,9 @@
 // job; a change that asks for the password again asks here, once, and the
 // password goes to the box only inside that one request.
 //
-// Only sections the box can carry out today are shown. The home screen waits
-// on its shelld action (docs/webos.md §7). Other boxes is deltd's own
-// (docs/fleet.md): pairing changes nothing about the box's system.
+// Only sections the box can carry out today are shown. Home screen, Classes
+// and Other boxes are deltd's and identityd's own (docs/webos.md, docs/fleet.md):
+// they change nothing about the box's system, so no shelld action.
 import { h, fill, initials } from "../dom.js";
 import { icon } from "../icons.js";
 import { t, agoText, bytesText, dateText, languageName } from "../i18n.js";
@@ -24,6 +24,7 @@ const SECTIONS = [
   { id: "addons", icon: "grid", needs: "apps.manage", group: "content" },
   { id: "home", icon: "star", needs: "content.install", group: "content" },
   { id: "people", icon: "people", needs: "admin.console", group: "box" },
+  { id: "classes", icon: "list", needs: "admin.console", group: "box" },
   { id: "roles", icon: "key", needs: "admin.console", group: "box" },
   { id: "security", icon: "lock", needs: "admin.console", group: "box" },
   { id: "network", icon: "wifi", needs: "network.configure", group: "box" },
@@ -305,8 +306,9 @@ const PAGES = {
   },
 
   async people({ redraw }) {
-    const [list, guest] = await Promise.all([get("/profiles"), get("/guest-access")]);
+    const [list, guest, classes] = await Promise.all([get("/profiles"), get("/guest-access"), get("/classes").catch(() => ({ items: [] }))]);
     const all = list.items || [];
+    const classNames = (classes.items || []).map((k) => k.name);
     const guestCard = card(t("admin.guest"),
       h("p.muted", t(guest.allowed ? "admin.guest.on" : "admin.guest.off")),
       h("div", btn(t(guest.allowed ? "admin.guest.stop" : "admin.guest.allow"), "user", async () => {
@@ -322,7 +324,7 @@ const PAGES = {
         fields: [
           { key: "name", label: t("admin.people.name") },
           { key: "role", type: "select", label: t("admin.people.role"), value: "student", options: [["student", t("admin.role.student")], ["teacher", t("admin.role.teacher")], ["admin", t("admin.role.admin")]] },
-          { key: "cls", label: t("admin.people.class"), help: t("admin.people.class.help") },
+          { key: "cls", label: t("admin.people.class"), help: t("admin.people.class.help"), suggest: classNames },
           { key: "sign_in_name", label: t("admin.people.signInName"), help: t("admin.people.signInName.help") },
           { key: "password", type: "password", label: t("admin.people.password"), help: t("admin.people.password.help") },
         ],
@@ -374,7 +376,7 @@ const PAGES = {
       const v = await form({ title: t("admin.people.edit.title", { name: m.display_name }), more: t("admin.people.edit.more"), ok: t("save"),
         fields: [
           { key: "name", label: t("admin.people.name"), value: m.display_name },
-          { key: "cls", label: t("admin.people.class"), value: m.class_or_group || "", help: t("admin.people.class.help") },
+          { key: "cls", label: t("admin.people.class"), value: m.class_or_group || "", help: t("admin.people.class.help"), suggest: classNames },
           ...roles.map((r, i) => ({ key: "r" + i, type: "switch", value: held.has(r.name), label: roleName(r.name) })),
         ],
         check: (x) => {
@@ -407,6 +409,54 @@ const PAGES = {
       h("p.muted", t("admin.people.more", { n: all.length })),
       guestCard,
       keys.map((k) => card(k ? t("class.name", { c: k }) : t("admin.people.noClass"), h("div.rows", groups.get(k).map(row)))),
+    ];
+  },
+
+  // the box's classes as records (docs/identityd.md §5.5): a rename carries
+  // the class's people, its teachers, its lists and a notice for it
+  async classes({ redraw, go }) {
+    const r = await get("/classes");
+    const items = r.items || [];
+    const named = async (title, value, ok) => {
+      const v = await form({ title, ok, fields: [{ key: "name", label: t("admin.classes.name"), value, help: t("admin.classes.name.help") }],
+        check: (x) => {
+          const n = x.name.trim();
+          if (!n || n.length > 64 || n.includes("/")) return t("admin.classes.name.bad");
+          return items.some((k) => k.name === n && k.name !== value) ? t("admin.classes.name.taken") : "";
+        } });
+      return v ? v.name.trim() : null;
+    };
+    const add = btn(t("admin.classes.add"), "plus", async () => {
+      const name = await named(t("admin.classes.add"), "", t("admin.classes.add.ok"));
+      if (!name) return;
+      try { await change("POST", "/classes", { name }); toast(t("admin.classes.added", { name })); redraw(); } catch (e) { failed(e); }
+    }, ".primary");
+    const row = (k) => {
+      const staff = (k.staff || []).map((s) => s.display_name).join(", ");
+      const busy = k.members > 0 || (k.staff || []).length > 0;
+      return h("div.row.item",
+        h("div.open", h("span.lico", icon("people")),
+          h("div.tx", h("b", k.name),
+            h("small", [t("admin.classes.members", { n: k.members }), staff ? t("admin.classes.staff", { names: staff }) : t("admin.classes.noStaff"),
+              k.lists != null ? t("admin.classes.lists", { n: k.lists }) : null].filter(Boolean).join(" · ")))),
+        h("div.acts",
+          btn(t("admin.classes.rename"), "edit", async () => {
+            const name = await named(t("admin.classes.rename.title", { name: k.name }), k.name, t("save"));
+            if (!name || name === k.name) return;
+            try { await change("PATCH", `/classes/${enc(k.name)}`, { name }); toast(t("admin.classes.renamed", { from: k.name, name })); redraw(); } catch (e) { failed(e); }
+          }),
+          btn(t("admin.classes.remove"), "trash", async () => {
+            if (busy) { toast(t("admin.classes.notEmpty", { name: k.name }), { error: true, more: t("admin.classes.notEmpty.more") }); return; }
+            if (!(await ask({ title: t("admin.classes.remove.ask", { name: k.name }), more: t("admin.classes.remove.more"), ok: t("admin.classes.remove"), danger: true }))) return;
+            try { await change("DELETE", `/classes/${enc(k.name)}`, {}); toast(t("admin.classes.removed", { name: k.name })); redraw(); } catch (e) { failed(e); }
+          }, ".danger")));
+    };
+    return [
+      head(t("admin.classes"), add),
+      h("p.muted", t("admin.classes.more")),
+      items.length ? card(null, h("div.rows", items.map(row)))
+        : empty("list", t("admin.classes.none"), t("admin.classes.none.more")),
+      h("div.acts", btn(t("admin.classes.toPeople"), "people", () => go("people"))),
     ];
   },
 
@@ -763,11 +813,18 @@ const PAGES = {
   },
 
   async home({ redraw }) {
-    const [r, packs] = await Promise.all([get("/home"), loadPacks()]);
+    // the classes need admin.console; someone holding only content.install
+    // still sets a notice for everyone or for those who sign in
+    const [r, packs, classes] = await Promise.all([get("/home"), loadPacks(), holds("admin.console") ? get("/classes").catch(() => ({ items: [] })) : { items: [] }]);
     const s = r.settings || { featured: [], notice: null };
     const byUuid = new Map((packs || []).map((p) => [p.archive_uuid, p]));
     const featured = (s.featured || []).filter((id) => byUuid.has(id));
-    const keepNotice = (n) => (n ? { text: n.text, audience: n.audience, until: n.until && n.until > Date.now() / 1000 ? n.until : null } : null);
+    const keepNotice = (n) => (n ? { text: n.text, audience: n.audience, class: n.class ?? null, until: n.until && n.until > Date.now() / 1000 ? n.until : null } : null);
+    // one choice for who sees it: everyone, those who sign in, or one class
+    const AUD = [["everyone", t("admin.home.audience.everyone")], ["signed_in", t("admin.home.audience.signed_in")],
+      ...(classes.items || []).map((k) => ["class:" + k.name, t("admin.home.audience.class", { c: k.name })])];
+    if (s.notice?.audience === "class" && !AUD.some(([v]) => v === "class:" + s.notice.class)) AUD.push(["class:" + s.notice.class, t("admin.home.audience.class", { c: s.notice.class })]);
+    const audText = (n) => (n.audience === "class" ? t("admin.home.audience.class", { c: n.class }) : t("admin.home.audience." + n.audience));
     const save = async (next, okKey) => {
       try { await change("PUT", "/home", next); toast(t(okKey)); redraw(); } catch (e) { failed(e); }
     };
@@ -783,12 +840,13 @@ const PAGES = {
     const editNotice = async () => {
       const v = await form({ title: t("admin.home.notice"), more: t("admin.home.notice.more"), ok: t("save"),
         fields: [{ key: "text", label: t("admin.home.notice.text"), value: s.notice?.text || "", help: t("admin.home.notice.help") },
-          { key: "audience", type: "select", label: t("admin.home.audience"), options: [["everyone", t("admin.home.audience.everyone")], ["signed_in", t("admin.home.audience.signed_in")]], value: s.notice?.audience || "everyone" },
+          { key: "audience", type: "select", label: t("admin.home.audience"), options: AUD, value: s.notice ? (s.notice.audience === "class" ? "class:" + s.notice.class : s.notice.audience) : "everyone" },
           { key: "days", type: "select", label: t("admin.home.until"), options: DAYS, value: "0" }],
         check: (x) => (!x.text.trim() ? t("admin.home.notice.none") : x.text.trim().length > 200 ? t("admin.home.notice.long") : "") });
       if (!v) return;
       const until = v.days === "0" ? null : Math.round(Date.now() / 1000) + Number(v.days) * 86400;
-      save({ featured, notice: { text: v.text.trim(), audience: v.audience, until } }, "admin.home.noticeSaved");
+      const forClass = v.audience.startsWith("class:");
+      save({ featured, notice: { text: v.text.trim(), audience: forClass ? "class" : v.audience, class: forClass ? v.audience.slice(6) : null, until } }, "admin.home.noticeSaved");
     };
     const removeNotice = () => save({ featured, notice: null }, "admin.home.noticeRemoved");
     const n = s.notice;
@@ -797,7 +855,7 @@ const PAGES = {
       h("p.muted", t("admin.home.more")),
       card(t("admin.home.notice"),
         n ? h("div.notice.preview", icon("note"), h("div.sp", h("p", n.text),
-          h("small.muted", [t("admin.home.audience." + n.audience), n.until ? t("admin.home.untilWhen", { when: new Date(n.until * 1000).toLocaleString() }) : t("admin.home.until.none")].join(" · ")))) : h("p.muted", t("admin.home.notice.empty")),
+          h("small.muted", [audText(n), n.until ? t("admin.home.untilWhen", { when: new Date(n.until * 1000).toLocaleString() }) : t("admin.home.until.none")].join(" · ")))) : h("p.muted", t("admin.home.notice.empty")),
         h("div.acts", btn(t(n ? "admin.home.notice.change" : "admin.home.notice.add"), "note", editNotice, n ? "" : ".primary"),
           n ? btn(t("admin.home.notice.remove"), "trash", removeNotice) : null)),
       card(t("admin.home.featured", { n: featured.length, max: 6 }),

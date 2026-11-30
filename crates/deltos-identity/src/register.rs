@@ -22,7 +22,9 @@ use crate::secret;
 /// 3 (2026-11-29): the built-in `teacher` bundle holds `lists.assign`
 /// (contract §13.2, answered on deltd API §10 #3's recommendation); a
 /// schema-2 register's built-in `teacher` gains it when opened.
-pub const SCHEMA_VERSION: i64 = 3;
+/// 4 (2026-11-30): `classes`, the box's classes as records (docs/identityd.md
+/// §5.5), seeded from every class name already on a person or a grant.
+pub const SCHEMA_VERSION: i64 = 4;
 
 /// The built-in role bundles (contract §4.2's seed values). `admin` holds
 /// every permission, including ones apps add later, as a property of the
@@ -234,6 +236,23 @@ pub struct RoleView {
     pub permissions: Vec<String>,
     /// How many people hold it, at any scope.
     pub holders: usize,
+}
+
+/// One of the box's classes (schema 4).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ClassView {
+    pub name: String,
+    pub created_at: i64,
+    /// People whose class it is.
+    pub members: usize,
+    /// People holding a role for it (its teachers, as a rule).
+    pub staff: Vec<ClassStaff>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ClassStaff {
+    pub profile_id: String,
+    pub display_name: String,
 }
 
 /// Hex digits of a session's stored hash that name it in a listing.
@@ -518,6 +537,23 @@ CREATE TABLE progress_events(
 CREATE INDEX progress_by_pack ON progress_events(pack_id, profile_id);
 "#;
 
+/// The box's classes as records (schema 4). A class is still named by its
+/// name, the key `profiles.class_or_group` and a grant's `scope` hold.
+const CLASSES_SCHEMA: &str = r#"
+CREATE TABLE classes(
+    name       TEXT PRIMARY KEY,
+    created_at INTEGER NOT NULL
+);
+"#;
+
+/// Fill `classes` with every class name a person or a grant already uses.
+const CLASSES_SEED: &str = r#"
+INSERT OR IGNORE INTO classes
+    SELECT class_or_group, CAST(strftime('%s','now') AS INTEGER) FROM profiles WHERE class_or_group IS NOT NULL;
+INSERT OR IGNORE INTO classes
+    SELECT scope, CAST(strftime('%s','now') AS INTEGER) FROM profile_roles WHERE scope <> '';
+"#;
+
 /// Contract §5.2's closed `event_source` list.
 pub const EVENT_SOURCES: &[&str] = &["wax_pack", "kolibri"];
 /// Contract §5.2's `event_type` list. Others are stored verbatim and left
@@ -615,6 +651,26 @@ fn valid_text(s: &str, what: &str, max: usize) -> Result<()> {
     Ok(())
 }
 
+/// A new class name: text that also fits in a path segment and has no
+/// spaces at its ends (a class is named by it everywhere).
+fn valid_class_name(s: &str) -> Result<()> {
+    valid_text(s, "a class's name", 64)?;
+    if s.trim() != s || s.contains('/') {
+        return Err(Error::Invalid("a class's name has no / and no spaces at its ends".into()));
+    }
+    Ok(())
+}
+
+fn class_exists(c: &Connection, name: &str) -> Result<bool> {
+    Ok(c.query_row("SELECT count(*) FROM classes WHERE name = ?1", [name], |r| r.get::<_, i64>(0))? > 0)
+}
+
+/// Keep a record for a class named on a person or a grant.
+fn note_class(c: &Connection, name: &str, now: i64) -> Result<()> {
+    c.execute("INSERT OR IGNORE INTO classes VALUES (?1, ?2)", params![name, now])?;
+    Ok(())
+}
+
 fn valid_sign_in_name(s: &str) -> Result<()> {
     let ok = (1..=32).contains(&s.len())
         && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b));
@@ -666,6 +722,7 @@ impl Register {
         if !has_meta {
             c.execute_batch(SCHEMA)?;
             c.execute_batch(PROGRESS_SCHEMA)?;
+            c.execute_batch(CLASSES_SCHEMA)?;
             c.execute("INSERT INTO meta VALUES ('schema_version', ?1)", [SCHEMA_VERSION.to_string()])?;
             for (name, all, perms) in SEED_ROLES {
                 c.execute("INSERT INTO roles VALUES (?1, 1, ?2)", params![name, *all as i64])?;
@@ -698,6 +755,12 @@ impl Register {
                      UPDATE meta SET value = '3' WHERE key = 'schema_version';
                      COMMIT;",
                 )?;
+            }
+            if v < 4 {
+                // 3 -> 4: classes as records, from the names already in use
+                c.execute_batch(&format!(
+                    "BEGIN; {CLASSES_SCHEMA} {CLASSES_SEED} UPDATE meta SET value = '4' WHERE key = 'schema_version'; COMMIT;"
+                ))?;
             }
         }
         // "Allow Guest access" (track F §22): off on a new box; a box that
@@ -1253,6 +1316,9 @@ impl Register {
             }
         }
         r?;
+        if let Some(cl) = &p.class_or_group {
+            note_class(&tx, cl, self.now())?;
+        }
         if p.kind == Kind::Guest {
             tx.execute("INSERT OR REPLACE INTO meta VALUES ('guest_access', '1')", [])?;
         }
@@ -1261,6 +1327,9 @@ impl Register {
                 "INSERT OR IGNORE INTO profile_roles VALUES (?1, ?2, ?3)",
                 params![id, g.role, g.scope.clone().unwrap_or_default()],
             )?;
+            if let Some(sc) = &g.scope {
+                note_class(&tx, sc, self.now())?;
+            }
         }
         tx.commit()?;
         Ok(id)
@@ -1531,6 +1600,9 @@ impl Register {
         }
         if let Some(cl) = &ch.class_or_group {
             tx.execute("UPDATE profiles SET class_or_group = ?2 WHERE profile_id = ?1", params![pid, cl])?;
+            if let Some(cl) = cl {
+                note_class(&tx, cl, self.now())?;
+            }
         }
         if let Some(roles) = &ch.roles {
             for g in roles {
@@ -1545,6 +1617,9 @@ impl Register {
             tx.execute("DELETE FROM profile_roles WHERE profile_id = ?1", [pid])?;
             for g in roles {
                 tx.execute("INSERT OR IGNORE INTO profile_roles VALUES (?1, ?2, ?3)", params![pid, g.role, g.scope.clone().unwrap_or_default()])?;
+                if let Some(sc) = &g.scope {
+                    note_class(&tx, sc, self.now())?;
+                }
             }
         }
         keeps_an_admin(&tx)?;
@@ -1578,6 +1653,87 @@ impl Register {
         keeps_an_admin(&tx)?;
         tx.commit()?;
         Ok(())
+    }
+
+    // ------------------------------------------------- classes as records
+    // Box settings' Classes (docs/identityd.md §5.5): the box's classes,
+    // each with who is in it and who teaches it.
+
+    /// Every class on the box, by name.
+    pub fn list_classes(&self, ctx: &Ctx, token: &str) -> Result<Vec<ClassView>> {
+        self.admin_session(ctx, token)?;
+        let c = self.db();
+        let mut st = c.prepare(
+            "SELECT k.name, k.created_at,
+                    (SELECT count(*) FROM profiles WHERE class_or_group = k.name)
+             FROM classes k ORDER BY k.name",
+        )?;
+        let rows: Vec<(String, i64, i64)> =
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?;
+        let mut out = Vec::new();
+        for (name, created_at, members) in rows {
+            let mut t = c.prepare(
+                "SELECT DISTINCT p.profile_id, p.display_name FROM profile_roles g JOIN profiles p USING (profile_id)
+                 WHERE g.scope = ?1 ORDER BY p.display_name",
+            )?;
+            let staff = t
+                .query_map([&name], |r| Ok(ClassStaff { profile_id: r.get(0)?, display_name: r.get(1)? }))?
+                .collect::<rusqlite::Result<_>>()?;
+            out.push(ClassView { name, created_at, members: members as usize, staff });
+        }
+        Ok(out)
+    }
+
+    /// Add a class with no one in it yet.
+    pub fn create_class(&self, ctx: &Ctx, token: &str, name: &str) -> Result<ClassView> {
+        self.admin_session(ctx, token)?;
+        valid_class_name(name)?;
+        let n = self.db().execute("INSERT OR IGNORE INTO classes VALUES (?1, ?2)", params![name, self.now()])?;
+        if n == 0 {
+            return Err(Error::Invalid(format!("there is already a class called {name:?}")));
+        }
+        self.class_view(ctx, token, name)
+    }
+
+    /// Rename a class: its people and every grant at its scope move with it.
+    pub fn rename_class(&self, ctx: &Ctx, token: &str, from: &str, to: &str) -> Result<ClassView> {
+        self.admin_session(ctx, token)?;
+        valid_class_name(to)?;
+        let mut c = self.db();
+        let tx = c.transaction()?;
+        if !class_exists(&tx, from)? {
+            return Err(Error::Invalid(format!("no class {from:?}")));
+        }
+        if from != to && class_exists(&tx, to)? {
+            return Err(Error::Invalid(format!("there is already a class called {to:?}")));
+        }
+        tx.execute("UPDATE classes SET name = ?2 WHERE name = ?1", params![from, to])?;
+        tx.execute("UPDATE profiles SET class_or_group = ?2 WHERE class_or_group = ?1", params![from, to])?;
+        tx.execute("UPDATE profile_roles SET scope = ?2 WHERE scope = ?1", params![from, to])?;
+        tx.commit()?;
+        drop(c);
+        self.class_view(ctx, token, to)
+    }
+
+    /// Remove a class no one is in and no one holds a role for.
+    pub fn delete_class(&self, ctx: &Ctx, token: &str, name: &str) -> Result<()> {
+        let k = self.class_view(ctx, token, name)?;
+        if k.members > 0 || !k.staff.is_empty() {
+            return Err(Error::Invalid(format!(
+                "{name} still has {} people in it and {} with a role for it; move them first",
+                k.members,
+                k.staff.len()
+            )));
+        }
+        self.db().execute("DELETE FROM classes WHERE name = ?1", [name])?;
+        Ok(())
+    }
+
+    fn class_view(&self, ctx: &Ctx, token: &str, name: &str) -> Result<ClassView> {
+        self.list_classes(ctx, token)?
+            .into_iter()
+            .find(|k| k.name == name)
+            .ok_or_else(|| Error::Invalid(format!("no class {name:?}")))
     }
 
     fn members(&self, class: Option<&str>) -> Result<Vec<Member>> {

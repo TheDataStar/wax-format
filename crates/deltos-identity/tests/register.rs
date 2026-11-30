@@ -505,6 +505,7 @@ fn an_older_register_is_upgraded_in_place() {
     // as a schema-1 register was: no progress table, and a teacher bundle without lists.assign
     c.execute_batch(
         "DROP TABLE progress_events; DELETE FROM role_permissions WHERE permission = 'lists.assign';
+         DROP TABLE classes; UPDATE profiles SET class_or_group = 'Staff room';
          UPDATE meta SET value = '1' WHERE key = 'schema_version';",
     )
     .unwrap();
@@ -514,7 +515,9 @@ fn an_older_register_is_upgraded_in_place() {
     drop(reg);
     let c = rusqlite::Connection::open(dir.path().join("identity.sqlite")).unwrap();
     let v: String = c.query_row("SELECT value FROM meta WHERE key='schema_version'", [], |r| r.get(0)).unwrap();
-    assert_eq!(v, "3", "both steps ran");
+    assert_eq!(v, "4", "every step ran");
+    let k: String = c.query_row("SELECT name FROM classes", [], |r| r.get(0)).unwrap();
+    assert_eq!(k, "Staff room", "classes already named on people become records (schema 4)");
     let t: i64 = c
         .query_row("SELECT count(*) FROM role_permissions WHERE role = 'teacher' AND permission = 'lists.assign'", [], |r| r.get(0))
         .unwrap();
@@ -704,6 +707,45 @@ fn guest_access_is_off_by_default_and_the_admin_turns_it_on_and_off() {
     assert_eq!(b.reg.guest_access(&http(), &a).unwrap_err(), Error::SecureRequired);
     let t = b.teacher("Okafor", "5a");
     assert_eq!(b.reg.set_guest_access(&https(), &t, true).unwrap_err(), Error::PermissionDenied);
+}
+
+#[test]
+fn classes_are_records_the_admin_adds_renames_and_removes() {
+    let b = Box_::new();
+    let a = b.admin();
+    // a class named on a teacher's grant or a student is a record at once
+    let t = b.teacher("Okafor", "5a");
+    let amara = b.student(&t, "Amara", "5a");
+    let k = b.reg.list_classes(&https(), &a).unwrap();
+    assert_eq!(k.len(), 1, "{k:?}");
+    assert_eq!((k[0].name.as_str(), k[0].members), ("5a", 2), "the teacher is in it too");
+    assert_eq!(k[0].staff.iter().map(|s| s.display_name.as_str()).collect::<Vec<_>>(), ["Okafor"]);
+    // a new class with no one in it yet; no second with the same name
+    let six = b.reg.create_class(&https(), &a, "6b").unwrap();
+    assert_eq!((six.members, six.staff.len()), (0, 0));
+    assert!(b.reg.create_class(&https(), &a, "6b").is_err());
+    for bad in ["", " 7c", "7/c", "x\n"] {
+        assert!(b.reg.create_class(&https(), &a, bad).is_err(), "{bad:?}");
+    }
+    // renaming moves the class's people and its teacher's grant with it
+    assert!(b.reg.rename_class(&https(), &a, "5a", "6b").is_err(), "onto another class");
+    let r = b.reg.rename_class(&https(), &a, "5a", "Year 5 Acacia").unwrap();
+    assert_eq!((r.members, r.staff.len()), (2, 1));
+    let t = b.reg.sign_in_password(&https(), "okafor", "teacher password 1").unwrap().session_token;
+    assert!(b.reg.holds(&t, "lists.assign", Some("Year 5 Acacia")).unwrap());
+    assert!(!b.reg.holds(&t, "lists.assign", Some("5a")).unwrap());
+    let m = b.reg.list_members(&https(), &t, "Year 5 Acacia").unwrap();
+    assert!(m.iter().any(|m| m.profile_id == amara));
+    // only an empty class is removed
+    assert!(b.reg.delete_class(&https(), &a, "Year 5 Acacia").is_err());
+    b.reg.delete_class(&https(), &a, "6b").unwrap();
+    assert!(b.reg.delete_class(&https(), &a, "6b").is_err(), "gone");
+    let names: Vec<String> = b.reg.list_classes(&https(), &a).unwrap().into_iter().map(|k| k.name).collect();
+    assert_eq!(names, ["Year 5 Acacia"]);
+    // only an admin, only over HTTPS
+    assert_eq!(b.reg.list_classes(&http(), &a).unwrap_err(), Error::SecureRequired);
+    assert_eq!(b.reg.create_class(&https(), &t, "7c").unwrap_err(), Error::PermissionDenied);
+    assert_eq!(b.reg.rename_class(&https(), &t, "Year 5 Acacia", "x").unwrap_err(), Error::PermissionDenied);
 }
 
 #[test]

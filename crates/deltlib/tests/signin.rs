@@ -763,3 +763,66 @@ async fn status_says_what_the_box_measured_and_the_whole_record_to_an_admin() {
     let (_, v, _) = b.req(&mut a, LAPTOP, "GET", "/api/v1/status", None, &[]).await;
     assert_eq!((v["capability"]["os_ram_bytes"].as_u64(), v["capability"]["has_rtc"].as_bool()), (Some(311427072), Some(false)), "{v}");
 }
+
+/// Classes as records (stage 21): the admin lists, adds, renames and
+/// removes classes; a rename carries the class's people, its teacher's
+/// grant, the lists given to it and a notice for it; only an empty class
+/// is removed.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_admin_renames_a_class_and_everything_of_the_class_goes_with_it() {
+    let b = boot();
+    let mut t = b.teacher().await;
+    let amara = b.student(&mut t, "Amara").await;
+    let mut a = b.admin().await;
+    let (_, l, _) = b
+        .req(&mut t, LAPTOP, "POST", "/api/v1/me/lists", Some(json!({ "name": "Water cycle", "items": [{ "pack": PACK_ID, "path": "index.html" }] })), &[])
+        .await;
+    let (s, _, _) = b.req(&mut t, LAPTOP, "POST", "/api/v1/classes/5a/lists", Some(json!({ "list_id": l["id"] })), &[]).await;
+    assert_eq!(s, StatusCode::CREATED);
+    // a teacher may not see the box's classes
+    let (s, _, _) = b.req(&mut t, LAPTOP, "GET", "/api/v1/classes", None, &[]).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, v, r) = b.req(&mut a, LAPTOP, "GET", "/api/v1/classes", None, &[]).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(r.headers()["cache-control"], "no-store");
+    let k = v["items"].as_array().unwrap().iter().find(|k| k["name"] == "5a").expect("5a").clone();
+    assert_eq!((k["members"].as_u64(), k["lists"].as_u64()), (Some(2), Some(1)), "{k}");
+    assert_eq!(k["staff"][0]["display_name"], "Ms Okafor");
+    // a notice for 5a only
+    let (s, v, _) = b
+        .req(&mut a, LAPTOP, "PUT", "/api/v1/home", Some(json!({ "notice": { "text": "Trip on Friday", "audience": "class", "class": "5a" } })), &[])
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let code = b.card(&mut t, &amara).await;
+    let mut phone = Browser::default();
+    b.req(&mut phone, PHONE, "POST", "/api/v1/session", Some(json!({ "sign_in_code": code })), &[]).await;
+    let (_, v, _) = b.req(&mut phone, PHONE, "GET", "/api/v1/home", None, &[]).await;
+    assert_eq!(v["notice"]["text"], "Trip on Friday", "{v}");
+    // renamed, with a space in its new name
+    let (s, v, _) = b.req(&mut a, LAPTOP, "PATCH", "/api/v1/classes/5a", Some(json!({ "name": "Year 5 A" })), &[]).await;
+    assert_eq!((s, v["name"].as_str(), v["members"].as_u64()), (StatusCode::OK, Some("Year 5 A"), Some(2)), "{v}");
+    let (s, v, _) = b.req(&mut t, LAPTOP, "GET", "/api/v1/classes/Year%205%20A/lists", None, &[]).await;
+    assert_eq!((s, v["items"][0]["name"].as_str()), (StatusCode::OK, Some("Water cycle")), "the lists went with it: {v}");
+    let (s, v, _) = b.req(&mut t, LAPTOP, "GET", "/api/v1/classes/Year%205%20A/members", None, &[]).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert!(v["items"].as_array().unwrap().iter().any(|m| m["profile_id"] == amara.as_str()));
+    let (_, v, _) = b.req(&mut a, LAPTOP, "GET", "/api/v1/home", None, &[]).await;
+    assert_eq!(v["settings"]["notice"]["class"], "Year 5 A", "the notice went with it: {v}");
+    let (_, v, _) = b.req(&mut phone, PHONE, "GET", "/api/v1/home", None, &[]).await;
+    assert_eq!(v["notice"]["text"], "Trip on Friday", "Amara still sees it: {v}");
+    // only an empty class is removed; removing takes its notice
+    let (s, _, _) = b.req(&mut a, LAPTOP, "DELETE", "/api/v1/classes/Year%205%20A", None, &[]).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, v, _) = b.req(&mut a, LAPTOP, "POST", "/api/v1/classes", Some(json!({ "name": "7c" })), &[]).await;
+    assert_eq!((s, v["members"].as_u64()), (StatusCode::CREATED, Some(0)), "{v}");
+    let (s, _, _) = b.req(&mut a, LAPTOP, "POST", "/api/v1/classes", Some(json!({ "name": "7c" })), &[]).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "no two classes with one name");
+    b.req(&mut a, LAPTOP, "PUT", "/api/v1/home", Some(json!({ "notice": { "text": "Welcome", "audience": "class", "class": "7c" } })), &[]).await;
+    let (s, _, _) = b.req(&mut a, LAPTOP, "DELETE", "/api/v1/classes/7c", None, &[]).await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, v, _) = b.req(&mut a, LAPTOP, "GET", "/api/v1/home", None, &[]).await;
+    assert_eq!(v["settings"]["notice"], Value::Null, "{v}");
+    let (_, v, _) = b.req(&mut a, LAPTOP, "GET", "/api/v1/classes", None, &[]).await;
+    let names: Vec<&str> = v["items"].as_array().unwrap().iter().map(|k| k["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["Year 5 A"]);
+}
