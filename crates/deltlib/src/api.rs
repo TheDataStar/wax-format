@@ -37,6 +37,9 @@ pub struct Api {
     /// The box CA's public certificate (PEM), offered to devices that are
     /// to trust the box (docs/box-certificates.md §5). `None`: not offered.
     pub ca_cert: Option<std::path::PathBuf>,
+    /// The box's capability record (contract §9), read for `GET /status`.
+    /// `None`: this server is not a box (the desktop app).
+    pub capability: Option<std::path::PathBuf>,
     /// Each person's bookmarks, highlights, lists and history (deltd API
     /// §6.5). `None`: this server keeps none (the desktop app keeps its own).
     pub personal: Option<Arc<crate::personal::Store>>,
@@ -45,6 +48,21 @@ pub struct Api {
     pub shell: Option<Arc<dyn crate::admin::Shell>>,
     /// Export jobs and their files (deltd API §6.7), shared across requests.
     pub exports: Arc<crate::export::Exports>,
+}
+
+/// What the box measured about itself (contract §9), for `GET /status`
+/// (API §6.8, "two more endpoints"): the profile, architecture, RAM, storage and GPU for anyone
+/// signed in; the whole record for `benchmark.view`. `null` until the box
+/// has measured itself (`docs/box-capability.md`); never guessed.
+fn capability_view(path: &std::path::Path, full: bool) -> Value {
+    const SUMMARY: [&str; 5] = ["profile", "arch", "ram_bytes", "storage_bytes", "gpu"];
+    let Some(Value::Object(rec)) = std::fs::read(path).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else {
+        return Value::Null;
+    };
+    if full {
+        return Value::Object(rec);
+    }
+    Value::Object(rec.into_iter().filter(|(k, _)| SUMMARY.contains(&k.as_str())).collect())
 }
 
 /// An error in the RFC 9457 shape with a code from API §7's closed list.
@@ -437,8 +455,8 @@ impl Api {
         r.status(StatusCode::OK).body(Body::from(body)).unwrap()
     }
 
-    fn status(&self, snap: &Snapshot, _s: &Session) -> Value {
-        json!({
+    fn status(&self, snap: &Snapshot, s: &Session) -> Value {
+        let mut v = json!({
             "service": "deltd",
             "version": env!("CARGO_PKG_VERSION"),
             "api": "v1",
@@ -453,7 +471,11 @@ impl Api {
                 "zstd_passthrough": true,
                 "https": self.https_available
             }
-        })
+        });
+        if let Some(path) = &self.capability {
+            v["capability"] = capability_view(path, s.permissions.contains("*") || s.permissions.contains("benchmark.view"));
+        }
+        v
     }
 
     fn packs(&self, snap: &Snapshot, s: &Session, q: &BTreeMap<String, String>) -> Result<Value, Problem> {

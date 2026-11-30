@@ -624,6 +624,13 @@ await step("admin", async () => {
   check("the admin signs a teacher out on one device", tBefore >= 1 && (await tRows.count()) === tBefore - 1, `${tBefore}`);
   await shot(page, "27-admin-security.png");
 
+  // About: what the box measured about itself, in plain words
+  await page.locator(`${W} .side button`, { hasText: "About" }).click();
+  await page.waitForSelector(`${W} .card2:has-text('What this box measured')`);
+  const capText = await page.textContent(`${W} .card2:has-text('What this box measured')`);
+  check("About shows what the box measured: profile, memory, processor, Wi-Fi", ["A classroom", "4 GB", "ARM (64-bit)", "Can make its own Wi-Fi", "Keeps time when off"].every((x) => capText.includes(x)), capText.slice(0, 400));
+  await shot(page, "28-admin-about.png");
+
   await page.locator(`${W} .side button`, { hasText: "Wi-Fi and network" }).click();
   await page.locator(`${W} .head button`, { hasText: "Change Wi-Fi" }).click();
   const sheet = page.locator(".formsheet");
