@@ -40,6 +40,25 @@ struct Box_ {
     host: Arc<FakeHost>,
 }
 
+/// iw and ip: the box's own radio (wlan0, the hotspot) and a USB adapter
+/// (wlan1) that hears a school's network; connected once joined.
+struct FakeRadios;
+
+impl deltos_shelld::wifi::Radios for FakeRadios {
+    fn interfaces(&self) -> Result<Vec<String>, String> {
+        Ok(vec!["wlan0".into(), "wlan1".into()])
+    }
+    fn scan(&self, interface: &str) -> Result<String, String> {
+        if !self.interfaces()?.iter().any(|i| i == interface) {
+            return Err(format!("{interface} is not a Wi-Fi radio on this box"));
+        }
+        Ok("BSS 02:00:00:00:02:00(on wlan1)\n\tfreq: 2437\n\tcapability: ESS Privacy (0x0411)\n\tsignal: -40.00 dBm\n\tSSID: School WiFi\n\tRSN:\t * Version: 1\n\t\t * Authentication suites: PSK\nBSS 02:00:00:00:03:00(on wlan1)\n\tfreq: 2412\n\tcapability: ESS (0x0401)\n\tsignal: -70.00 dBm\n\tSSID: Cafe\n".into())
+    }
+    fn link(&self, _: &str) -> Result<String, String> {
+        Ok("Connected to 02:00:00:00:02:00 (on wlan1)\n\tSSID: School WiFi\n\tfreq: 2437\n\tsignal: -41 dBm\n".into())
+    }
+}
+
 /// lsblk, mount and umount: the box's own disk, a FAT stick, an NTFS drive.
 #[derive(Default)]
 struct FakeMounter {
@@ -316,6 +335,7 @@ fn start_with(deltd_uids: Vec<u32>, trust: Option<bool>) -> Box_ {
         update_trust: deltos_shelld::updates::Trust::from_base64(&key.pk.to_base64()).unwrap(),
         update_folders: vec![("incoming".into(), root.join("incoming"))],
         vitals_root: root.join("no-proc"),
+        radios: Arc::new(FakeRadios),
     };
     let shell = Shell::new(cfg, Box::new(deltos_backup::restore::NoServices));
     let sock = root.join("shelld.sock");
@@ -383,7 +403,7 @@ fn every_check_refuses_on_its_own() {
     assert_eq!(code(b.act(&teacher, "remove_addon", json!({ "id": "notes", "keep_data": true }))), "permission_denied");
     // not on the list; on the list but not built; an argument outside the shape
     assert_eq!(code(b.act(&b.admin, "run_command", json!({ "cmd": "id" }))), "invalid_request");
-    let e = b.act(&b.admin, "join_network", json!({})).unwrap_err();
+    let e = b.act(&b.admin, "pair_box", json!({})).unwrap_err();
     assert!(e["detail"].as_str().unwrap().contains("not built yet"), "{e}");
     let mut extra = args.clone();
     extra["also"] = json!(1);
@@ -401,7 +421,7 @@ fn every_check_refuses_on_its_own() {
         assert!(approve.iter().any(|l| l.contains(&format!("\"result\":\"{r}\""))), "{r} not logged:\n{log}");
     }
     assert!(approve[2].contains("\"by\":\"") && !approve[2].contains("\"by\":\"unknown\""), "the teacher is named: {}", approve[2]);
-    assert!(log.contains("\"action\":\"run_command\"") && log.contains("\"action\":\"join_network\""));
+    assert!(log.contains("\"action\":\"run_command\"") && log.contains("\"action\":\"pair_box\""));
 }
 
 #[test]
@@ -438,6 +458,51 @@ fn no_secret_reaches_the_log() {
     assert!(!log.contains(pass) && !log.contains(wifi) && !log.contains(&b.admin_pw), "{log}");
     assert!(log.contains("[redacted]"));
     assert!(log.contains("configure_ap"));
+}
+
+#[test]
+fn the_box_joins_a_school_network_on_its_second_radio() {
+    let b = start();
+    let list = |listing: &str, extra: Value| {
+        let mut req = json!({ "call": "list", "listing": listing, "session": b.admin, "over_https": true });
+        for (k, v) in extra.as_object().unwrap() {
+            req[k] = v.clone();
+        }
+        b.shelld.call(&req)
+    };
+    let w = list("wifi", json!({})).unwrap();
+    assert_eq!(w["can_join"], true, "{w}");
+    assert_eq!(w["radios"], json!([{ "interface": "wlan0", "role": "hotspot" }, { "interface": "wlan1", "role": "free" }]));
+    assert!(w["joined"].is_null());
+    // the hotspot's radio is never scanned or joined on; an unknown one neither
+    assert_eq!(code(list("wifi_scan", json!({ "name": "wlan0" }))), "invalid_request");
+    assert_eq!(code(list("wifi_scan", json!({ "name": "wlan9" }))), "invalid_request");
+    let sc = list("wifi_scan", json!({ "name": "wlan1" })).unwrap();
+    assert_eq!(sc["networks"][0]["ssid"], "School WiFi");
+    assert_eq!(sc["networks"][0]["security"], "wpa2");
+    assert_eq!(sc["networks"][1]["security"], "open");
+    // join: asks again; an interface that is not a radio here is refused
+    let pass = "school wifi pass 3";
+    let join = |iface: &str| json!({ "interface": iface, "ssid": "School WiFi", "security": "wpa2", "passphrase": pass });
+    assert_eq!(code(b.act(&b.admin, "join_network", join("wlan1"))), "confirmation_required");
+    assert_eq!(code(b.act_confirmed(&b.admin, &b.admin_pw, "join_network", join("eth9"))), "invalid_request");
+    b.act_confirmed(&b.admin, &b.admin_pw, "join_network", join("wlan1")).unwrap();
+    let conf = std::fs::read_to_string(b.root().join("run-network/wpa_supplicant.conf")).unwrap();
+    assert!(conf.contains(&format!("psk=\"{pass}\"")));
+    std::fs::write(b.root().join("run-network/uplink-state"), "address=192.168.5.23/24\nrouter=192.168.5.1\n").unwrap();
+    let w = list("wifi", json!({})).unwrap();
+    assert_eq!(w["joined"]["ssid"], "School WiFi", "{w}");
+    assert_eq!(w["joined"]["connected"], true);
+    assert_eq!(w["joined"]["address"], "192.168.5.23/24");
+    assert!(w["joined"].get("passphrase").is_none());
+    assert_eq!(w["radios"][1]["role"], "uplink");
+    // leaving asks nothing again and forgets it
+    b.act(&b.admin, "leave_network", json!({})).unwrap();
+    assert!(!b.root().join("run-network/wpa_supplicant.conf").exists());
+    assert!(list("wifi", json!({})).unwrap()["joined"].is_null());
+    let log = b.log();
+    assert!(!log.contains(pass), "{log}");
+    assert!(log.contains("join_network interface=wlan1") && log.contains("passphrase=[redacted]"), "{log}");
 }
 
 #[test]

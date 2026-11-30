@@ -1,0 +1,23 @@
+#!/bin/sh
+# The joined Wi-Fi network's DHCP client (docs/box-network-plan.md §3.3):
+# udhcpc in the foreground, its events applied by deltos-uplink-dhcp-event.
+# udhcpc is busybox's: the udhcpc package, or busybox itself (Ubuntu's image
+# carries busybox-static).
+set -eu
+IFACE=${DELTOS_WIFI_UPLINK_INTERFACE:?no network joined}
+EVENT=/usr/lib/deltos/libexec/deltos-uplink-dhcp-event
+# which radio this client ran on, for the clean-up after it stops: by then
+# leaving the network has already taken the name out of uplink.env
+printf '%s\n' "$IFACE" > "$(dirname "${DELTOS_UPLINK_STATE:-/run/deltos/network/uplink-state}")/uplink-interface"
+# -f foreground, -t/-T keep asking every 5 s, -A wait 20 s after failing,
+# -S log to syslog, no hostname sent (the box names itself to nobody)
+if command -v udhcpc >/dev/null 2>&1; then
+    exec udhcpc -f -S -t 4 -T 5 -A 20 -i "$IFACE" -s "$EVENT"
+fi
+for b in busybox busybox-static /usr/bin/busybox /bin/busybox; do
+    if command -v "$b" >/dev/null 2>&1 && "$b" udhcpc --help >/dev/null 2>&1; then
+        exec "$b" udhcpc -f -S -t 4 -T 5 -A 20 -i "$IFACE" -s "$EVENT"
+    fi
+done
+echo "deltos-uplink-dhcp: no DHCP client: install udhcpc (Debian, Ubuntu, Raspberry Pi OS: apt install udhcpc)" >&2
+exit 1

@@ -1,0 +1,54 @@
+#!/bin/sh
+# What deltos-shelld asks of the box's Wi-Fi radios (docs/shelld.md §3.7).
+# shelld has no network (PrivateNetwork, Unix sockets only), so it cannot
+# reach the radios itself: it starts deltos-wifi-survey.service (no
+# argument: every radio, and each one's link) or deltos-wifi-scan@IF.service
+# (one radio brought up and scanned), then reads what this wrote under
+# /run/deltos/wifi. Each file is written beside and renamed, so shelld never
+# reads half of one; a failure leaves NAME.err with the reason.
+set -u
+OUT=/run/deltos/wifi
+umask 077
+mkdir -p "$OUT"
+
+put() { # NAME: stdin to $OUT/NAME
+    cat > "$OUT/.$1.tmp" && mv -f "$OUT/.$1.tmp" "$OUT/$1"
+}
+
+case "${1:-}" in
+"")
+    rm -f "$OUT"/link-* "$OUT"/radios.err
+    if ! iw dev > "$OUT/.radios.tmp" 2> "$OUT/.radios.err"; then
+        rm -f "$OUT/.radios.tmp"; mv -f "$OUT/.radios.err" "$OUT/radios.err"; exit 1
+    fi
+    mv -f "$OUT/.radios.tmp" "$OUT/radios"; rm -f "$OUT/.radios.err"
+    for i in $(sed -n 's/^[[:space:]]*Interface[[:space:]]\+\([A-Za-z0-9_.-]\+\)$/\1/p' "$OUT/radios"); do
+        case "$i" in .*) continue ;; esac
+        iw dev "$i" link 2>/dev/null | put "link-$i"
+    done
+    ;;
+*)
+    IFACE=$1
+    case "$IFACE" in
+    .* | */* | *[!A-Za-z0-9_.-]*) echo "deltos-wifi-survey: $IFACE is not an interface name" >&2; exit 2 ;;
+    esac
+    rm -f "$OUT/scan-$IFACE" "$OUT/scan-$IFACE.err"
+    if [ ! -e "/sys/class/net/$IFACE/phy80211" ]; then
+        echo "$IFACE is not a Wi-Fi radio on this box" > "$OUT/scan-$IFACE.err"; exit 1
+    fi
+    if command -v rfkill >/dev/null 2>&1; then rfkill unblock wlan || true; fi
+    if ! ip link set dev "$IFACE" up 2> "$OUT/.scan-$IFACE.err"; then
+        mv -f "$OUT/.scan-$IFACE.err" "$OUT/scan-$IFACE.err"; exit 1
+    fi
+    # a radio that is busy (still scanning, or just brought up) asks for a
+    # moment: one more try, then the reason
+    if ! iw dev "$IFACE" scan > "$OUT/.scan-$IFACE.tmp" 2> "$OUT/.scan-$IFACE.err"; then
+        sleep 2
+        if ! iw dev "$IFACE" scan > "$OUT/.scan-$IFACE.tmp" 2> "$OUT/.scan-$IFACE.err"; then
+            rm -f "$OUT/.scan-$IFACE.tmp"
+            mv -f "$OUT/.scan-$IFACE.err" "$OUT/scan-$IFACE.err"; exit 1
+        fi
+    fi
+    mv -f "$OUT/.scan-$IFACE.tmp" "$OUT/scan-$IFACE"; rm -f "$OUT/.scan-$IFACE.err"
+    ;;
+esac

@@ -90,6 +90,8 @@ pub struct Config {
     pub update_folders: Vec<(String, PathBuf)>,
     /// Where `/proc` and `/sys` are read from for the box's vitals.
     pub vitals_root: PathBuf,
+    /// `iw` and `ip`, for the Wi-Fi network the box joins (the browser rig: stand-ins).
+    pub radios: Arc<dyn crate::wifi::Radios>,
 }
 
 impl Config {
@@ -462,6 +464,22 @@ impl Shell {
                 let lines = self.cfg.units.log(&m.run.entry, crate::services::LOG_LINES).map_err(|e| Failure::new("internal", e))?;
                 Ok(json!({ "name": name, "lines": lines }))
             }
+            "wifi" => {
+                self.reader(req, deltos_net::actions::PERMISSION)?;
+                let reg = deltos_net::Registry::open(&self.cfg.net.registry).map_err(|e| Failure::new("internal", e.to_string()))?;
+                crate::wifi::listing(self.cfg.radios.as_ref(), &reg, &self.cfg.net.settings).map_err(|e| Failure::new("internal", e))
+            }
+            "wifi_scan" => {
+                self.reader(req, deltos_net::actions::PERMISSION)?;
+                // the radio, as `name` like every listing about one named thing
+                let interface = req.get("name").and_then(Value::as_str).unwrap_or("");
+                let reg = deltos_net::Registry::open(&self.cfg.net.registry).map_err(|e| Failure::new("internal", e.to_string()))?;
+                let hotspot = match reg.settings().map_err(|e| Failure::new("internal", e.to_string()))?.mode {
+                    deltos_net::Mode::Hotspot { interface, .. } => Some(interface),
+                    deltos_net::Mode::Joined { .. } => None,
+                };
+                crate::wifi::scan(self.cfg.radios.as_ref(), interface, hotspot.as_deref()).map_err(|e| Failure::new("invalid_request", e))
+            }
             "storage" => {
                 self.reader(req, crate::storage::LIST_PERMISSION)?;
                 let drives = crate::storage::drives(self.cfg.mounter.as_ref(), &self.cfg.drives).map_err(|e| Failure::new("internal", e))?;
@@ -502,6 +520,14 @@ fn set_job(jobs: &Mutex<BTreeMap<String, Job>>, id: &Option<String>, f: impl FnO
 fn run(cfg: &Config, jobs: &Mutex<BTreeMap<String, Job>>, finished: &Mutex<VecDeque<String>>, services: &mut dyn deltos_backup::Services, w: Work) {
     set_job(jobs, &w.job, |j| j.state = "running".into());
     let r: Result<Value, Failure> = match w.authz {
+        Authz::Net(z) if matches!(z.action(), deltos_net::Action::JoinNetwork { .. }) && {
+            let deltos_net::Action::JoinNetwork { interface, .. } = z.action() else { unreachable!() };
+            crate::wifi::check_radio(cfg.radios.as_ref(), interface).is_err()
+        } =>
+        {
+            let deltos_net::Action::JoinNetwork { interface, .. } = z.action() else { unreachable!() };
+            Err(Failure::new("invalid_request", crate::wifi::check_radio(cfg.radios.as_ref(), interface).unwrap_err()))
+        }
         Authz::Net(z) => deltos_net::Registry::open(&cfg.net.registry)
             .and_then(|mut reg| deltos_net::apply(&mut reg, z, &cfg.net.settings))
             .map(|_| json!({ "done": true }))

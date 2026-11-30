@@ -94,6 +94,7 @@ fn boot_with(shell: bool) -> Box_ {
             update_trust: deltos_shelld::updates::Trust::none(),
             update_folders: vec![],
             vitals_root: std::path::PathBuf::from("/"),
+            radios: std::sync::Arc::new(deltos_shelld::wifi::Iw { iw: "/nonexistent/iw".into(), ip: "/nonexistent/ip".into() }),
         };
         let s = deltos_shelld::Shell::new(cfg, Box::new(deltos_backup::restore::NoServices));
         let l = UnixListener::bind(&sock).unwrap();
@@ -314,6 +315,7 @@ async fn the_machine_readable_contract_lists_every_admin_endpoint() {
         ("drives", "get"), ("backups", "post"), ("backups/{id}/review", "post"), ("backups/{id}/restore", "post"),
         ("network/leases", "get"), ("network/hotspot", "put"), ("network/names", "post"), ("network/names/{name}", "delete"),
         ("network/reservations/{mac}", "put"), ("network/reservations/{mac}", "delete"), ("network/uplink-sharing", "put"),
+        ("network/wifi", "get"), ("network/wifi/{radio}/scan", "get"), ("network/join", "post"), ("network/join", "delete"),
         ("apps", "get"), ("apps", "post"), ("apps/sources", "get"), ("apps/{id}", "delete"), ("apps/{id}/update", "post"),
         ("apps/{id}/rollback", "post"), ("apps/{id}/running", "put"), ("audit", "get"), ("jobs/{id}", "get"),
     ] {

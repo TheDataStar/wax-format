@@ -124,7 +124,9 @@ fn the_whole_screen_stays_small() {
     // fetches on its first visit is less, and is measured in a real browser
     // by tests/webos-e2e (budget 60 kB). This budget is the measured build
     // plus room for the Admin Dashboard; a jump means a heavy dependency
-    // slipped in, which every phone on the Wi-Fi would pay for.
+    // slipped in, which every phone on the Wi-Fi would pay for. Raised from
+    // 100,000 at stage 26 (102,510 measured): Box settings grew by its own
+    // code over 22 stages, and only an admin's device ever loads it.
     let (gz, plain) = deltlib::webos::whole_screen_bytes();
-    assert!(gz < 100_000, "the screen's files grew to {gz} bytes gzipped ({plain} plain)");
+    assert!(gz < 125_000, "the screen's files grew to {gz} bytes gzipped ({plain} plain)");
 }

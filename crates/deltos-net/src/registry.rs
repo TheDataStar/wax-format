@@ -10,10 +10,12 @@ use std::path::Path;
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::radio::{Radio, Secret};
+use crate::wifi::{Security, WifiUplink};
 
 /// Schema version, in `PRAGMA user_version`. 2 added the hotspot's radio
-/// settings (E3); a version-1 registry is upgraded in place on open.
-pub const REGISTRY_SCHEMA_VERSION: i64 = 2;
+/// settings (E3); 3 the Wi-Fi network the box joins for its internet
+/// (`wifi_uplink`, 2026-11-30). An older registry is upgraded in place on open.
+pub const REGISTRY_SCHEMA_VERSION: i64 = 3;
 
 /// The zone service names live in (contract §8).
 pub const SERVICE_ZONE: &str = "deltos.lan";
@@ -120,7 +122,9 @@ impl Settings {
                 return Err(NetError::Invalid(format!("uplink interface name {u:?}")));
             }
         }
-        if self.uplink_sharing && (self.uplink_interface.is_none() || !matches!(self.mode, Mode::Hotspot { .. })) {
+        // the uplink itself may be a joined Wi-Fi network (`wifi_uplink`):
+        // `Registry::set_uplink_sharing` checks there is one
+        if self.uplink_sharing && !matches!(self.mode, Mode::Hotspot { .. }) {
             return Err(NetError::Invalid("uplink sharing needs a hotspot and an uplink interface".into()));
         }
         Ok(())
@@ -239,6 +243,17 @@ impl Registry {
                  passphrase TEXT NOT NULL,
                  country TEXT NOT NULL,
                  channel INTEGER NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS wifi_uplink (
+                 id INTEGER PRIMARY KEY CHECK (id = 1),
+                 interface TEXT NOT NULL,
+                 ssid TEXT NOT NULL,
+                 security TEXT NOT NULL CHECK (security IN ('open','wpa2','wpa3')),
+                 passphrase TEXT,
+                 -- new on every join: uplink.env carries it, so the settings
+                 -- watcher sees a join even to the same network on the same
+                 -- radio with another password
+                 generation TEXT NOT NULL DEFAULT ''
              );",
         )?;
         conn.execute_batch(&format!("PRAGMA user_version = {REGISTRY_SCHEMA_VERSION};"))?;
@@ -287,6 +302,9 @@ impl Registry {
     /// `configure_ap` / `join_network` actions write these.
     pub fn set_settings(&mut self, s: &Settings) -> Result<()> {
         s.validate()?;
+        if s.uplink_sharing && s.uplink_interface.is_none() && self.wifi_uplink()?.is_none() {
+            return Err(NetError::Invalid("uplink sharing needs a hotspot and an uplink interface".into()));
+        }
         let (mode, iface, addr, prefix) = match &s.mode {
             Mode::Hotspot { interface, box_address, prefix_len } => ("hotspot", interface, box_address, Some(*prefix_len as i64)),
             Mode::Joined { interface, box_address } => ("joined", interface, box_address, None),
@@ -413,5 +431,75 @@ impl Registry {
             params![r.ssid, r.passphrase.expose(), r.country, r.channel as i64],
         )?;
         Ok(())
+    }
+
+    /// The Wi-Fi network the box joins for its internet, if any.
+    pub fn wifi_uplink(&self) -> Result<Option<WifiUplink>> {
+        let r = self
+            .conn
+            .query_row("SELECT interface, ssid, security, passphrase FROM wifi_uplink WHERE id = 1", [], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<String>>(3)?))
+            })
+            .optional()?;
+        r.map(|(interface, ssid, sec, pass)| {
+            let security = Security::parse(&sec).ok_or_else(|| NetError::Sql(format!("bad stored security {sec:?}")))?;
+            Ok(WifiUplink { interface, ssid, security, passphrase: pass.map(Secret::new) })
+        })
+        .transpose()
+    }
+
+    /// The joined network's generation, new on every join (`None` when none).
+    pub fn wifi_uplink_generation(&self) -> Result<Option<String>> {
+        Ok(self.conn.query_row("SELECT generation FROM wifi_uplink WHERE id = 1", [], |r| r.get(0)).optional()?)
+    }
+
+    /// Join a network for the box's internet, beside its hotspot. Like the
+    /// radio, the password is kept here, in a directory only root can read.
+    pub(crate) fn set_wifi_uplink(&mut self, w: &WifiUplink) -> Result<()> {
+        w.validate()?;
+        let s = self.settings()?;
+        match &s.mode {
+            Mode::Hotspot { interface, .. } if *interface == w.interface => {
+                return Err(NetError::Invalid(format!(
+                    "{} runs the box's own hotspot; joining another network needs a second Wi-Fi radio",
+                    w.interface
+                )))
+            }
+            Mode::Hotspot { .. } => {}
+            Mode::Joined { .. } => {
+                return Err(NetError::Invalid("the box is already on another network and runs no hotspot".into()))
+            }
+        }
+        self.conn.execute(
+            "INSERT INTO wifi_uplink (id, interface, ssid, security, passphrase, generation)
+             VALUES (1, ?1, ?2, ?3, ?4, lower(hex(randomblob(8))))
+             ON CONFLICT(id) DO UPDATE SET interface = ?1, ssid = ?2, security = ?3, passphrase = ?4,
+                 generation = lower(hex(randomblob(8)))",
+            params![w.interface, w.ssid, w.security.as_str(), w.passphrase.as_ref().map(|p| p.expose().to_string())],
+        )?;
+        Ok(())
+    }
+
+    /// Leave (and forget) the joined network.
+    pub(crate) fn clear_wifi_uplink(&mut self) -> Result<()> {
+        if self.conn.execute("DELETE FROM wifi_uplink WHERE id = 1", [])? == 0 {
+            return Err(NetError::Missing("a joined Wi-Fi network".into()));
+        }
+        // nothing left to share: sharing goes off with the network
+        let mut s = self.settings()?;
+        if s.uplink_sharing && s.uplink_interface.is_none() {
+            s.uplink_sharing = false;
+            self.set_settings(&s)?;
+        }
+        Ok(())
+    }
+
+    /// The interface the box reaches the internet on: the joined Wi-Fi
+    /// network's when there is one, else the wired uplink set at setup.
+    pub fn effective_uplink(&self) -> Result<Option<String>> {
+        Ok(match self.wifi_uplink()? {
+            Some(w) => Some(w.interface),
+            None => self.settings()?.uplink_interface,
+        })
     }
 }

@@ -25,13 +25,15 @@ use crate::leases::{self, Lease};
 use crate::radio::{Radio, Secret};
 use crate::registry::{check_label, check_mac, check_service_name, ApprovedName, NetError, Registry, Reservation, Target};
 use crate::render::{self, Layout, Reload};
+use crate::wifi::{Security, WifiUplink};
 
 /// The permission every network action needs (contract §4).
 pub const PERMISSION: &str = "network.configure";
 
 /// The closed list of network actions this crate performs. `configure_ap`
-/// (privilege boundary §8) is E3's hotspot radio. `join_network` (joining
-/// another Wi-Fi network as a client) is not built yet.
+/// (privilege boundary §8) is E3's hotspot radio; `join_network` and
+/// `leave_network` (2026-11-30) the Wi-Fi network the box joins for its own
+/// internet, on a second radio ([`crate::wifi`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     /// A requested name is approved (Track E §23.3). `requested_by` is the
@@ -45,6 +47,11 @@ pub enum Action {
     /// Change the box's own hotspot: its name, password, country and channel
     /// (privilege boundary §8, Track E §6). The password never prints.
     ConfigureAp { ssid: String, passphrase: Secret, country: String, channel: u8 },
+    /// Join a Wi-Fi network for the box's internet, on `interface` (never the
+    /// hotspot's). Replaces any network joined before. The password never prints.
+    JoinNetwork { interface: String, ssid: String, security: Security, passphrase: Option<Secret> },
+    /// Leave the joined network and forget its password.
+    LeaveNetwork,
 }
 
 impl Action {
@@ -56,14 +63,17 @@ impl Action {
             Action::RemoveAddressReservation { .. } => "remove_address_reservation",
             Action::SetUplinkSharing { .. } => "set_uplink_sharing",
             Action::ConfigureAp { .. } => "configure_ap",
+            Action::JoinNetwork { .. } => "join_network",
+            Action::LeaveNetwork => "leave_network",
         }
     }
 
     /// Asks for the password again (plan §7): turning sharing on changes
-    /// what leaves the box; changing the hotspot can cut every phone off it
-    /// (privilege boundary §8).
+    /// what leaves the box; changing the hotspot can cut every phone off it;
+    /// joining a network connects the box to someone else's (privilege
+    /// boundary §8). Leaving only takes the box off it.
     pub fn needs_reconfirm(&self) -> bool {
-        matches!(self, Action::SetUplinkSharing { .. } | Action::ConfigureAp { .. })
+        matches!(self, Action::SetUplinkSharing { .. } | Action::ConfigureAp { .. } | Action::JoinNetwork { .. })
     }
 
     /// The canonical argument string a confirmation ticket is bound to.
@@ -86,6 +96,14 @@ impl Action {
                 let pd: String = Sha256::digest(passphrase.expose().as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
                 format!("ssid={ssid}\npassphrase_sha256={pd}\ncountry={country}\nchannel={channel}")
             }
+            Action::JoinNetwork { interface, ssid, security, passphrase } => {
+                let pd: String = passphrase
+                    .as_ref()
+                    .map(|p| Sha256::digest(p.expose().as_bytes()).iter().map(|b| format!("{b:02x}")).collect())
+                    .unwrap_or_default();
+                format!("interface={interface}\nssid={ssid}\nsecurity={}\npassphrase_sha256={pd}", security.as_str())
+            }
+            Action::LeaveNetwork => String::new(),
         }
     }
 
@@ -129,6 +147,12 @@ impl Action {
                 r.validate()?;
                 Action::ConfigureAp { ssid: r.ssid, passphrase: r.passphrase, country: r.country, channel: r.channel }
             }
+            Action::JoinNetwork { interface, ssid, security, passphrase } => {
+                let w = WifiUplink { interface, ssid, security, passphrase };
+                w.validate()?;
+                Action::JoinNetwork { interface: w.interface, ssid: w.ssid, security: w.security, passphrase: w.passphrase }
+            }
+            a @ Action::LeaveNetwork => a,
         })
     }
 }
@@ -223,6 +247,10 @@ pub fn apply(reg: &mut Registry, a: Authorized, layout: &Layout) -> Result<Reloa
             }
             reg.set_radio(&Radio { ssid, passphrase, country, channel })?
         }
+        Action::JoinNetwork { interface, ssid, security, passphrase } => {
+            reg.set_wifi_uplink(&WifiUplink { interface, ssid, security, passphrase })?
+        }
+        Action::LeaveNetwork => reg.clear_wifi_uplink()?,
     }
     render::write(reg, layout)
 }

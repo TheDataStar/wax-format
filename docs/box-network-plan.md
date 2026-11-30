@@ -50,6 +50,20 @@ Here the school's router hands out addresses and answers DNS, and it knows nothi
 2. **The school's IT adds a forwarding rule:** "send `deltos.lan` and `deltos-packs.lan` to the box." The box shows the admin the exact two rules and the address to use. The box also needs a fixed address there: a reservation on the school's router, which the admin asks their IT for.
 3. **Neither is possible:** the box says so plainly in the admin console, rather than half working.
 
+### 3.3 Joining a Wi-Fi network for the box's internet (built 2026-11-30)
+
+Option 1 above, built: the admin picks a network the box hears and types its password in Box settings, and the box joins it **on a second Wi-Fi radio** (a USB adapter on most boxes) while its own Wi-Fi keeps running. Decided under delegation:
+
+- **Never on the hotspot's radio.** One radio doing both needs a chipset that supports it on one channel, which Track E §6 says to check against real hardware; that waits for hardware testing. A box with one radio says so plainly ("plug a USB Wi-Fi adapter in, or use a network cable").
+- **WPA2 and WPA3 personal, and open networks** (with a plain warning that anyone nearby can read what the box sends). Enterprise networks (a personal account) and WEP (broken) are listed and marked as not supported.
+- **`wpa_supplicant` and busybox's `udhcpc`**, each in its own unit (`deltos-wifi-uplink`, `deltos-wifi-dhcp`), started and stopped by `deltos-net-apply` when the settings files change. The DHCP client's event script (`deltos-uplink-dhcp-event`) gives the radio its address and a default route at **metric 600**, after any wired route, so a cable stays the way out when both work. It never touches the box's own `resolv.conf`: it writes the network's resolvers to `/run/deltos/network/uplink-resolv.conf`, which `dnsmasq` reads (`resolv-file`) instead of answering every outside name "no such name". `udhcpc` is the `udhcpc` package, or `busybox` itself (Ubuntu's image carries `busybox-static`); `install.sh` notes either missing.
+- **Sharing follows the uplink.** With a joined network, internet sharing (`set_uplink_sharing`) goes out through it; leaving turns sharing off if there is no wired uplink left.
+- **The password** lives in the registry (root-only, like the hotspot's) and in `wpa_supplicant.conf` (0600), never in a listing or the log.
+- **Outside names that answer with a private address are refused**, as they always were (`stop-dns-rebind`): a page on the internet cannot point a phone's browser at a device on the school's own network. The cost: a school's internal sites that resolve to private addresses are not reachable by name from the box's Wi-Fi. That is the safer default; letting chosen school domains through (`rebind-domain-ok`) waits until a school asks.
+- **shelld reaches the radios through two small units** (`deltos-wifi-survey`, `deltos-wifi-scan@<if>`), since it has no network of its own (`docs/shelld.md` §3.7). The box API waits up to 90 s for shelld's answer (a scan on a slow board), and a request that got no answer in time is never sent again.
+
+Checked on the emulated box (`system/tests/vm/`): a fourth virtual radio runs a school's access point with its own DHCP and DNS; the box joins on its third, gets an address, routes at metric 600, a phone on the box's Wi-Fi resolves an outside name through the school's DNS (and not one that answers with a private address), the hotspot keeps its phone, and leaving puts everything back.
+
 ## 4. What the box tracks (the "IPAM" part)
 
 One table, owned by E10, under `/var/lib/deltos/` (path **proposed** for contract §10: `/var/lib/deltos/network/`), carrying a schema version like all state there (contract §10):

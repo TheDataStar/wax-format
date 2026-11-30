@@ -9,6 +9,7 @@
 //!   privilege boundary's checks.
 //! * [`radio`] — the hotspot's Wi-Fi settings and the `hostapd` file (E3).
 //! * [`leases`] — reading `dnsmasq`'s lease file.
+//! * [`wifi`] — the Wi-Fi network the box joins for its own internet (E3 client mode).
 //! * [`connectivity`] — the closed list of phones' internet checks `deltd`
 //!   answers.
 
@@ -18,6 +19,7 @@ pub mod leases;
 pub mod radio;
 pub mod registry;
 pub mod render;
+pub mod wifi;
 
 pub use actions::{apply, authorize, Action, Authorized, Caller, IdentityCheck, Refusal};
 pub use radio::{Radio, Secret};

@@ -16,6 +16,7 @@ pub mod power;
 pub mod storage;
 pub mod support;
 pub mod updates;
+pub mod wifi;
 
 pub use action::Action;
 pub use server::{serve, Config, NetPaths, Shell};

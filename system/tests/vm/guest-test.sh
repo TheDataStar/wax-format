@@ -400,6 +400,54 @@ tee -a "$OUT" < $t > /dev/console
 FAILS=$((FAILS + $(grep -c "^not ok" $t)))
 grep -q "^# webos-load" $t || bad "webos-load ran to its end"
 
+# --- the box joins a school's Wi-Fi for its internet (plan §3.3) -------------
+# The school: its own access point (WPA2) and DHCP/DNS on wlan3, in a
+# namespace of its own. The box joins on wlan2, beside its hotspot on wlan0.
+ip netns add school
+iw phy phy3 set netns name school
+SCH="ip netns exec school"
+$SCH ip link set lo up
+$SCH ip addr add 192.168.77.1/24 dev wlan3
+cat > /tmp/school-ap.conf <<'W'
+interface=wlan3
+driver=nl80211
+ssid=VM School
+hw_mode=g
+channel=1
+wpa=2
+wpa_key_mgmt=WPA-PSK
+rsn_pairwise=CCMP
+wpa_passphrase=vm school wifi 8
+W
+$SCH /usr/sbin/hostapd -B -P /run/school-ap.pid /tmp/school-ap.conf >/dev/null
+$SCH dnsmasq --no-resolv --no-hosts --interface=wlan3 --bind-interfaces --dhcp-range=192.168.77.50,192.168.77.99,255.255.255.0 \
+  --dhcp-option=option:router,192.168.77.1 --address=/school.example/1.2.3.4 --address=/printer.school.example/192.168.77.5 --pid-file=/run/school-dns.pid \
+  --dhcp-leasefile=/run/school.leases
+sleep 2
+W1() { $P python3 $S/system/tests/vm/wifi-uplink.py $CA "$ADMIN_PW" "$1" > /tmp/wifi-$1.txt 2>&1
+  tee -a "$OUT" < /tmp/wifi-$1.txt > /dev/console
+  FAILS=$((FAILS + $(grep -c "^not ok" /tmp/wifi-$1.txt)))
+  grep -q "^# wifi-uplink $1" /tmp/wifi-$1.txt || bad "wifi-uplink $1 ran to its end"; }
+W1 join
+check "the joined network's password is in a root-only file" bash -c "[ \"\$(stat -c %a /run/deltos/network/wpa_supplicant.conf)\" = 600 ] && grep -q 'psk=\"vm school wifi 8\"' /run/deltos/network/wpa_supplicant.conf"
+if until_t 60 systemctl is-active --quiet deltos-wifi-uplink.service; then ok "the watcher started the Wi-Fi client"; else bad "the watcher started the Wi-Fi client"; fi
+if until_t 90 bash -c "ip -4 addr show dev wlan2 | grep -q 'inet 192.168.77.'"; then ok "the box got an address from the school's network"; else bad "the box got an address from the school's network ($(journalctl -b -u deltos-wifi-uplink -u deltos-wifi-dhcp --no-pager | tail -n 8 | tr '\n' '|'))"; fi
+check "the school's network is a way out, after the cable (metric 600)" bash -c "ip -4 route show default | grep -q 'via 192.168.77.1 dev wlan2.*metric 600'"
+check "the school's resolvers are handed to the box's DNS" grep -q 'nameserver 192.168.77.1' /run/deltos/network/uplink-resolv.conf
+# an outside name (a public address; dnsmasq counts the documentation
+# ranges such as 203.0.113.0/24 as private) comes through;
+# a name answered with a private address does not (dnsmasq's rebind guard)
+if until_t 30 bash -c "$P dig +short +time=2 @10.42.0.1 school.example | grep -qx 1.2.3.4"; then ok "a phone on the box's Wi-Fi resolves an outside name through the school's DNS"; else bad "a phone on the box's Wi-Fi resolves an outside name through the school's DNS"; fi
+check "an outside name that answers with a private address is refused (rebind guard)" bash -c "[ -z \"\$($P dig +short +time=2 @10.42.0.1 printer.school.example)\" ]"
+check "box names still answer from the box" bash -c "$P dig +short @10.42.0.1 home.deltos.lan | grep -qx 10.42.0.1"
+check "the hotspot kept running beside it (the phone is still on)" bash -c "$P iw dev wlan1 link | grep -q 'SSID: DeltOS VM Test'"
+W1 state
+W1 leave
+if until_t 30 bash -c "! systemctl is-active --quiet deltos-wifi-uplink.service"; then ok "leaving stops the Wi-Fi client"; else bad "leaving stops the Wi-Fi client"; fi
+check "leaving forgets the password and takes the address and route back" bash -c "[ ! -e /run/deltos/network/wpa_supplicant.conf ] && ! ip -4 addr show dev wlan2 | grep -q 192.168.77. && ! ip -4 route show default | grep -q wlan2"
+if until_t 30 bash -c "[ \"\$($P dig +short +time=2 @10.42.0.1 school.example)\" = '' ]"; then ok "with no uplink, outside names are 'no such name' again"; else bad "with no uplink, outside names are 'no such name' again"; fi
+$SCH kill "$(cat /run/school-ap.pid)" "$(cat /run/school-dns.pid)" 2>/dev/null || true
+
 check "Android's check is answered 'internet works' (204)" test "$($C http://connectivitycheck.gstatic.com/generate_204)" = 204
 check "Apple's check is answered 'Success'" bash -c "$P curl -s --max-time 5 http://captive.apple.com/hotspot-detect.html | grep -q Success"
 check "a name deltd does not serve is refused" test "$($C -H 'Host: evil.example' http://10.42.0.1/)" = 404
@@ -442,7 +490,7 @@ check "the CA did not change" bash -c "[ \"\$(openssl x509 -in /var/lib/deltos/c
 old=$(pid deltos-hostapd); dns_before=$(pid deltos-dnsmasq)
 $S/bin/configure_ap_standin /var/lib/deltos/network/registry.sqlite /run/deltos/network "DeltOS VM Test" "test-only passphrase" GB 11 >> "$OUT" 2>&1
 check "configure_ap rewrote hostapd.conf (channel 11), still 0600" bash -c "grep -q '^channel=11$' /run/deltos/network/hostapd.conf && [ \"\$(stat -c %a /run/deltos/network/hostapd.conf)\" = 600 ]"
-if until_t 30 bash -c "p=\$(systemctl show -p MainPID --value deltos-hostapd); [ \"\$p\" != 0 ] && [ \"\$p\" != $old ]"; then ok "the watcher restarted hostapd"; else bad "the watcher restarted hostapd"; fi
+if until_t 30 bash -c "p=\$(systemctl show -p MainPID --value deltos-hostapd); [ \"\$p\" != 0 ] && [ \"\$p\" != $old ]"; then ok "the watcher restarted hostapd"; else bad "the watcher restarted hostapd ($(systemctl show -p ActiveState,SubState,Result deltos-net-changed.path deltos-net-changed.service | tr '\n' ' '); $(systemctl list-jobs --no-pager | tr '\n' '|'))"; fi
 if until_t 30 bash -c "iw dev wlan0 info | grep -q 'channel 11 '"; then ok "the radio is on channel 11"; else bad "the radio is on channel 11 ($(iw dev wlan0 info | grep channel))"; fi
 if until_t 90 bash -c "$P iw dev wlan1 link | grep -q 'freq: 2462'"; then ok "the phone follows the hotspot to channel 11"; else bad "the phone follows the hotspot to channel 11"; fi
 check "dnsmasq was not restarted by a radio change" test "$(pid deltos-dnsmasq)" = "$dns_before"

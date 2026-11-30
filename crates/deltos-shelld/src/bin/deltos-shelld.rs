@@ -93,6 +93,16 @@ struct Args {
     timedatectl: PathBuf,
     #[arg(long, default_value = "date")]
     date: PathBuf,
+    /// iw and ip, run directly, for the Wi-Fi network the box joins (the
+    /// browser rig: stand-ins). Without --iw, shelld asks through
+    /// deltos-wifi-survey.service and deltos-wifi-scan@.service (it has no
+    /// network of its own) and reads --wifi-dir.
+    #[arg(long)]
+    iw: Option<PathBuf>,
+    #[arg(long, default_value = "ip")]
+    ip: PathBuf,
+    #[arg(long, default_value = "/run/deltos/wifi")]
+    wifi_dir: PathBuf,
 }
 
 /// The uid and primary gid of a user.
@@ -226,6 +236,10 @@ fn run(a: Args) -> Result<(), String> {
         update_folders,
         host: std::sync::Arc::new(deltos_shelld::power::System { timedatectl: a.timedatectl.clone(), date: a.date.clone(), systemctl: a.systemctl.clone() }),
         vitals_root: PathBuf::from("/"),
+        radios: match &a.iw {
+            Some(iw) => std::sync::Arc::new(deltos_shelld::wifi::Iw { iw: iw.clone(), ip: a.ip.clone() }),
+            None => std::sync::Arc::new(deltos_shelld::wifi::Survey { systemctl: a.systemctl.clone(), dir: a.wifi_dir.clone() }),
+        },
     };
     let services: Box<dyn deltos_backup::Services + Send> =
         if system { Box::new(Systemd) } else { Box::new(deltos_backup::restore::NoServices) };

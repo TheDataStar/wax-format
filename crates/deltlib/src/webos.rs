@@ -37,6 +37,7 @@ pub const FILES: &[(&str, &[u8])] = &[
     ("js/api.js", include_bytes!("../webos/js/api.js")),
     ("js/i18n.js", include_bytes!("../webos/js/i18n.js")),
     ("js/strings-en.js", include_bytes!("../webos/js/strings-en.js")),
+    ("js/strings-en-admin.js", include_bytes!("../webos/js/strings-en-admin.js")),
     ("js/icons.js", include_bytes!("../webos/js/icons.js")),
     ("js/dom.js", include_bytes!("../webos/js/dom.js")),
     ("js/prefs.js", include_bytes!("../webos/js/prefs.js")),

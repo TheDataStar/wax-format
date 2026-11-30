@@ -9,13 +9,17 @@
 // they change nothing about the box's system, so no shelld action.
 import { h, fill, initials } from "../dom.js";
 import { icon } from "../icons.js";
-import { t, agoText, bytesText, dateText, languageName } from "../i18n.js";
+import { t, agoText, bytesText, dateText, languageName, addStrings } from "../i18n.js";
+import ADMIN_EN from "../strings-en-admin.js";
 import { api, get } from "../api.js";
 import { ctx, loadPacks, openApp, packColour, toast } from "../shell.js";
 import { appIcon } from "../wm.js";
 import { byId } from "../apps.js";
 import { ask, form } from "../ask.js";
 import { showCard } from "./classroom.js";
+
+// Box settings' own messages come with it (docs/webos.md §5)
+addStrings("en", ADMIN_EN);
 
 const SECTIONS = [
   { id: "overview", icon: "home", needs: "admin.console" },
@@ -110,6 +114,74 @@ async function changeHotspot() {
     }
   } catch (e) { failed(e); }
   return false;
+}
+
+// ---------- the Wi-Fi network the box joins for its internet (docs/shelld.md §3.7) ----------
+
+/** The last scan, kept while the admin chooses (cleared on join or leave). */
+let wifiScan = null;
+
+const signalWords = (dbm) => (dbm == null ? "" : t(dbm >= -55 ? "admin.wifi.strong" : dbm >= -70 ? "admin.wifi.good" : "admin.wifi.weak"));
+
+/** The card on screen now: a later look redraws only while it is shown. */
+let liveWifiCard = null;
+
+function wifiCard(w, redraw) {
+  const radio = w.joined?.interface || (w.radios || []).find((r) => r.role === "free")?.interface;
+  const find = async () => {
+    try {
+      toast(t("admin.wifi.looking"));
+      wifiScan = await get(`/network/wifi/${enc(radio)}/scan`);
+      redraw();
+    } catch (e) { failed(e); }
+  };
+  const join = async (n) => {
+    let body = { interface: radio, ssid: n.ssid, security: n.security };
+    if (n.security === "open") {
+      if (!(await ask({ title: t("admin.wifi.openAsk", { name: n.ssid }), more: t("admin.wifi.openMore"), ok: t("admin.wifi.join") }))) return;
+    } else {
+      const v = await form({ title: t("admin.wifi.joinTitle", { name: n.ssid }), more: t("admin.wifi.joinMore"), ok: t("admin.wifi.join"),
+        fields: [{ key: "passphrase", type: "password", label: t("admin.wifi.password"), autocomplete: "off" }],
+        check: (x) => (x.passphrase.length < 8 || x.passphrase.length > 63 ? t("admin.hotspot.password.bad") : "") });
+      if (!v) return;
+      body.passphrase = v.passphrase;
+    }
+    try {
+      if (await change("POST", "/network/join", body)) {
+        wifiScan = null;
+        toast(t("admin.wifi.joined", { name: n.ssid }), { more: t("admin.wifi.joined.more") });
+        redraw();
+        // joining and getting an address take a few seconds on a real radio
+        for (const ms of [4000, 12000]) setTimeout(() => { if (document.contains(liveWifiCard)) redraw(); }, ms);
+      }
+    } catch (e) { failed(e); }
+  };
+  const leave = async () => {
+    if (!(await ask({ title: t("admin.wifi.leaveAsk", { name: w.joined.ssid }), more: t("admin.wifi.leaveMore"), ok: t("admin.wifi.leave"), danger: true }))) return;
+    try { if (await change("DELETE", "/network/join", {})) { wifiScan = null; toast(t("admin.wifi.left", { name: w.joined.ssid })); redraw(); } } catch (e) { failed(e); }
+  };
+  const j = w.joined;
+  const now = j ? h("div.row.item.wifinow",
+    h("div.open", h("span.lico" + (j.connected ? "" : ".warn"), icon("wifi")),
+      h("div.tx", h("b", j.ssid),
+        h("small", j.connected
+          ? [t("admin.wifi.connected"), j.address, signalWords(j.signal_dbm)].filter(Boolean).join(" · ")
+          : t("admin.wifi.notYet")))),
+    h("div.acts", btn(t("admin.wifi.leave"), "x", leave))) : null;
+  const scanned = wifiScan && wifiScan.interface === radio ? (wifiScan.networks || []) : null;
+  const list = scanned == null ? null : scanned.length
+    ? h("div.rows.wifilist", scanned.map((n) => h("div.row.item",
+      h("div.open", h("span.lico", icon(n.security === "open" || n.unsupported ? "unlock" : "lock")),
+        h("div.tx", h("b", n.ssid),
+          h("small", [signalWords(n.signal_dbm), n.freq_mhz >= 4900 ? "5 GHz" : "2.4 GHz",
+            n.unsupported ? t("admin.wifi.no." + n.unsupported) : t("admin.wifi.sec." + n.security)].filter(Boolean).join(" · ")))),
+      h("div.acts", !n.unsupported && n.ssid !== j?.ssid ? btn(t("admin.wifi.join"), "plus", () => join(n)) : null))))
+    : h("p.muted", t("admin.wifi.none"));
+  return liveWifiCard = card(t("admin.wifi"),
+    h("p.muted", t(w.can_join || j ? "admin.wifi.more" : w.hotspot_interface ? "admin.wifi.needRadio" : "admin.wifi.noHotspot")),
+    now,
+    w.can_join || j ? h("div.acts", btn(t(scanned ? "admin.wifi.again" : "admin.wifi.find"), "search", find, j ? "" : ".primary")) : null,
+    list);
 }
 
 const failed = (e) => toast(t("admin.failed"), { error: true, more: e?.title && e?.detail && e.title !== e.detail ? `${e.title} ${e.detail}` : e?.detail || e?.title || "" });
@@ -589,7 +661,9 @@ const PAGES = {
   },
 
   async network({ redraw }) {
-    const leases = (await get("/network/leases")).leases || [];
+    const [leases, wifi] = await Promise.all([
+      get("/network/leases").then((r) => r.leases || []),
+      get("/network/wifi").catch(() => null)]);
     const hotspot = btn(t("admin.hotspot.change"), "wifi", changeHotspot, ".primary");
     const sharing = (on) => btn(t(on ? "admin.sharing.on" : "admin.sharing.off"), "globe", async () => {
       if (on && !(await ask({ title: t("admin.sharing.ask"), more: t("admin.sharing.more"), ok: t("admin.sharing.on") }))) return;
@@ -614,6 +688,7 @@ const PAGES = {
           h("div.acts", btn(t("admin.name.it"), "edit", nameIt(l)), btn(t("admin.keep"), "pin", keep(l))))))
         : empty("wifi", t("admin.noDevices"), t("admin.noDevices.more"))),
       card(t("admin.names"), h("p.muted", t("admin.names.more", { host: "deltos.lan" })), h("div", btn(t("admin.name.add"), "plus", nameIt()))),
+      wifi ? wifiCard(wifi, redraw) : null,
       card(t("admin.sharing"), h("p.muted", t("admin.sharing.explain")), h("div.chips", sharing(true), sharing(false))),
     ];
   },
@@ -1131,10 +1206,10 @@ function measured(c) {
 }
 
 // shelld's closed action list (privilege boundary §8), in plain words
-const ACTIONS = ["approve_name", "remove_name", "set_address_reservation", "remove_address_reservation", "set_uplink_sharing", "configure_ap",
+const ACTIONS = ["approve_name", "remove_name", "set_address_reservation", "remove_address_reservation", "set_uplink_sharing", "configure_ap", "join_network", "leave_network",
   "start_backup", "review_backup", "restore_backup", "install_addon", "update_addon", "roll_back_addon", "remove_addon", "set_addon_running",
   "install_pack", "remove_pack", "roll_back_pack", "restart_service", "mount_removable", "eject_removable",
-  "power_box", "set_clock", "apply_update", "roll_back_update"];
+  "power_box", "set_clock", "apply_update", "roll_back_update", "save_support_file", "export_activity"];
 
 function activityRows(entries) {
   const you = ctx.session.profile_id;

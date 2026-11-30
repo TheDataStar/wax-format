@@ -1,0 +1,19 @@
+#!/bin/sh
+# Before wpa_supplicant joins the network the admin chose (docs/box-network-plan.md
+# §3.3): the radio is there, no network manager holds it, Wi-Fi is not
+# switched off, and the interface is up. Values come from uplink.env.
+set -eu
+IFACE=${DELTOS_WIFI_UPLINK_INTERFACE:-}
+[ -n "$IFACE" ] || { echo "deltos-wifi-uplink: no network joined" >&2; exit 1; }
+# a USB adapter may appear a moment after boot
+if [ ! -e "/sys/class/net/$IFACE" ]; then
+    udevadm wait --timeout=60 "/sys/class/net/$IFACE" 2>/dev/null || true
+fi
+[ -e "/sys/class/net/$IFACE" ] || { echo "deltos-wifi-uplink: no Wi-Fi radio $IFACE on this box (was the adapter unplugged?)" >&2; exit 1; }
+if command -v nmcli >/dev/null 2>&1 && nmcli -t general status >/dev/null 2>&1; then
+    nmcli device set "$IFACE" managed no || true
+fi
+if command -v rfkill >/dev/null 2>&1; then
+    rfkill unblock wlan || true
+fi
+ip link set dev "$IFACE" up

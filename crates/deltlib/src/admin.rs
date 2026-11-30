@@ -46,7 +46,11 @@ impl ShelldLink {
     pub fn new(path: impl Into<std::path::PathBuf>) -> Self {
         // shelld runs one action at a time; two connections let a job's
         // state be read while an action is being answered
-        ShelldLink(deltos_identity::Client::with_connections(path, 2))
+        ShelldLink(
+            // a Wi-Fi scan on a slow board (survey, bring up, scan, once more
+            // if busy) can take well over identityd's 10 s
+            deltos_identity::Client::with_connections(path, 2).with_timeout(std::time::Duration::from_secs(90)),
+        )
     }
 }
 
@@ -134,6 +138,14 @@ fn route(method: &Method, segs: &[&str]) -> Option<Result<Route, &'static str>> 
         (["network", "reservations", _], _) => return Some(Err("PUT, DELETE")),
         (["network", "uplink-sharing"], "PUT") => Act("set_uplink_sharing", vec![]),
         (["network", "uplink-sharing"], _) => return Some(Err("PUT")),
+        // the Wi-Fi network the box joins for its own internet (docs/shelld.md §3.7)
+        (["network", "wifi"], "GET") => List("wifi", "network.configure"),
+        (["network", "wifi"], _) => return Some(Err("GET")),
+        (["network", "wifi", radio, "scan"], "GET") => ListNamed("wifi_scan", "network.configure", percent_encoding::percent_decode_str(radio).decode_utf8_lossy().into_owned()),
+        (["network", "wifi", _, "scan"], _) => return Some(Err("GET")),
+        (["network", "join"], "POST") => Act("join_network", vec![]),
+        (["network", "join"], "DELETE") => Act("leave_network", vec![]),
+        (["network", "join"], _) => return Some(Err("POST, DELETE")),
         // add-ons (docs/base-addons-admin.md §6, docs/shelld.md §4)
         (["apps"], "GET") => List("addons", "apps.manage"),
         (["apps"], "POST") => Act("install_addon", vec![]),
@@ -413,7 +425,7 @@ mod tests {
         let built = [
             "install_pack", "remove_pack", "roll_back_pack", "start_backup", "review_backup", "restore_backup",
             "configure_ap", "approve_name", "remove_name", "set_address_reservation", "remove_address_reservation",
-            "set_uplink_sharing", "install_addon", "update_addon", "roll_back_addon", "remove_addon", "set_addon_running",
+            "set_uplink_sharing", "join_network", "leave_network", "install_addon", "update_addon", "roll_back_addon", "remove_addon", "set_addon_running",
         ];
         let paths: &[(&str, &[&str])] = &[
             ("POST", &["installs"]),
@@ -428,6 +440,8 @@ mod tests {
             ("PUT", &["network", "reservations", "x"]),
             ("DELETE", &["network", "reservations", "x"]),
             ("PUT", &["network", "uplink-sharing"]),
+            ("POST", &["network", "join"]),
+            ("DELETE", &["network", "join"]),
             ("POST", &["apps"]),
             ("POST", &["apps", "x", "update"]),
             ("POST", &["apps", "x", "rollback"]),

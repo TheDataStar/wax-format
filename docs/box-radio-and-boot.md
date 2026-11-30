@@ -28,6 +28,8 @@ All of it hangs off one target, `deltos-box.target`, enabled for normal boot.
 | 2 | `deltos-hotspot-address` | Gives the hotspot interface the box's address; keeps NetworkManager off it; unblocks Wi-Fi where the image blocks it | A hotspot is set |
 | 3 | `deltos-uplink-firewall` | Loads the uplink firewall **before the radio exists**, so a hotspot device is never forwarded anywhere while it is unset | Step 1 wrote it |
 | 4 | `deltos-hostapd` | The radio | The box runs a hotspot and its radio is set |
+| 4b | `deltos-wifi-uplink`, `deltos-wifi-dhcp` | The Wi-Fi network the box joined for its own internet, on a second radio: `wpa_supplicant`, then `udhcpc` with its address, a metric-600 route and the network's resolvers for `dnsmasq` (`docs/box-network-plan.md` §3.3; 2026-11-30) | The admin joined one (`wpa_supplicant.conf` exists) |
+| 4c | `deltos-wifi-survey`, `deltos-wifi-scan@<if>` | Oneshots `deltos-shelld` starts when Box settings lists or scans the radios, since shelld has no network itself (`docs/shelld.md` §3.7; 2026-11-30) | Only when asked |
 | 5 | `deltos-dnsmasq` | DNS for the box's names; DHCP on the hotspot only | Step 1 wrote it |
 | 6a | `deltos-identityd` | The register of people and sign-ins, on a local socket only `deltd` can open (`docs/identityd.md`) | The box has its first admin (§4) |
 | 6c | `deltos-tls` | Makes the box's own CA the first time, and renews the two server certificates when fewer than 30 days remain; otherwise changes nothing. Runs before `deltd`, and daily from `deltos-tls.timer` (`docs/box-certificates.md`) | Always |
@@ -141,11 +143,12 @@ What this means:
 
 | Item | Owner |
 |---|---|
-| `join_network`: the box joining another Wi-Fi network as a client, and the scan listing | Track E (E3) |
+| ~~`join_network`: the box joining another Wi-Fi network as a client, and the scan listing~~ **Built 2026-11-30 on a second radio** (`docs/box-network-plan.md` §3.3) | Track E (E3) |
 | The hotspot beside a Wi-Fi uplink on one radio (a second virtual interface), checked at flash time | Track E (E3, E7) |
-| Learning upstream DNS servers when the uplink changes, so `upstream_dns` follows it | Track E (E10) |
+| Learning upstream DNS servers when the uplink changes, so `upstream_dns` follows it (done for a joined Wi-Fi network, 2026-11-30: its resolvers reach `dnsmasq` through `resolv-file`; a wired uplink still uses the set `upstream_dns`) | Track E (E10) |
 | A health check that catches a *frozen* `deltd` (systemd's watchdog needs `deltd` to report in) | `deltd`, Track E §23.5 |
 | An admin alert before a service reaches `failed` | Track F (F5) |
 | The uplink firewall's forward chain drops **all** forwarding on the box, which will also block containers when Track G's orchestration arrives; it must then allow container traffic explicitly | Track G with E10 |
 | Where E7's settings file comes from on an appliance image, and deleting it after use | Track E (E7) |
 | The appliance image build (E1) using `install.sh --destdir` | Track E (E1) |
+| The settings watcher watches only files that always exist (a missing one makes systemd watch the whole folder, and an unrelated event there can drop a pending change: a channel change was missed this way in the VM recipe, 2026-11-30, while `wpa_supplicant.conf` was watched). `hostapd.conf` is still watched and is absent on a box joined to a network with no hotspot; the same fix (a file that always exists) belongs there when that mode is checked | Track E (E10) |

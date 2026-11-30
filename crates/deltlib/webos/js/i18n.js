@@ -18,6 +18,11 @@ export function setLanguage(want) {
   return lang;
 }
 
+/** Add a part's messages, loaded with it (Box settings: `strings-en-admin.js`). */
+export function addStrings(code, more) {
+  Object.assign(TABLES[code] || (TABLES[code] = {}), more);
+}
+
 export const language = () => lang;
 export const languages = () => Object.keys(TABLES);
 

@@ -11,10 +11,16 @@ Conflicts=shutdown.target
 Before=shutdown.target
 After=deltos-net-render.service
 
+# Only files that always exist are watched. A watched file that is absent
+# makes systemd watch the whole folder, and an unrelated event there re-arms
+# every watch and can drop a pending one (found by the VM recipe 2026-11-30:
+# with wpa_supplicant.conf watched, a channel change was missed). A join or a
+# leave always changes uplink.env (its generation), which is enough.
 [Path]
 PathChanged=/run/deltos/network/dnsmasq.conf
 PathChanged=/run/deltos/network/hostapd.conf
 PathChanged=/run/deltos/network/uplink.nft
 PathChanged=/run/deltos/network/hotspot.env
 PathChanged=/run/deltos/network/deltd.env
+PathChanged=/run/deltos/network/uplink.env
 Unit=deltos-net-changed.service

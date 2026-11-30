@@ -200,6 +200,7 @@ fn start_with(key: Key, arch: &str) -> Box_ {
             update_trust: deltos_shelld::updates::Trust::none(),
             update_folders: vec![],
         vitals_root: std::path::PathBuf::from("/"),
+        radios: std::sync::Arc::new(deltos_shelld::wifi::Iw { iw: "/nonexistent/iw".into(), ip: "/nonexistent/ip".into() }),
     };
     let shell = Shell::new(cfg, Box::new(deltos_backup::restore::NoServices));
     let sock = root.join("shelld.sock");

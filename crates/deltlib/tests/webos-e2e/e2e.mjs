@@ -895,10 +895,34 @@ await step("admin", async () => {
   check("changing the Wi-Fi asks for the admin's password again, then is done", asked === askedBefore + 1);
   await shot(page, "21-admin-network.png");
 
+  // stage 26: the box joins a school's Wi-Fi for its internet, on its second radio
+  const wcard = page.locator(`${W} .card2:has-text('Internet over Wi-Fi')`);
+  await wcard.locator("button", { hasText: "Find networks" }).click();
+  await page.waitForSelector(`${W} .wifilist .row`);
+  const heard = await wcard.textContent();
+  check("the box lists the networks its second radio hears, strongest first, and says which it cannot join", heard.indexOf("Hillside School") < heard.indexOf("Cafe Guest") && heard.includes("Needs a personal account") && heard.includes("Strong signal"), heard.slice(0, 400));
+  check("a network the box cannot join offers no Join", (await wcard.locator(".row:has-text('Staff Only') button", { hasText: "Join" }).count()) === 0);
+  await wcard.locator(".row:has-text('Hillside School') button", { hasText: "Join" }).click();
+  await page.locator(".formsheet input[type=password]").fill("hillside-staff-2");
+  const askedJoin = asked;
+  await page.click(".formsheet button[type=submit]");
+  await confirmIfAsked(".toast:has-text('Joining Hillside School')");
+  await page.waitForSelector(`${W} .wifinow:has-text('Connected')`);
+  const nowText = await wcard.textContent();
+  check("joining asks for the admin's password again, then shows the network connected with its address", asked === askedJoin + 1 && nowText.includes("192.168.5.23/24"), nowText.slice(0, 300));
+  const wpa = fs.readFileSync(path.join(DIR, "sh/net/run/wpa_supplicant.conf"), "utf8");
+  check("the network's password is kept on the box for wpa_supplicant, readable by its owner only", wpa.includes('psk="hillside-staff-2"') && (fs.statSync(path.join(DIR, "sh/net/run/wpa_supplicant.conf")).mode & 0o077) === 0);
+  await wcard.scrollIntoViewIfNeeded();
+  await shot(page, "42-admin-wifi-joined.png");
+  await wcard.locator(".wifinow button", { hasText: "Leave" }).click();
+  await page.click(".ask button[type=submit]");
+  await page.waitForSelector(".toast:has-text('The box left Hillside School')");
+  check("leaving forgets the network and its password", !fs.existsSync(path.join(DIR, "sh/net/run/wpa_supplicant.conf")));
+
   await page.locator(`${W} .side button`, { hasText: "Activity" }).click();
   await page.waitForSelector(`${W} .table .tr:not(.th)`);
   const act = await page.textContent(`${W} .table`);
-  check("Activity lists every change: the backup, its review, the Wi-Fi, the clock and the update, made by you", act.includes("Backed up the box") && act.includes("Opened a backup to review") && act.includes("Changed the Wi-Fi") && act.includes("Set the clock") && act.includes("Updated DeltOS") && act.includes("You"), act.slice(0, 500));
+  check("Activity lists every change: the backup, its review, the Wi-Fi, the clock and the update, made by you", act.includes("Backed up the box") && act.includes("Opened a backup to review") && act.includes("Changed the Wi-Fi") && act.includes("Joined a Wi-Fi network") && act.includes("Set the clock") && act.includes("Updated DeltOS") && act.includes("You"), act.slice(0, 500));
   await shot(page, "22-admin-activity.png");
 
   // the action log and a support file, written to the drive open for writing; nothing sent anywhere
