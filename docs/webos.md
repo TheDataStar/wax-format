@@ -91,7 +91,9 @@ The Classroom app shows for anyone in a class (the session's `class_or_group`) o
 
 **Stage 19 (2026-11-30), Home screen and notices:** Box settings' "Home screen" (`content.install`) sets one notice (up to 200 characters, to everyone or to signed-in people only, for a day, a week, a month or until removed) and up to six packs put first, in the admin's order; everyone's home screen shows them, and Guest only the packs Guest may read. Decided under delegation: kept by `deltd` in its catalog (schema 3), beside the Guest choice per pack, since it changes what the box offers and nothing of its system, so no shelld action; a notice per class waits for classes as records. `GET /home` / `PUT /home` (API §6.8).
 
-Only what the box can carry out today is shown. The first-run wizard (`base-addons-admin.md` §8) wait for their shelld actions (`docs/shelld.md` §6); About says they come later rather than showing controls that do nothing.
+**Stage 20 (2026-11-30), the set-up guide:** "Set up this box" in Box settings, opened first while the admin still has the password provisioning printed: welcome, name the box, its Wi-Fi, trust on this device, something to read, a second admin, a first backup, the admin's own password, and an end on what the box can do now. Each step is done with the same action as its own section (or opens it), any step can be skipped, and the steps already done are ticked from what the box knows. The password comes last because changing it signs the admin in again (privilege boundary §4.2). The profile is not a step: it is chosen at the console when the box is set up. No new endpoint.
+
+Only what the box can carry out today is shown: a control whose action is not built yet (`docs/shelld.md` §6) is left out, and About says such things come later rather than showing controls that do nothing.
 
 **Stage 7 (2026-11-29):** reader view shows the page's pictures, each with its description under it, loaded through the box's API on the WebOS's own address (§7 #6). A picture that cannot load shows its description instead, as before.
 
