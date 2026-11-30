@@ -64,6 +64,7 @@ The Classroom app shows for anyone in a class (the session's `class_or_group`) o
 | Sign-in and security | The secure sign-ins open now (who, on the box's screen or their own device, when they signed in and last used it), Sign out for any but this device; a warning with "Add an admin" while the box has one admin; the box's certificate fingerprint and download; how long each kind of sign-in lasts (stage 12). |
 | Health and services | Each base service with its health as a dot and a word ("Working", "Stopped after a problem"), memory now against its floor, restarts and since when; its last log lines; Restart for holders of `service.restart`, followed as a job; the box's processor load, memory, temperature and throttling (stage 11). |
 | Storage | The box's free space and what uses it (packs, packs' own data, add-ons, system and other); each drive plugged in with its name, format and size; Open (read-only), Open for a backup, Eject; a drive in a format the box does not open (NTFS) shown and refused by name (stage 15). |
+| Power and time | The box's time beside this device's, the time zone and where the box keeps time from; "Use this device's time" (not while the box keeps time from the internet) and "Change time zone" from the box's own list; Restart and Shut down, each said in plain words first and the password asked again, refused while a backup or install runs. The Overview says when the box's clock is wrong (stage 16). |
 | Wi-Fi and network | Change the hotspot (name, password, country, channel; asks for the password again), devices connected now with name-it and keep-this-address, names on the network, and sharing an uplink. |
 | Backups | Drives, "Back up now" (drive, passphrase typed twice, 10 characters minimum), and restore as two steps: open the backup and review what it would bring back (people, admins, packs to reinstall, Wi-Fi, whether the certificate is the same), then restore. |
 | Activity | Every change from shelld's action log, in plain words, who made it and how it went. |
@@ -81,7 +82,9 @@ The Classroom app shows for anyone in a class (the session's `class_or_group`) o
 
 **Stage 15 (2026-11-30), Storage:** shelld opens and ejects USB drives (FAT, exFAT, ext4; read-only unless for a backup; decided and recorded in `docs/shelld.md` §3.3) and reports what uses the box's space; Box settings shows both.
 
-Only what the box can carry out today is shown. Storage, power and time, the home screen, updates, other boxes and the first-run wizard (`base-addons-admin.md` §8) wait for their shelld actions (`docs/shelld.md` §6); About says they come later rather than showing controls that do nothing.
+**Stage 16 (2026-11-30), Power and time:** shelld's `power_box` and `set_clock` and the `clock` listing (decisions in `docs/shelld.md` §3.4: power never mid-job, the clock only while NTP is not keeping it and never before the clock floor, time zones from the box's own list, certificates checked again after); the shell's default language waits for a second translation.
+
+Only what the box can carry out today is shown. The home screen, updates, other boxes and the first-run wizard (`base-addons-admin.md` §8) wait for their shelld actions (`docs/shelld.md` §6); About says they come later rather than showing controls that do nothing.
 
 **Stage 7 (2026-11-29):** reader view shows the page's pictures, each with its description under it, loaded through the box's API on the WebOS's own address (§7 #6). A picture that cannot load shows its description instead, as before.
 

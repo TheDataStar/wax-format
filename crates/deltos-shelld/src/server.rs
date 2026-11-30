@@ -81,6 +81,8 @@ pub struct Config {
     pub units: Arc<dyn crate::services::Units>,
     /// `lsblk`, `mount` and `umount` (the browser rig: stand-ins).
     pub mounter: Arc<dyn crate::storage::Mounter>,
+    /// timedatectl, date and systemctl's power verbs (the browser rig: stand-ins).
+    pub host: Arc<dyn crate::power::Host>,
     /// Where `/proc` and `/sys` are read from for the box's vitals.
     pub vitals_root: PathBuf,
 }
@@ -125,6 +127,7 @@ enum Authz {
     Pack(packs::Authorized),
     Service(crate::services::Authorized),
     Storage(crate::storage::Authorized),
+    Power(crate::power::Authorized),
 }
 
 struct Work {
@@ -274,6 +277,7 @@ impl Shell {
             Action::Pack(x) => packs::authorize(x, &caller, &ask).map(Authz::Pack),
             Action::Service(x) => crate::services::authorize(x, &caller, &ask).map(Authz::Service),
             Action::Storage(x) => crate::storage::authorize(x, &caller, &ask).map(Authz::Storage),
+            Action::Power(x) => crate::power::authorize(x, &caller, &ask).map(Authz::Power),
         };
         let authz = match authz {
             Ok(z) => z,
@@ -291,7 +295,18 @@ impl Shell {
             Authz::Pack(z) => z.by().to_string(),
             Authz::Service(z) => z.by().to_string(),
             Authz::Storage(z) => z.by().to_string(),
+            Authz::Power(z) => z.by().to_string(),
         };
+        // a restart or shut-down never cuts a job short: it waits for none
+        // and is refused while one runs (docs/shelld.md §3.4)
+        if let Authz::Power(z) = &authz {
+            let running: Vec<String> = self.jobs.lock().unwrap().values().filter(|j| j.finished_at.is_none()).map(|j| j.action.clone()).collect();
+            if z.is_power() && !running.is_empty() {
+                let f = Failure::new("busy", format!("wait for {} to finish first", running.join(", ")));
+                self.log(&by, name, &summary, &f.code, Some(f.detail.clone()), None)?;
+                return Err(f);
+            }
+        }
         if long {
             let id = random_id();
             self.jobs.lock().unwrap().insert(
@@ -436,6 +451,10 @@ impl Shell {
                 });
                 Ok(json!({ "drives": drives, "space": space, "filesystems": crate::storage::FILESYSTEMS }))
             }
+            "clock" => {
+                self.reader(req, crate::power::PERMISSION)?;
+                crate::power::listing(self.cfg.host.as_ref(), now() as i64).map_err(|e| Failure::new("internal", e))
+            }
             "action_log" => {
                 self.reader(req, "admin.console")?;
                 let t = self.cfg.log.tail(200).map_err(|e| Failure::new("internal", e.to_string()))?;
@@ -488,6 +507,7 @@ fn run(cfg: &Config, jobs: &Mutex<BTreeMap<String, Job>>, finished: &Mutex<VecDe
                 .and_then(|ms| crate::services::perform(&ms, cfg.units.as_ref(), z).map_err(|(c, d)| Failure::new(&c, d)))
         }
         Authz::Storage(z) => crate::storage::perform(cfg.mounter.as_ref(), &cfg.drives, z).map_err(|(c, d)| Failure::new(&c, d)),
+        Authz::Power(z) => crate::power::perform(cfg.host.as_ref(), cfg.units.as_ref(), z).map_err(|(c, d)| Failure::new(&c, d)),
         Authz::Addon(z) => {
             let mut progress = |s: &str| set_job(jobs, &w.job, |j| j.state = s.into());
             addons::perform(&cfg.addons, z, &cfg.sources(), &cfg.trust, &addons::Measured(&cfg.addons), &mut progress)

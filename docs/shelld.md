@@ -76,10 +76,11 @@ shelld forgets them (the log keeps the outcome).
 |---|---|
 | `approve_name`, `remove_name`, `set_address_reservation`, `remove_address_reservation`, `set_uplink_sharing`, `configure_ap` (network, `deltos_net::actions`) | |
 | `start_backup`, `review_backup`, `restore_backup` (`deltos_backup::actions`) | `convert_zim_from_drive`, `stage_upload`, `join_network`, `pair_box`, `apply_update`, `roll_back_update` |
-| `install_addon`, `update_addon`, `roll_back_addon`, `remove_addon`, `set_addon_running` (§4) | `power_box`, `set_clock`, `set_language`, `set_home_screen`, `save_support_file`, `export_activity` (stage 4, with the dashboard) |
+| `install_addon`, `update_addon`, `roll_back_addon`, `remove_addon`, `set_addon_running` (§4) | `set_language`, `set_home_screen`, `save_support_file`, `export_activity` (§6 says why each waits) |
 | `install_pack`, `remove_pack`, `roll_back_pack` (§7) | |
 | `restart_service` (base services, §3.2; 2026-11-30) | |
 | `mount_removable`, `eject_removable` (§3.3; 2026-11-30) | |
+| `power_box`, `set_clock` (§3.4; 2026-11-30) | |
 
 ### 3.2 Health and services (2026-11-30)
 
@@ -142,6 +143,54 @@ decision for Track E.
   `--umount`) so the browser rig, where shelld is not root, answers from
   stand-ins; the VM recipe opens, writes a backup to and ejects a real
   (emulated) USB stick.
+
+### 3.4 Power and time (2026-11-30)
+
+`crates/deltos-shelld/src/power.rs`. Both need `admin.console` over a
+secure session (privilege boundary §8).
+
+**Decided 2026-11-30, under Commander's delegation** (the recommended
+option each time; none of these is a spec value, and nothing here was
+measured or needed measuring):
+
+- **`power_box` `{what: "restart" | "shut_down"}`** asks for the password
+  again, and the ticket is bound to `what`, so a ticket to restart is not a
+  ticket to shut down. **It never cuts a job short: while any shelld job
+  runs (a backup, an install, a clock change), it is refused with `busy`**
+  and names the job. The design said "jobs finish or are stopped first";
+  refusing is the safe half of that, and stopping a job is left out because
+  no job can be stopped halfway safely today. It runs `systemctl --no-block
+  reboot` or `poweroff`, so the answer reaches the admin before the box goes
+  down; systemd then stops every service in order.
+- **`set_clock` `{unix_seconds?, time_zone?}`** (at least one), no
+  re-confirm. The WebOS sends the admin's device's time.
+  - **A box keeping time from the internet keeps it**: while `timedatectl`
+    says NTP is synchronised, a time is refused and only the time zone may
+    change. A box that tries NTP but cannot reach a server is exactly the
+    one that needs this, so the time is set with `date -u --set=@N` (not
+    `timedatectl set-time`, which refuses while NTP is on); when NTP reaches
+    a server later, it wins.
+  - **A time before `deltos-tls`'s clock floor (2026-11-01) is refused**:
+    it is earlier than the box's software, and is what a device with a
+    wrong clock (or a box with no clock battery) would send.
+  - **A time zone must be one the box's own list names**
+    (`timedatectl list-timezones`), checked again just before it is set.
+  - After the time moves, shelld restarts `deltos-tls.service`, which
+    reissues any certificate made under the untrusted clock and restarts
+    `deltd` only if it did (`docs/box-certificates.md`). That is why
+    `set_clock` is a job: `deltd` may restart under it and reads the end
+    from shelld once it is back. If `deltos-tls` cannot be run, the clock is
+    still set and the result says the certificates were not checked.
+  - It moves the system clock only. A box with a clock battery keeps time
+    itself; writing to the battery-backed clock is left to the system.
+- **The `clock` listing** (`admin.console`): the box's time, time zone,
+  whether NTP is on and synchronised, whether the time is past the clock
+  floor (`trusted`), and the box's list of time zones. Box settings says
+  the clock needs the admin when it is before the floor, or more than a
+  day from the admin's device (the day `deltos-tls` dates certificates
+  back by), unless NTP is synchronised.
+- `timedatectl` and `date` are flags (`--timedatectl`, `--date`; power uses
+  `--systemctl`) so the browser rig answers from stand-ins that only record.
 
 Each family keeps its own type, checks and `Authorized` in the crate that
 owns what it changes: nothing in those crates changes the box except through
@@ -268,6 +317,14 @@ a drive on an admin's request.
 - **Drives** (`mount_removable`, `eject_removable`): built 2026-11-30, §3.3.
   A mount point made under `/run/deltos/drives/` by root at the console is
   still listed and usable as before.
+- **Power and time** (`power_box`, `set_clock`): built 2026-11-30, §3.4.
+- **`set_language`** (the shell's default language): waits for a second
+  translation. The WebOS has only English today (`strings-en.js`); a
+  choice of one is not built. Each person already picks their own
+  language in Settings, from the translations the box has.
+- **`set_home_screen`, `save_support_file`, `export_activity`**: wait for
+  the home-screen editor, the support file's contents and F14's aggregate
+  export to be designed.
 - **`convert_zim_from_drive`, `stage_upload`**: how a box-converted or
   uploaded pack is trusted is open (privilege boundary §14).
 - **`join_network`**: needs the Wi-Fi scan listing (E3 client mode).

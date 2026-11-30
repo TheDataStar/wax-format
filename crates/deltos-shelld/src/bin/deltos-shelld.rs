@@ -80,6 +80,12 @@ struct Args {
     mount: PathBuf,
     #[arg(long, default_value = "systemd-umount")]
     umount: PathBuf,
+    /// timedatectl and date, for Power and time (the browser rig: stand-ins;
+    /// power uses --systemctl).
+    #[arg(long, default_value = "timedatectl")]
+    timedatectl: PathBuf,
+    #[arg(long, default_value = "date")]
+    date: PathBuf,
 }
 
 /// The uid and primary gid of a user.
@@ -196,6 +202,7 @@ fn run(a: Args) -> Result<(), String> {
         pack_folders,
         units: std::sync::Arc::new(deltos_shelld::services::Systemctl { systemctl: a.systemctl.clone(), journalctl: a.journalctl.clone() }),
         mounter: std::sync::Arc::new(deltos_shelld::storage::System { lsblk: a.lsblk.clone(), mount: a.mount.clone(), umount: a.umount.clone() }),
+        host: std::sync::Arc::new(deltos_shelld::power::System { timedatectl: a.timedatectl.clone(), date: a.date.clone(), systemctl: a.systemctl.clone() }),
         vitals_root: PathBuf::from("/"),
     };
     let services: Box<dyn deltos_backup::Services + Send> =

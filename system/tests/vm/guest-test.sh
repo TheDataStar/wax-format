@@ -268,6 +268,27 @@ r=$(ACT eject_removable "{\"drive\":\"$SID\"}" "$ADMIN_COOKIE" true)
 check "and ejected again" bash -c "echo '$r' | grep -q ejected && ! findmnt /run/deltos/drives/$SID >/dev/null"
 r=$(ACT mount_removable '{"drive":"vda1"}' "$ADMIN_COOKIE" true)
 check "the box's own disk is never opened as a drive" bash -c "echo '$r' | grep -q invalid_request && ! findmnt /run/deltos/drives/vda1 >/dev/null"
+# Power and time (docs/shelld.md section 3.4): the real timedatectl and clock
+r=$(SA "{\"call\":\"list\",\"listing\":\"clock\",\"session\":\"$ADMIN_COOKIE\",\"over_https\":true}"); echo "# ${r:0:300}" >> "$OUT"
+ZONE0=$(timedatectl show -p Timezone --value)
+check "shelld reads the box's clock: its time zone, trusted, and the box's list of zones" python3 -c "
+import json,sys; o=json.loads(sys.argv[1])['ok']
+assert o['time_zone']=='$ZONE0' and o['trusted'] and 'Africa/Nairobi' in o['time_zones'], o['time_zone']" "$r"
+SYNCED=$(timedatectl show -p NTPSynchronized --value); info "NTP synchronised: $SYNCED"
+j=$(JOB "$(ACT set_clock "{\"unix_seconds\":$(date +%s),\"time_zone\":\"Africa/Nairobi\"}" "$ADMIN_COOKIE" true)"); echo "# $j" >> "$OUT"
+if [ "$SYNCED" = yes ]; then
+  check "a box keeping time from the internet refuses a time from a device" bash -c "echo '$j' | grep -q 'from the internet'"
+  j=$(JOB "$(ACT set_clock '{"time_zone":"Africa/Nairobi"}' "$ADMIN_COOKIE" true)")
+else
+  check "the admin sets the clock from their device through shelld, and deltos-tls checks the certificates" bash -c "echo '$j' | grep -q '\"state\":\"done\"' && echo '$j' | grep -q '\"certificates\":\"checked\"'"
+fi
+check "the time zone is set through the real timedatectl" bash -c "echo '$j' | grep -q '\"state\":\"done\"' && [ \"\$(timedatectl show -p Timezone --value)\" = Africa/Nairobi ]"
+j=$(JOB "$(ACT set_clock "{\"time_zone\":\"$ZONE0\"}" "$ADMIN_COOKIE" true)")
+check "and back" bash -c "[ \"\$(timedatectl show -p Timezone --value)\" = '$ZONE0' ]"
+r=$(ACT set_clock '{"unix_seconds":0}' "$ADMIN_COOKIE" true)
+check "a time from 1970 (a box with no clock battery) is refused" bash -c 'echo "$1" | grep -q invalid_request' _ "$r"; echo "# $r" >> "$OUT"
+r=$(ACT power_box '{"what":"restart"}' "$ADMIN_COOKIE" true)
+check "restarting the box asks for the password again" bash -c "echo '$r' | grep -q confirmation_required && systemctl is-active --quiet deltos-deltd.service"
 # Packs through shelld (docs/shelld.md section 7). A throwaway test key and
 # two signed editions of a small pack, made here; a real box trusts only the
 # project's key, which nobody has made yet.

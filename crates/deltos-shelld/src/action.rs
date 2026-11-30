@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use crate::addons;
 use crate::packs;
+use crate::power;
 use crate::services;
 use crate::storage;
 use deltos_backup::Passphrase;
@@ -25,6 +26,7 @@ pub enum Action {
     Pack(packs::Action),
     Service(services::Action),
     Storage(storage::Action),
+    Power(power::Action),
 }
 
 /// Built and dispatched by this shelld (privilege boundary §8). The rest of
@@ -51,6 +53,8 @@ pub const BUILT: &[&str] = &[
     "restart_service",
     "mount_removable",
     "eject_removable",
+    "power_box",
+    "set_clock",
 ];
 
 /// On privilege boundary §8, not built yet (`docs/shelld.md` §6 says why each waits).
@@ -61,8 +65,6 @@ pub const NOT_BUILT: &[&str] = &[
     "pair_box",
     "apply_update",
     "roll_back_update",
-    "power_box",
-    "set_clock",
     "set_language",
     "set_home_screen",
     "save_support_file",
@@ -247,6 +249,11 @@ impl Action {
                 Action::Storage(storage::Action::MountRemovable { drive: x.drive, for_backup: x.for_backup })
             }
             "eject_removable" => Action::Storage(storage::Action::EjectRemovable { drive: args::<storage::DriveArg>(a)?.drive }),
+            "power_box" => Action::Power(power::Action::PowerBox { what: args::<power::PowerArgs>(a)?.what }),
+            "set_clock" => {
+                let x: power::ClockArgs = args(a)?;
+                Action::Power(power::Action::SetClock { unix_seconds: x.unix_seconds, time_zone: x.time_zone })
+            }
             n if NOT_BUILT.contains(&n) => return Err(format!("{n} is on the action list but not built yet")),
             n => return Err(format!("{n:?} is not an action")),
         })
@@ -260,6 +267,7 @@ impl Action {
             Action::Pack(a) => a.name(),
             Action::Service(a) => a.name(),
             Action::Storage(a) => a.name(),
+            Action::Power(a) => a.name(),
         }
     }
 
@@ -271,6 +279,7 @@ impl Action {
             Action::Pack(a) => a.permission(),
             Action::Service(a) => a.permission(),
             Action::Storage(a) => a.permission(),
+            Action::Power(a) => a.permission(),
         }
     }
 
@@ -282,6 +291,7 @@ impl Action {
             Action::Pack(a) => a.needs_reconfirm(),
             Action::Service(a) => a.needs_reconfirm(),
             Action::Storage(a) => a.needs_reconfirm(),
+            Action::Power(a) => a.needs_reconfirm(),
         }
     }
 
@@ -296,6 +306,7 @@ impl Action {
             Action::Pack(a) => a.args_digest(),
             Action::Service(a) => a.args_digest(),
             Action::Storage(a) => a.args_digest(),
+            Action::Power(a) => a.args_digest(),
         }
     }
 
@@ -308,6 +319,7 @@ impl Action {
             Action::Pack(a) => a.is_long(),
             Action::Service(a) => a.is_long(),
             Action::Storage(a) => a.is_long(),
+            Action::Power(a) => a.is_long(),
         }
     }
 
@@ -325,6 +337,7 @@ impl Action {
             Action::Pack(a) => a.summary(),
             Action::Service(a) => a.summary(),
             Action::Storage(a) => a.summary(),
+            Action::Power(a) => a.summary(),
         }
     }
 }

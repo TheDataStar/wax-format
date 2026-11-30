@@ -40,7 +40,7 @@ PrivateTmp=yes
 ProtectHome=yes
 ProtectKernelModules=yes
 ProtectKernelLogs=yes
-ProtectClock=yes
+# No ProtectClock: set_clock moves the system clock (docs/shelld.md §3.4).
 ProtectHostname=yes
 RestrictAddressFamilies=AF_UNIX
 RestrictRealtime=yes

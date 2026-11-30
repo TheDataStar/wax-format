@@ -485,7 +485,7 @@ Sixteen sections in five groups, plus one page per installed add-on.
 | Box | **Health and services** | Every service with its contract §7.1 state as a dot and a word, memory use against its declared floor, recent log lines; processor load, temperature and throttling | Restart a service, save its log to a drive | F5, `restart_service`. **Built 2026-11-30** from shelld (`docs/shelld.md` §3.2) except saving the log and history, which wait for F5 |
 | Box | **Storage** | What uses the space (packs, add-on data, backups kept, system), each drive, free space | Clean up staged and superseded files, eject a drive | `mount_removable` / `eject_removable`, `wax-builder gc`. **Built 2026-11-30** except cleaning up (no staging folder exists yet; `gc` of superseded editions waits for a shelld action) |
 | Box | **Network and devices** | The box's Wi-Fi, devices joined now (against the measured radio limit), the uplink if any, names on `deltos.lan` | Change the hotspot, join a network for updates, name or reserve a device | `configure_ap`, `join_network`, E10 registry |
-| Box | **Power, time and language** | Clock and whether it is trusted (most boxes have no clock battery), time zone, the shell's language | Restart or shut down safely; set the clock from this device; choose time zone and language | proposed actions, §9 |
+| Box | **Power, time and language** | Clock and whether it is trusted (most boxes have no clock battery), time zone, the shell's language | Restart or shut down safely; set the clock from this device; choose time zone and language | `power_box`, `set_clock`. **Built 2026-11-30** (`docs/shelld.md` §3.4) except the language, which waits for a second translation |
 | Content | **Library** | Every pack: name, size, languages, who can see it (guest on or off), last used (F14, aggregate), updates waiting; search, filter, sort, select many | Install from a drive, the store or an upload; update; roll back; remove; convert a ZIM from a drive in the background; choose which packs guests see; arrange collections | `install_pack`, `remove_pack`, `roll_back_pack`, `convert_zim_from_drive`, `stage_upload` |
 | Content | **Add-ons** | Installed add-ons with health and memory use; the store by category, with each add-on's fit verdict in plain words ("Fits", "Fits, estimated", "Not measured yet", "Needs 16 GB, this box has 4 GB") and an "Only what fits" switch | Install (with its platform), update, roll back, stop/start, remove (keep or delete data) | §6 fit check, §7 actions |
 | Content | **Home screen and notices** | What visitors see first: featured packs and apps, a notice to everyone, guest access | Edit and preview | proposed, §9 |
@@ -652,8 +652,8 @@ The dashboard's other new sections need these, also **[Proposed
 
 | Action | What it does | Re-confirm |
 |---|---|---|
-| `power_box` | Restart or shut down the box safely (jobs finish or are stopped first) | **Yes** |
-| `set_clock` | Set the time from the admin's device and the time zone; a box with no clock battery marks the time trusted, so `deltos-tls` can reissue provisional certificates | No |
+| `power_box` | Restart or shut down the box safely (refused while a job runs; built 2026-11-30) | **Yes** |
+| `set_clock` | Set the time from the admin's device and the time zone; a box with no clock battery marks the time trusted, so `deltos-tls` can reissue provisional certificates (built 2026-11-30) | No |
 | `set_language` | The shell's default language | No |
 | `set_home_screen` | Featured packs and apps, the notice to everyone, guest access (`content.install`) | No |
 | `save_support_file` / `export_activity` | Write the support file or the action log to a mounted drive | No |

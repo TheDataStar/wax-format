@@ -86,6 +86,8 @@ state="$(dirname "$0")/restarted"
 for u; do unit=$u; done
 case "$1" in
   restart) echo "$unit" >> "$state"; exit 0 ;;
+  # power: recorded, never done
+  --no-block) echo "$2" >> "$(dirname "$0")/power"; exit 0 ;;
   show)
     n=$(grep -cx "$unit" "$state" 2>/dev/null || true); n=${n:-0}
     if [ "$unit" = deltos-hostapd.service ] && [ "$n" = 0 ]; then a=failed; s=failed; else a=active; s=running; fi
@@ -107,6 +109,19 @@ printf '#!/bin/sh\nfor a; do last=$a; done\nn=$(basename "$last"); grep -vx "$n"
 chmod 755 "$DIR/sh/fake-lsblk" "$DIR/sh/fake-mount" "$DIR/sh/fake-umount"
 printf '#!/bin/sh\nfor u; do unit=$u; done\necho "2026-11-30T09:00:00+0000 box $unit[1]: started"\necho "2026-11-30T09:00:01+0000 box $unit[1]: ready"\n' > "$DIR/sh/fake-journalctl"
 chmod 755 "$DIR/sh/fake-systemctl" "$DIR/sh/fake-journalctl"
+# the clock: timedatectl answers from a file, and "date" only records
+cat > "$DIR/sh/fake-timedatectl" <<'SH'
+#!/bin/sh
+d=$(dirname "$0")
+case "$1" in
+  show) printf 'Timezone=%s\nNTPSynchronized=no\nNTP=yes\n' "$(cat "$d/timezone" 2>/dev/null || echo UTC)" ;;
+  list-timezones) printf 'Africa/Nairobi\nAmerica/Lima\nEurope/Lisbon\nUTC\n' ;;
+  set-timezone) echo "$2" > "$d/timezone" ;;
+  *) exit 1 ;;
+esac
+SH
+printf '#!/bin/sh\necho "$2" >> "$(dirname "$0")/clock-set"\n' > "$DIR/sh/fake-date"
+chmod 755 "$DIR/sh/fake-timedatectl" "$DIR/sh/fake-date"
 # deltd serves the packs from where the key holder keeps them, as on a box
 mkdir -p "$DIR/sh/root/var/lib/deltos/packs" && cp "$DIR/packs/"*.wax "$DIR/sh/root/var/lib/deltos/packs/"
 chown -R nobody "$DIR/sh"
@@ -115,6 +130,7 @@ setpriv --reuid=nobody --regid=nogroup --clear-groups "$BIN/deltos-shelld" --soc
   --drives "$DIR/sh/drives" --pack-source incoming="$DIR/sh/incoming" --pack-check "$BIN/deltos-pack-check" \
   --systemctl "$DIR/sh/fake-systemctl" --journalctl "$DIR/sh/fake-journalctl" \
   --lsblk "$DIR/sh/fake-lsblk" --mount "$DIR/sh/fake-mount" --umount "$DIR/sh/fake-umount" \
+  --timedatectl "$DIR/sh/fake-timedatectl" --date "$DIR/sh/fake-date" \
   >"$DIR/shelld.log" 2>&1 & echo $! > "$DIR/shelld.pid"
 for _ in $(seq 50); do [ -S "$DIR/sh/shelld.sock" ] && break; sleep 0.1; done
 
