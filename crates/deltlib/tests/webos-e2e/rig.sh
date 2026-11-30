@@ -104,9 +104,12 @@ setpriv --reuid=nobody --regid=nogroup --clear-groups "$BIN/deltos-shelld" --soc
   >"$DIR/shelld.log" 2>&1 & echo $! > "$DIR/shelld.pid"
 for _ in $(seq 50); do [ -S "$DIR/sh/shelld.sock" ] && break; sleep 0.1; done
 
+# --- what the box measured about itself (contract §9); on a box, deltos-capability writes it ---
+printf '{"schema":1,"profile":"classroom","ram_bytes":4294967296,"storage_bytes":64000000000,"arch":"aarch64","gpu":"none","has_wifi":true,"can_ap":true,"has_rtc":false,"os_ram_bytes":311427072}\n' > "$DIR/capability.json"
+
 # --- deltd: plain HTTP for visitors, HTTPS for admins and teachers ---
 "$BIN/deltd" --packs "$DIR/packs" --catalog-dir "$DIR/b4" --state-dir "$DIR/deltd" --webos-host home.deltos.lan \
-  --identity-socket "$DIR/identityd.sock" --shelld-socket "$DIR/sh/shelld.sock" --listen $ADDR:80 --tls-listen $ADDR:443 --tls-cert-dir "$DIR/tls" \
+  --identity-socket "$DIR/identityd.sock" --shelld-socket "$DIR/sh/shelld.sock" --listen $ADDR:80 --tls-listen $ADDR:443 --tls-cert-dir "$DIR/tls" --capability "$DIR/capability.json" \
   >"$DIR/deltd.log" 2>&1 & echo $! > "$DIR/deltd.pid"
 for _ in $(seq 100); do curl -s -o /dev/null --noproxy '*' --resolve home.deltos.lan:80:$ADDR http://home.deltos.lan/ && break; sleep 0.1; done
 

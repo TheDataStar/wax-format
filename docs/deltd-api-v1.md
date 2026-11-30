@@ -281,6 +281,8 @@ Two more endpoints serve everyone:
 | `GET /jobs/{id}` | State of a job | The person who started it; anyone else needs `admin.console` and Secure |
 | `GET /status` | Version, measured capability, which features are on and why | Signed in; `benchmark.view` for the full detail |
 
+**As built (2026-11-30):** `capability` is the box's capability record (contract §9), read from `/var/lib/deltos/capability.json` (`deltd --capability`) on each request: `profile`, `arch`, `ram_bytes`, `storage_bytes` and `gpu` for anyone signed in, the whole record for `benchmark.view` (and `admin`). `null` while the box has not measured itself (`docs/box-capability.md`), never a guess; absent on the desktop reader, which is not a box. Box settings' About shows it in plain words. Which features are on says *which*, not yet *why*.
+
 ## 7. Errors
 
 Every error has the same JSON shape and a code from one closed list, so the WebOS can react to the code and show the message. It follows the standard problem format (RFC 9457), served as `application/problem+json`: `status`, `code`, `title` in the person's language, `detail`, and `job` or `pack` where relevant. Pack-zone errors are small HTML pages instead (§4.1).

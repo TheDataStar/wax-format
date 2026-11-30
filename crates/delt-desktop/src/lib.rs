@@ -241,6 +241,7 @@ impl Desktop {
             webos_host: String::new(),
             https_available: false,
             ca_cert: None,
+            capability: None,
             personal: None,
             shell: None,
             exports: Default::default(),

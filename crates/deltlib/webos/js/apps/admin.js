@@ -35,7 +35,7 @@ let lastMade = null;
 // the built-in role bundles (contract §4.2); a composed role shows by its own name
 const ROLES = ["admin", "teacher", "student", "guest"];
 // base DeltOS's permissions, said in plain words; one an app adds shows by its name
-const PERMS = ["admin.console", "apps.manage", "backup.manage", "content.install", "fleet.manage", "lists.assign",
+const PERMS = ["admin.console", "apps.manage", "backup.manage", "benchmark.view", "content.install", "fleet.manage", "lists.assign",
   "network.configure", "profile.manage", "progress.view", "progress.view.self", "service.restart", "system.update", "vault.access"];
 const permText = (p) => (PERMS.includes(p) ? t("perm." + p) : p);
 const roleName = (r) => (ROLES.includes(r) ? t("admin.role." + r) : r);
@@ -603,10 +603,30 @@ const PAGES = {
         h("dt", t("admin.packs")), h("dd", String(s.packs ?? 0)),
         h("dt", t("admin.features")), h("dd", Object.entries(s.features || {}).filter(([, on]) => on).map(([k]) => k).join(", ")),
         c ? h("dt", t("trust.fingerprint")) : null, c ? h("dd.mono.fp", c.fingerprint_sha256) : null)),
+      card(t("admin.cap"), measured(s.capability)),
       card(t("admin.notYet"), h("p.muted", t("admin.notYet.more"))),
     ];
   },
 };
+
+/** What the box measured about itself (contract §9), in plain words. */
+function measured(c) {
+  if (!c) return h("p.muted", t("admin.cap.none"));
+  const PROFILES = ["kiosk", "classroom", "community_hub", "field_ops"];
+  const yes = (b) => t(b ? "admin.cap.yes" : "admin.cap.no");
+  const rows = [
+    ["admin.cap.profile", PROFILES.includes(c.profile) ? t("admin.cap.profile." + c.profile) : c.profile],
+    // RAM is recorded as sold, a whole number of GiB, and said the way it is sold
+    ["admin.cap.ram", c.ram_bytes != null ? `${Math.round(c.ram_bytes / 2 ** 30).toLocaleString()} GB` : null],
+    ["admin.cap.osRam", c.os_ram_bytes != null ? bytesText(c.os_ram_bytes) : "has_rtc" in c ? t("admin.cap.notMeasured") : null],
+    ["admin.cap.storage", c.storage_bytes != null ? bytesText(c.storage_bytes) : null],
+    ["admin.cap.arch", c.arch === "aarch64" ? t("admin.cap.arch.arm") : c.arch === "x86_64" ? t("admin.cap.arch.x86") : c.arch],
+    ["admin.cap.gpu", c.gpu == null ? null : c.gpu === "none" ? t("admin.cap.gpu.none") : c.gpu],
+    ["admin.cap.wifi", "has_wifi" in c ? (c.has_wifi ? (c.can_ap ? t("admin.cap.wifi.ap") : t("admin.cap.wifi.noAp")) : t("admin.cap.wifi.none")) : null],
+    ["admin.cap.rtc", "has_rtc" in c ? yes(c.has_rtc) : null],
+  ].filter(([, v]) => v != null);
+  return [h("dl.kv", rows.flatMap(([k, v]) => [h("dt", t(k)), h("dd", v)])), h("p.muted", t("admin.cap.more"))];
+}
 
 // shelld's closed action list (privilege boundary §8), in plain words
 const ACTIONS = ["approve_name", "remove_name", "set_address_reservation", "remove_address_reservation", "set_uplink_sharing", "configure_ap",

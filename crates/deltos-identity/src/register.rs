@@ -42,6 +42,7 @@ pub const BASE_PERMISSIONS: &[&str] = &[
     "admin.console",
     "apps.manage",
     "backup.manage",
+    "benchmark.view",
     "content.install",
     "fleet.manage",
     "lists.assign",

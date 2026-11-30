@@ -92,7 +92,7 @@ fn boot() -> Box_ {
     std::thread::spawn(move || protocol::serve(l, served, Callers { deltd: vec![me], shelld: vec![] }));
     let personal = Arc::new(deltlib::personal::Store::in_memory().unwrap());
     let app = router(
-        AppState::new(Arc::clone(&lib), Arc::new(IdentitydLink::new(&sock)), WEBOS).with_https(true).with_personal(Some(Arc::clone(&personal))),
+        AppState::new(Arc::clone(&lib), Arc::new(IdentitydLink::new(&sock)), WEBOS).with_https(true).with_personal(Some(Arc::clone(&personal))).with_capability(Some(dir.path().join("capability.json"))),
     );
     Box_ { _dir: dir, app, lib, admin_pw, sock, reg, personal }
 }
@@ -741,4 +741,25 @@ async fn the_admin_ends_a_teachers_secure_session_from_box_settings() {
     assert_eq!((s, v["ended"].as_bool()), (StatusCode::OK, Some(true)), "{v}");
     let (s, _, _) = b.req(&mut t, LAPTOP, "GET", "/api/v1/session", None, &[]).await;
     assert_eq!(s, StatusCode::UNAUTHORIZED, "the teacher is signed out there");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn status_says_what_the_box_measured_and_the_whole_record_to_an_admin() {
+    let b = boot();
+    let mut a = b.admin().await;
+    let mut t = b.teacher().await;
+    // a box that has not measured itself says so, never a guess
+    let (s, v, _) = b.req(&mut a, LAPTOP, "GET", "/api/v1/status", None, &[]).await;
+    assert_eq!((s, v["capability"].clone()), (StatusCode::OK, Value::Null), "{v}");
+    std::fs::write(
+        b._dir.path().join("capability.json"),
+        r#"{"schema":1,"profile":"classroom","ram_bytes":4294967296,"storage_bytes":64000000000,"arch":"aarch64","gpu":"none","has_wifi":true,"can_ap":true,"has_rtc":false,"os_ram_bytes":311427072}"#,
+    )
+    .unwrap();
+    let (_, v, _) = b.req(&mut t, LAPTOP, "GET", "/api/v1/status", None, &[]).await;
+    let c = &v["capability"];
+    assert_eq!((c["profile"].as_str(), c["ram_bytes"].as_u64(), c["arch"].as_str()), (Some("classroom"), Some(4294967296), Some("aarch64")), "{v}");
+    assert!(c.get("os_ram_bytes").is_none() && c.get("has_rtc").is_none(), "the summary only, without benchmark.view: {c}");
+    let (_, v, _) = b.req(&mut a, LAPTOP, "GET", "/api/v1/status", None, &[]).await;
+    assert_eq!((v["capability"]["os_ram_bytes"].as_u64(), v["capability"]["has_rtc"].as_bool()), (Some(311427072), Some(false)), "{v}");
 }
