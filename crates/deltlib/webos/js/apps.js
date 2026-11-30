@@ -14,7 +14,7 @@ function inAClass(s) {
 }
 
 // Box settings is for people who may run the box (admin.console, box-wide).
-const boxWide = (s, p) => !!s && (s.all_permissions || (s.permissions || []).some((x) => x.permission === p && !x.scope));
+export const boxWide = (s, p) => !!s && (s.all_permissions || (s.permissions || []).some((x) => x.permission === p && !x.scope));
 
 export const APPS = [
   { id: "library", group: "learn", icon: "book", colour: "#c0612a", load: () => import("./apps/library.js") },

@@ -1074,6 +1074,8 @@ const PAGES = {
       card(t("admin.cap"), measured(s.capability)),
       card(t("admin.support"), h("p.muted", t("admin.support.more")),
         h("div.acts", btn(t("admin.toDrive.support"), "download", () => saveToDrive("support-file", go)))),
+      card(t("about.software"), h("p.muted", t("admin.licences.more")),
+        h("div.acts", btn(t("about.software.show"), "info", () => openApp("about")))),
     ];
   },
 };

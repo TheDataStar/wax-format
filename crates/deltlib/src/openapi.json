@@ -1153,6 +1153,30 @@
         }
       }
     },
+    "/api/v1/notices": {
+      "get": {
+        "summary": "The licences of the software in DeltOS (docs/webos.md, stage 25): DeltOS's own, and every outside crate in a program the box runs with its version, licence and the licence and notice files it carries. Written by system/make-notices.py from Cargo.lock and built into deltd; the same for everyone.",
+        "x-permission": "None",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "deltos": { "type": "object" },
+                    "packages": { "type": "array", "items": { "type": "object" } },
+                    "texts": { "type": "array", "items": { "type": "string" } }
+                  },
+                  "required": ["deltos", "packages", "texts"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/certificate": {
       "get": {
         "summary": "The box CA's SHA-256 fingerprint, for a device about to trust the box (docs/box-certificates.md §5). Compare with the fingerprint the box shows on its own screen; this answer alone proves nothing over plain HTTP.",

@@ -92,11 +92,11 @@ fn mime_of(path: &str) -> &'static str {
     }
 }
 
-fn hex(b: &[u8]) -> String {
+pub(crate) fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-fn gzip(b: &[u8]) -> Vec<u8> {
+pub(crate) fn gzip(b: &[u8]) -> Vec<u8> {
     let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
     e.write_all(b).unwrap();
     e.finish().unwrap()
@@ -144,7 +144,7 @@ pub fn whole_screen_bytes() -> (usize, usize) {
     })
 }
 
-fn accepts_gzip(h: &HeaderMap) -> bool {
+pub(crate) fn accepts_gzip(h: &HeaderMap) -> bool {
     h.get_all(header::ACCEPT_ENCODING).iter().filter_map(|v| v.to_str().ok()).any(|v| {
         v.split(',').any(|t| {
             let mut it = t.split(';');
