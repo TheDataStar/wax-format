@@ -286,7 +286,7 @@ check "the time zone is set through the real timedatectl" bash -c "echo '$j' | g
 j=$(JOB "$(ACT set_clock "{\"time_zone\":\"$ZONE0\"}" "$ADMIN_COOKIE" true)")
 check "and back" bash -c "[ \"\$(timedatectl show -p Timezone --value)\" = '$ZONE0' ]"
 r=$(ACT set_clock '{"unix_seconds":0}' "$ADMIN_COOKIE" true)
-check "a time from 1970 (a box with no clock battery) is refused" bash -c "echo '$r' | grep -q invalid_request"
+check "a time from 1970 (a box with no clock battery) is refused" bash -c 'echo "$1" | grep -q invalid_request' _ "$r"; echo "# $r" >> "$OUT"
 r=$(ACT power_box '{"what":"restart"}' "$ADMIN_COOKIE" true)
 check "restarting the box asks for the password again" bash -c "echo '$r' | grep -q confirmation_required && systemctl is-active --quiet deltos-deltd.service"
 # Packs through shelld (docs/shelld.md section 7). A throwaway test key and
