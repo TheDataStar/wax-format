@@ -823,3 +823,21 @@ fn a_signed_update_of_every_program_is_applied_beside_the_running_one_and_rolled
     let log = b.log();
     assert!(log.contains("apply_update source=incoming/deltos-0.2.0.deltos-update") && log.contains("roll_back_update"), "{log}");
 }
+
+#[test]
+fn the_support_file_and_activity_need_an_admin_and_a_drive_open_for_writing() {
+    let b = start();
+    // on the closed list now, and not as "not built"
+    let l = b.shelld.call(&json!({ "call": "list", "listing": "actions" })).unwrap();
+    assert!(l["built"].as_array().unwrap().iter().any(|a| a == "save_support_file"), "{l}");
+    assert!(!l["not_built"].as_array().unwrap().iter().any(|a| a == "export_activity"), "{l}");
+    // nothing asked again: they change nothing on the box
+    let d = b.shelld.call(&json!({ "call": "describe", "action": "save_support_file", "args": { "drive": "usb1" } })).unwrap();
+    assert_eq!((d["permission"].as_str(), d["needs_reconfirm"].as_bool()), (Some("admin.console"), Some(false)), "{d}");
+    // a drive by id only, and one open for writing
+    assert_eq!(code(b.act(&b.admin, "save_support_file", json!({ "drive": "../etc" }))), "invalid_request");
+    assert_eq!(code(b.act(&b.admin, "save_support_file", json!({ "path": "/tmp" }))), "invalid_request");
+    let e = b.act(&b.admin, "export_activity", json!({ "drive": "usb1" })).unwrap_err();
+    assert!(e["detail"].as_str().unwrap().contains("not open for writing"), "{e}");
+    assert!(b.log().contains("export_activity drive=usb1"));
+}
