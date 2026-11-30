@@ -508,6 +508,10 @@ select.field { appearance: auto; }
 .svc .svclog { margin: 0 0 8px; padding: 12px; max-height: 260px; overflow: auto; border-radius: var(--r-md); background: var(--sunk); font: 12px/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; }
 .svc small .dot { vertical-align: middle; }
 .row.item .notes { margin: 4px 0 0; white-space: pre-wrap; font-size: 0.875rem; }
+/* the admin's notice on the home screen, and its preview in Box settings */
+.widget.notice, .notice.preview { display: flex; gap: 12px; align-items: flex-start; }
+.widget.notice p, .notice.preview p { margin: 0; white-space: pre-wrap; }
+.widget.notice svg { flex: none; color: var(--accent-ink); }
 /* Other boxes: the pairing code, big enough to read from across a desk */
 .pcode { display: flex; flex-direction: column; gap: 4px; margin: 12px 0; padding: 12px 16px; border-radius: var(--r-sm); background: var(--sunk); border: 1px solid var(--line); }
 .pcode b { font-size: 2rem; letter-spacing: 0.12em; }

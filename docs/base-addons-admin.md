@@ -666,8 +666,7 @@ scoped to the class for the rest); in `deltos-shelld`, `add_kiosk`,
 `update_kiosk`, `remove_kiosk` (`admin.console`) and `rename_box`,
 `unpair_box` (`fleet.manage`, unpair re-confirmed).
 
-Where the home screen settings are stored (a `deltd` record or a file under
-`/var/lib/deltos/`) is decided when stage 4 builds them.
+Where the home screen settings are stored was decided when they were built (2026-11-30, WebOS stage 19): in `deltd`'s catalog (schema 3), with no shelld action.
 
 ## 10. Open, not filled in here
 

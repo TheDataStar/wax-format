@@ -21,7 +21,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use crate::hostname::MAX_PACK_INDEX;
 
 /// Schema version of this table, in `PRAGMA user_version`.
-pub const CATALOG_SCHEMA_VERSION: i64 = 2;
+pub const CATALOG_SCHEMA_VERSION: i64 = 3;
 
 #[derive(Debug, thiserror::Error)]
 pub enum CatalogError {
@@ -70,6 +70,12 @@ impl Catalog {
              CREATE TABLE IF NOT EXISTS guest_overrides (
                  archive_uuid TEXT PRIMARY KEY,
                  allowed      INTEGER NOT NULL CHECK (allowed IN (0, 1))
+             );
+             -- 3 (2026-11-30): what everyone's home screen shows, the
+             -- admin's choice (docs/webos.md stage 19): one JSON value
+             CREATE TABLE IF NOT EXISTS home_screen (
+                 id       INTEGER PRIMARY KEY CHECK (id = 1),
+                 settings TEXT NOT NULL
              );",
         )?;
         conn.execute_batch(&format!("PRAGMA user_version = {CATALOG_SCHEMA_VERSION};"))?;
@@ -164,6 +170,16 @@ impl Catalog {
             )?,
             None => self.conn.execute("DELETE FROM guest_overrides WHERE archive_uuid = ?1", [archive_uuid])?,
         };
+        Ok(())
+    }
+
+    /// The home screen settings as kept (JSON), if the admin set any.
+    pub fn home_screen(&self) -> Result<Option<String>, CatalogError> {
+        Ok(self.conn.query_row("SELECT settings FROM home_screen WHERE id = 1", [], |r| r.get(0)).optional()?)
+    }
+
+    pub fn set_home_screen(&mut self, settings: &str) -> Result<(), CatalogError> {
+        self.conn.execute("INSERT OR REPLACE INTO home_screen VALUES (1, ?1)", [settings])?;
         Ok(())
     }
 

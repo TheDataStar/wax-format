@@ -32,6 +32,7 @@ pub mod catalog;
 pub mod classes;
 pub mod export;
 pub mod fleet;
+pub mod home;
 pub mod hostname;
 pub mod identity;
 pub mod library;

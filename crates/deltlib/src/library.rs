@@ -265,6 +265,15 @@ impl Library {
 
     /// Record the admin's Guest choice for an installed pack (`None` goes
     /// back to the manifest's). Takes effect on the next request.
+    /// The home screen settings the admin chose (JSON), if any.
+    pub fn home_screen(&self) -> Result<Option<String>, CatalogError> {
+        self.catalog.lock().unwrap_or_else(|p| p.into_inner()).home_screen()
+    }
+
+    pub fn set_home_screen(&self, settings: &str) -> Result<(), CatalogError> {
+        self.catalog.lock().unwrap_or_else(|p| p.into_inner()).set_home_screen(settings)
+    }
+
     pub fn set_guest_override(&self, archive_uuid: &str, allowed: Option<bool>) -> Result<bool, CatalogError> {
         let snap = self.snapshot();
         let Some(p) = snap.by_uuid.get(archive_uuid) else { return Ok(false) };
