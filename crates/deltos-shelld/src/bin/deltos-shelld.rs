@@ -73,12 +73,12 @@ struct Args {
     systemctl: PathBuf,
     #[arg(long, default_value = "journalctl")]
     journalctl: PathBuf,
-    /// lsblk, mount and umount, for drives (tests: stand-in scripts).
+    /// lsblk, systemd-mount and systemd-umount, for drives (tests: stand-in scripts).
     #[arg(long, default_value = "lsblk")]
     lsblk: PathBuf,
-    #[arg(long, default_value = "mount")]
+    #[arg(long, default_value = "systemd-mount")]
     mount: PathBuf,
-    #[arg(long, default_value = "umount")]
+    #[arg(long, default_value = "systemd-umount")]
     umount: PathBuf,
 }
 

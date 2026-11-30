@@ -62,6 +62,12 @@ pub trait Mounter: Send + Sync {
     fn unmount(&self, target: &Path) -> Result<(), String>;
 }
 
+/// `lsblk`, and `systemd-mount` / `systemd-umount`: the mount is made by
+/// systemd itself, in the box's own mount namespace. shelld runs in a
+/// namespace of its own (its unit's `PrivateTmp` and `Protect*`), so a plain
+/// `mount` there would be seen by shelld alone, and its unit may not load the
+/// filesystem's kernel module either (found on the emulated ARM64 box,
+/// 2026-11-30). No `fsck` is run on a drive the box does not trust.
 pub struct System {
     pub lsblk: PathBuf,
     pub mount: PathBuf,
@@ -70,7 +76,7 @@ pub struct System {
 
 impl Default for System {
     fn default() -> Self {
-        System { lsblk: "lsblk".into(), mount: "mount".into(), umount: "umount".into() }
+        System { lsblk: "lsblk".into(), mount: "systemd-mount".into(), umount: "systemd-umount".into() }
     }
 }
 
@@ -94,10 +100,13 @@ impl Mounter for System {
         parse_lsblk(&out)
     }
     fn mount(&self, device: &str, fstype: &str, options: &str, target: &Path) -> Result<(), String> {
-        run(Command::new(&self.mount).args(["-t", fstype, "-o", options, "--", device]).arg(target)).map(|_| ())
+        run(Command::new(&self.mount)
+            .args(["--no-ask-password", "--fsck=no", "--collect", &format!("--type={fstype}"), &format!("--options={options}"), "--", device])
+            .arg(target))
+        .map(|_| ())
     }
     fn unmount(&self, target: &Path) -> Result<(), String> {
-        run(Command::new(&self.umount).arg("--").arg(target)).map(|_| ())
+        run(Command::new(&self.umount).args(["--no-ask-password", "--"]).arg(target)).map(|_| ())
     }
 }
 

@@ -117,20 +117,28 @@ decision for Track E.
   hot-plugged (`lsblk` `RM`/`HOTPLUG`), with a filesystem; never the box's
   own disk. A drive is named by its kernel name (`sdb1`) from the
   `storage` listing, never a path (rule 6).
-- **How:** `mount -t <type> -o nosuid,nodev,noexec,noatime,ro` at
+- **How:** `systemd-mount --fsck=no --type=<type> --options=nosuid,nodev,noexec,noatime,ro` at
   `/run/deltos/drives/<name>`; FAT and exFAT also `uid=0,gid=0,fmask=0133,
   dmask=0022`, since they have no owners on the drive. **Read-only unless
   opened for a backup** (`for_backup`, rule 19), which needs
   `backup.manage`; opening to read needs `content.install`, as does eject.
   Neither asks for the password again: nothing on the box changes.
-- **Eject:** `sync`, `umount`, remove the folder. A drive still in use is
+- **Eject:** `sync`, `systemd-umount`, remove the folder. A drive still in use is
   not ejected, and says so.
 - **The `storage` listing** (`admin.console`): each removable drive with
   its label, format, size, whether the box opens that format, and whether
   it is open (and writable) or in use elsewhere; and the box's own space:
   total and free on the drive holding the packs, and bytes in packs, packs'
   own data and add-ons.
-- `lsblk`, `mount` and `umount` are flags (`--lsblk`, `--mount`,
+- **Why systemd mounts it, not shelld** (found on the emulated ARM64 box,
+  2026-11-30): shelld's unit gives it a mount namespace of its own
+  (`PrivateTmp`, `ProtectHome`, `ProtectKernelModules`), so a drive shelld
+  mounted itself was seen by shelld alone and nothing else on the box, and
+  the unit cannot load the filesystem's kernel module. `systemd-mount` asks
+  systemd to mount it in the box's own namespace, from where it reaches
+  shelld's too. `--fsck=no`: no checker is run as root on a drive the box
+  does not trust.
+- `lsblk`, `systemd-mount` and `systemd-umount` are flags (`--lsblk`, `--mount`,
   `--umount`) so the browser rig, where shelld is not root, answers from
   stand-ins; the VM recipe opens, writes a backup to and ejects a real
   (emulated) USB stick.
