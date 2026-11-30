@@ -850,6 +850,7 @@ dependencies = [
  "deltos-backup",
  "deltos-identity",
  "deltos-net",
+ "deltos-tls",
  "getrandom 0.2.17",
  "libc",
  "minisign",

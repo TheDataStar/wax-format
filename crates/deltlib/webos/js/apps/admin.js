@@ -4,9 +4,8 @@
 // job; a change that asks for the password again asks here, once, and the
 // password goes to the box only inside that one request.
 //
-// Only sections the box can carry out today are shown. Health and services,
-// storage, power and time, the home screen, updates, other boxes and the
-// first-run wizard wait on their shelld actions (docs/webos.md §7).
+// Only sections the box can carry out today are shown. The home screen,
+// updates and other boxes wait on their shelld actions (docs/webos.md §7).
 import { h, fill, initials } from "../dom.js";
 import { icon } from "../icons.js";
 import { t, agoText, bytesText, dateText, languageName } from "../i18n.js";
@@ -27,6 +26,7 @@ const SECTIONS = [
   { id: "network", icon: "wifi", needs: "network.configure", group: "box" },
   { id: "services", icon: "sliders", needs: "admin.console", group: "box" },
   { id: "storage", icon: "box", needs: "admin.console", group: "box" },
+  { id: "power", icon: "power", needs: "admin.console", group: "box" },
   { id: "backups", icon: "shield", needs: "backup.manage", group: "care" },
   { id: "activity", icon: "clock", needs: "admin.console", group: "care" },
   { id: "about", icon: "info", needs: null, group: "end" },
@@ -139,13 +139,14 @@ const when = (unix) => (unix ? agoText(unix > 1e11 ? unix / 1000 : unix) : "");
 
 const PAGES = {
   async overview({ go }) {
-    const [status, audit, drives, leases, apps, sec] = await Promise.all([
+    const [status, audit, drives, leases, apps, sec, clock] = await Promise.all([
       get("/status"),
       holds("admin.console") ? get("/audit").catch(() => ({ entries: [] })) : { entries: [] },
       holds("backup.manage") ? get("/drives").catch(() => ({ drives: [] })) : { drives: [] },
       holds("network.configure") ? get("/network/leases").catch(() => ({ leases: [] })) : { leases: [] },
       holds("apps.manage") ? get("/apps").catch(() => ({ apps: [] })) : { apps: [] },
       get("/security/sessions").catch(() => null),
+      get("/clock").catch(() => null),
     ]);
     const log = audit.entries || [];
     const lastBackup = [...log].reverse().find((e) => e.action === "start_backup" && e.result === "ok");
@@ -165,6 +166,7 @@ const PAGES = {
     const needs = [];
     if (status.damaged_packs) needs.push([t("admin.needs.damaged", { n: status.damaged_packs }), "library"]);
     if (!lastBackup && holds("backup.manage")) needs.push([t("admin.needs.backup"), "backups"]);
+    if (clock && clockWrong(clock)) needs.push([t("admin.needs.clock"), "power"]);
     return [
       head(t("admin.overview")),
       todo ? card(t("admin.setup", { done: steps.length - todo, n: steps.length }),
@@ -543,6 +545,51 @@ const PAGES = {
     ];
   },
 
+  // the box's clock and time zone, set from this device; restart and shut down
+  async power({ redraw }) {
+    const c = await get("/clock");
+    const zones = c.time_zones || [];
+    const mine = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { return null; } })();
+    const at = (unix, zone) => { try { return new Date(unix * 1000).toLocaleString(undefined, { timeZone: zone || undefined, dateStyle: "medium", timeStyle: "short" }); } catch { return new Date(unix * 1000).toLocaleString(); } };
+    const off = c.now_unix - Date.now() / 1000;
+    const set = async (body, okKey) => {
+      try { await change("POST", "/clock", body, { working: t("admin.pow.setting") }); toast(t(okKey)); redraw(); } catch (e) { failed(e); }
+    };
+    const useMine = () => set({ unix_seconds: Math.round(Date.now() / 1000), ...(mine && zones.includes(mine) && mine !== c.time_zone ? { time_zone: mine } : {}) }, "admin.pow.timeSet");
+    const pickZone = async () => {
+      const v = await form({ title: t("admin.pow.zone"), ok: t("save"),
+        fields: [{ key: "zone", type: "select", label: t("admin.pow.zone"), options: zones.map((z) => [z, z.replace(/_/g, " ")]), value: c.time_zone }] });
+      if (v?.zone && v.zone !== c.time_zone) set({ time_zone: v.zone }, "admin.pow.zoneSet");
+    };
+    const power = (what) => async () => {
+      const sure = await ask({ title: t("admin.pow." + what), more: t("admin.pow." + what + ".more"), ok: t("admin.pow." + what), danger: true });
+      if (!sure) return;
+      try {
+        if (await change("POST", "/power", { what }) == null) return;
+        toast(t("admin.pow." + what + ".done"));
+      } catch (e) { failed(e); }
+    };
+    const wrong = clockWrong(c);
+    return [
+      head(t("admin.power")),
+      h("p.muted", t("admin.pow.more")),
+      card(t("admin.pow.time"),
+        wrong ? h("div.note.warn", icon("warn"), h("div.sp", t("admin.pow.wrong"))) : null,
+        h("dl.kv",
+          h("dt", t("admin.pow.onBox")), h("dd", at(c.now_unix, c.time_zone)),
+          h("dt", t("admin.pow.onDevice")), h("dd", at(Date.now() / 1000, c.time_zone)),
+          h("dt", t("admin.pow.zone")), h("dd", (c.time_zone || t("admin.none")).replace(/_/g, " ")),
+          h("dt", t("admin.pow.source")), h("dd", t(c.ntp_synchronized ? "admin.pow.source.net" : c.ntp_on ? "admin.pow.source.waiting" : "admin.pow.source.none"))),
+        h("div.acts",
+          c.ntp_synchronized ? null : btn(t("admin.pow.useMine"), "clock", useMine, Math.abs(off) > 60 ? ".primary" : ""),
+          zones.length ? btn(t("admin.pow.changeZone"), "globe", pickZone) : null),
+        h("p.muted", t(c.ntp_synchronized ? "admin.pow.net.more" : "admin.pow.useMine.more"))),
+      card(t("admin.pow.power"),
+        h("p.muted", t("admin.pow.power.more")),
+        h("div.acts", btn(t("admin.pow.restart"), "reload", power("restart")), btn(t("admin.pow.shut_down"), "power", power("shut_down"), ".danger"))),
+    ];
+  },
+
   async backups({ redraw }) {
     const drives = (await get("/drives")).drives || [];
     const opts = drives.map((d) => [d.id, `${d.id}${d.free_bytes != null ? " · " + t("admin.free", { size: bytesText(d.free_bytes) }) : ""}${d.writable ? "" : " · " + t("admin.readOnly")}`]);
@@ -664,6 +711,13 @@ const PAGES = {
   },
 };
 
+/**
+ * The box's clock needs the admin: it is before the clock floor (a box with no
+ * clock battery), or more than a day from this device's, past the day the
+ * box's certificates are dated back by (docs/box-certificates.md).
+ */
+const clockWrong = (c) => !c.ntp_synchronized && (!c.trusted || Math.abs(c.now_unix - Date.now() / 1000) > 86400);
+
 /** What the box measured about itself (contract §9), in plain words. */
 function measured(c) {
   if (!c) return h("p.muted", t("admin.cap.none"));
@@ -686,7 +740,8 @@ function measured(c) {
 // shelld's closed action list (privilege boundary §8), in plain words
 const ACTIONS = ["approve_name", "remove_name", "set_address_reservation", "remove_address_reservation", "set_uplink_sharing", "configure_ap",
   "start_backup", "review_backup", "restore_backup", "install_addon", "update_addon", "roll_back_addon", "remove_addon", "set_addon_running",
-  "install_pack", "remove_pack", "roll_back_pack", "restart_service", "mount_removable", "eject_removable"];
+  "install_pack", "remove_pack", "roll_back_pack", "restart_service", "mount_removable", "eject_removable",
+  "power_box", "set_clock"];
 
 function activityRows(entries) {
   const you = ctx.session.profile_id;

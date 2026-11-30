@@ -648,6 +648,29 @@ await step("admin", async () => {
   await page.waitForSelector(`${W} .row.item:has-text('CLASS USB'):has-text('Plugged in')`);
   check("and ejects it: safe to unplug", (await usb.textContent()).includes("Plugged in"));
 
+  // Power and time: the clock from this device, the time zone, restart asked twice
+  await page.locator(`${W} .side button`, { hasText: "Power and time" }).click();
+  await page.waitForSelector(`${W} .card2:has-text('Time zone')`);
+  const powText = await page.textContent(`${W} .saved`);
+  check("Power and time shows the box's clock, its time zone and where it keeps time from", powText.includes("On the box") && powText.includes("UTC") && powText.includes("will use the internet when it can reach it") && !powText.includes("clock is wrong"), powText.slice(0, 500));
+  await page.locator(`${W} button`, { hasText: "Use this device's time" }).click();
+  await page.waitForSelector(".toast:has-text('clock is set')", { timeout: 60000 });
+  const setTo = Number((fs.readFileSync(path.join(DIR, "sh/clock-set"), "utf8").trim().split("\n").pop() || "").replace("--set=@", ""));
+  check("the box's clock is set from the admin's device, as a job, with no password asked", Math.abs(setTo - Date.now() / 1000) < 120, String(setTo));
+  await page.locator(`${W} button`, { hasText: "Change time zone" }).click();
+  await page.selectOption(".formsheet select", "Africa/Nairobi");
+  await page.click(".formsheet button[type=submit]");
+  await page.waitForSelector(".toast:has-text('time zone is changed')", { timeout: 60000 });
+  await page.waitForSelector(`${W} .saved dd:text-is('Africa/Nairobi')`);
+  check("the time zone is picked from the box's own list", fs.readFileSync(path.join(DIR, "sh/timezone"), "utf8").trim() === "Africa/Nairobi");
+  await shot(page, "30-admin-power.png");
+  const askedPow = asked;
+  await page.locator(`${W} .card2 button`, { hasText: /^Restart$/ }).click();
+  await page.waitForSelector(".ask:has-text('Everyone using it loses the connection')");
+  await page.click(".ask button[type=submit]");
+  await confirmIfAsked(".toast:has-text('The box is restarting')");
+  check("restarting the box says what it does, asks for the password again, then restarts it", asked === askedPow + 1 && fs.readFileSync(path.join(DIR, "sh/power"), "utf8").trim() === "reboot");
+
   await page.locator(`${W} .side button`, { hasText: "Wi-Fi and network" }).click();
   await page.locator(`${W} .head button`, { hasText: "Change Wi-Fi" }).click();
   const sheet = page.locator(".formsheet");

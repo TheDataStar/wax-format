@@ -20,6 +20,8 @@ deltos-net = { path = "../deltos-net" }
 deltos-backup = { path = "../deltos-backup" }
 deltos-identity = { path = "../deltos-identity" }
 deltos-apps = { path = "../deltos-apps" }
+# The clock floor its certificates are dated from (set_clock refuses earlier).
+deltos-tls = { path = "../deltos-tls" }
 wax-core = { path = "../wax-core" }
 # Pure helpers only: CalVer and the retired-tier floors (contract §11).
 wax-builder = { path = "../wax-builder" }

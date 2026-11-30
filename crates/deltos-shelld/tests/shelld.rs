@@ -37,6 +37,7 @@ struct Box_ {
     key: minisign::KeyPair,
     units: Arc<FakeUnits>,
     mounter: Arc<FakeMounter>,
+    host: Arc<FakeHost>,
 }
 
 /// lsblk, mount and umount: the box's own disk, a FAT stick, an NTFS drive.
@@ -64,6 +65,42 @@ impl deltos_shelld::storage::Mounter for FakeMounter {
 }
 
 /// systemd, as far as these tests need it.
+/// timedatectl, date and systemctl's power verbs: a clock that records.
+#[derive(Default)]
+struct FakeHost {
+    calls: std::sync::Mutex<Vec<String>>,
+    ntp_synchronized: std::sync::atomic::AtomicBool,
+    /// set_time takes half a second (a job still running when power is asked)
+    slow: std::sync::atomic::AtomicBool,
+}
+impl deltos_shelld::power::Host for FakeHost {
+    fn clock(&self) -> Result<deltos_shelld::power::ClockState, String> {
+        Ok(deltos_shelld::power::ClockState {
+            time_zone: "UTC".into(),
+            ntp_synchronized: self.ntp_synchronized.load(std::sync::atomic::Ordering::SeqCst),
+            ntp_on: true,
+        })
+    }
+    fn zones(&self) -> Result<Vec<String>, String> {
+        Ok(vec!["Africa/Nairobi".into(), "Europe/Lisbon".into(), "UTC".into()])
+    }
+    fn set_time(&self, unix: i64) -> Result<(), String> {
+        if self.slow.load(std::sync::atomic::Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        self.calls.lock().unwrap().push(format!("set_time {unix}"));
+        Ok(())
+    }
+    fn set_zone(&self, zone: &str) -> Result<(), String> {
+        self.calls.lock().unwrap().push(format!("set_zone {zone}"));
+        Ok(())
+    }
+    fn power(&self, what: deltos_shelld::power::Power) -> Result<(), String> {
+        self.calls.lock().unwrap().push(format!("power {what:?}"));
+        Ok(())
+    }
+}
+
 #[derive(Default)]
 struct FakeUnits {
     restarted: std::sync::Mutex<Vec<String>>,
@@ -250,6 +287,7 @@ fn start_with(deltd_uids: Vec<u32>, trust: Option<bool>) -> Box_ {
     std::fs::copy(src, layout.programs.join("home.toml")).unwrap();
     let units = Arc::new(FakeUnits::default());
     let mounter = Arc::new(FakeMounter::default());
+    let host = Arc::new(FakeHost::default());
     std::fs::create_dir_all(root.join("drives")).unwrap();
     let cfg = Config {
         identityd: deltos_identity::Client::with_connections(&id_shelld, 2),
@@ -268,6 +306,7 @@ fn start_with(deltd_uids: Vec<u32>, trust: Option<bool>) -> Box_ {
         pack_folders: vec![],
         units: Arc::clone(&units) as Arc<dyn deltos_shelld::services::Units>,
         mounter: Arc::clone(&mounter) as Arc<dyn deltos_shelld::storage::Mounter>,
+        host: Arc::clone(&host) as Arc<dyn deltos_shelld::power::Host>,
         vitals_root: root.join("no-proc"),
     };
     let shell = Shell::new(cfg, Box::new(deltos_backup::restore::NoServices));
@@ -277,7 +316,7 @@ fn start_with(deltd_uids: Vec<u32>, trust: Option<bool>) -> Box_ {
 
     let id = deltos_identity::Client::with_connections(&id_deltd, 2);
     let admin = sign_in(&id, "admin", &admin_pw, true);
-    Box_ { shelld: Client::new(&sock), id, admin, admin_pw, key, dir, units, mounter }
+    Box_ { shelld: Client::new(&sock), id, admin, admin_pw, key, dir, units, mounter, host }
 }
 
 fn start() -> Box_ {
@@ -632,4 +671,55 @@ fn drives_open_read_only_by_kernel_name_and_only_in_the_formats_the_box_opens() 
     assert_eq!(b.mounter.calls.lock().unwrap().len(), 2);
     let log = std::fs::read_to_string(b.dir.path().join("actions.log")).unwrap();
     assert!(log.contains("mount_removable drive=sdb1 for_backup=false") && log.contains("eject_removable drive=sdb1"), "{log}");
+}
+
+#[test]
+fn the_clock_is_set_from_the_admins_device_and_power_asks_again_and_waits_for_jobs() {
+    use std::sync::atomic::Ordering;
+    let b = start();
+    let l = b.shelld.call(&json!({ "call": "list", "listing": "clock", "session": b.admin, "over_https": true })).unwrap();
+    assert_eq!((l["time_zone"].as_str(), l["ntp_on"].as_bool(), l["trusted"].as_bool()), (Some("UTC"), Some(true), Some(true)), "{l}");
+    assert_eq!(l["time_zones"].as_array().unwrap().len(), 3);
+    // the time, then deltos-tls looks at the certificates again
+    let t = deltos_shelld::power::CLOCK_FLOOR + 86_400 * 40;
+    let j = b.wait(&b.admin, &b.act(&b.admin, "set_clock", json!({ "unix_seconds": t, "time_zone": "Africa/Nairobi" })).unwrap());
+    assert_eq!(j["state"], "done", "{j}");
+    assert_eq!(j["result"]["certificates"], "checked");
+    assert_eq!(*b.host.calls.lock().unwrap(), vec![format!("set_time {t}"), "set_zone Africa/Nairobi".to_string()]);
+    assert_eq!(b.units.restarted.lock().unwrap().last().map(String::as_str), Some("deltos-tls.service"));
+    // 1970 (a box with no clock battery), a zone not on the list, a shape that is not a zone
+    assert_eq!(code(b.act(&b.admin, "set_clock", json!({ "unix_seconds": 0 }))), "invalid_request");
+    assert_eq!(code(b.act(&b.admin, "set_clock", json!({}))), "invalid_request");
+    assert_eq!(code(b.act(&b.admin, "set_clock", json!({ "time_zone": "UTC; reboot" }))), "invalid_request");
+    let j = b.wait(&b.admin, &b.act(&b.admin, "set_clock", json!({ "time_zone": "Mars/Olympus" })).unwrap());
+    assert!(j["error"].to_string().contains("not on this box's list"), "{j}");
+    // a box keeping time from the internet keeps it: only the zone moves
+    b.host.ntp_synchronized.store(true, Ordering::SeqCst);
+    let j = b.wait(&b.admin, &b.act(&b.admin, "set_clock", json!({ "unix_seconds": t })).unwrap());
+    assert!(j["error"].to_string().contains("from the internet"), "{j}");
+    let j = b.wait(&b.admin, &b.act(&b.admin, "set_clock", json!({ "time_zone": "Europe/Lisbon" })).unwrap());
+    assert_eq!(j["state"], "done", "{j}");
+    b.host.ntp_synchronized.store(false, Ordering::SeqCst);
+    // power: the password again, a ticket for restart is not one for shut down
+    assert_eq!(code(b.act(&b.admin, "power_box", json!({ "what": "restart" }))), "confirmation_required");
+    let d = b.shelld.call(&json!({ "call": "describe", "action": "power_box", "args": { "what": "restart" } })).unwrap();
+    let wrong = b.ticket(&b.admin, &b.admin_pw, "power_box", d["args_digest"].as_str().unwrap());
+    let e = b
+        .shelld
+        .call(&json!({ "call": "act", "action": "power_box", "args": { "what": "shut_down" }, "session": b.admin, "over_https": true, "ticket": wrong }))
+        .unwrap_err();
+    assert_eq!(e["code"], "confirmation_required");
+    assert_eq!(code(b.act(&b.admin, "power_box", json!({ "what": "reboot_now" }))), "invalid_request");
+    // never while a job runs
+    b.host.slow.store(true, Ordering::SeqCst);
+    let job = b.act(&b.admin, "set_clock", json!({ "unix_seconds": t })).unwrap();
+    let e = b.act_confirmed(&b.admin, &b.admin_pw, "power_box", json!({ "what": "restart" })).unwrap_err();
+    assert_eq!(e["code"], "busy", "{e}");
+    assert!(e["detail"].as_str().unwrap().contains("set_clock"), "{e}");
+    b.wait(&b.admin, &job);
+    let r = b.act_confirmed(&b.admin, &b.admin_pw, "power_box", json!({ "what": "restart" })).unwrap();
+    assert_eq!(r["what"], "restart");
+    assert_eq!(b.host.calls.lock().unwrap().last().unwrap(), "power Restart");
+    let log = b.log();
+    assert!(log.contains("power_box what=restart") && log.contains("busy"), "{log}");
 }

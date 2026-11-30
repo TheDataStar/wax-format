@@ -98,6 +98,12 @@ fn route(method: &Method, segs: &[&str]) -> Option<Result<Route, &'static str>> 
         (["drives", _, "mount"], _) => return Some(Err("POST")),
         (["drives", id, "eject"], "POST") => Act("eject_removable", vec![("drive", s(id))]),
         (["drives", _, "eject"], _) => return Some(Err("POST")),
+        // power and time (docs/shelld.md §3.4)
+        (["clock"], "GET") => List("clock", "admin.console"),
+        (["clock"], "POST") => Act("set_clock", vec![]),
+        (["clock"], _) => return Some(Err("GET, POST")),
+        (["power"], "POST") => Act("power_box", vec![]),
+        (["power"], _) => return Some(Err("POST")),
         (["backups"], "POST") => Act("start_backup", vec![]),
         (["backups"], _) => return Some(Err("POST")),
         (["backups", id, "review"], "POST") => Act("review_backup", vec![("backup_id", s(id))]),
@@ -191,6 +197,7 @@ pub(crate) fn problem_of(e: CallError) -> Problem {
         "does_not_fit" => (StatusCode::CONFLICT, "does_not_fit", "This does not fit on this box."),
         "edition_mismatch" => (StatusCode::CONFLICT, "edition_mismatch", "This update does not build on the edition installed."),
         "edition_older" => (StatusCode::CONFLICT, "edition_older", "This is an older edition than the box has had."),
+        "busy" => (StatusCode::CONFLICT, "busy", "The box is busy. Wait for it to finish first."),
         "not_enough_resources" => {
             (StatusCode::SERVICE_UNAVAILABLE, "not_enough_resources", "This box does not have what this needs.")
         }

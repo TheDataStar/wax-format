@@ -249,6 +249,8 @@ These endpoints never act themselves. They check, then hand the job to `deltos-s
 | `POST /packs/{uuid}/rollback` | `roll_back_pack` (SPEC §7.5) | `content.install` |
 | `GET /drives` and `GET /drives/{id}/files` | listing; hands out the ids actions take | `content.install` |
 | `POST /drives/{id}/mount` and `POST /drives/{id}/eject` | `mount_removable` / `eject_removable`: `{id}` is the drive's kernel name from `GET /storage`; the mount body may carry `{"for_backup": true}` to open it writable (`docs/shelld.md` §3.3, built 2026-11-30) | `content.install`; `backup.manage` to open for a backup |
+| `GET /clock` and `POST /clock` | listing: the box's time, time zone, whether NTP is on and synchronised, whether the time is past the clock floor, and the box's time zones; `POST` is `set_clock` `{"unix_seconds"?, "time_zone"?}`, a job (`docs/shelld.md` §3.4, added 2026-11-30) | `admin.console` |
+| `POST /power` | `power_box` `{"what": "restart" \| "shut_down"}`, re-confirmed; `409 busy` while a job runs (added 2026-11-30) | `admin.console` |
 | `GET /storage` | listing: the box's own space (free, packs, packs' data, add-ons) and every removable drive with its format and whether it is open (added 2026-11-30) | `admin.console` |
 | `POST /conversions` | `convert_zim_from_drive` (decided 2026-11-15) | `content.install` |
 | `GET /network/scan` | listing | `network.configure` |
@@ -312,6 +314,7 @@ Every error has the same JSON shape and a code from one closed list, so the WebO
 | `item_not_found` | 404 | No bookmark, highlight or list of yours with that id; another person's id answers the same (added 2026-11-27, §6.5) |
 | `pack_damaged` | 500 | A hash check failed; a health event is raised |
 | `app_not_found` | 404 | No installed add-on with that id, or no bundle at that source id (added 2026-11-23, `docs/shelld.md`) |
+| `busy` | 409 | The box is doing something that must finish first; `detail` names it (added 2026-11-30: `power_box` while a job runs, `docs/shelld.md` §3.4) |
 | `does_not_fit` | 409 | The fit check refused the add-on; `detail` lists each reason (added 2026-11-23, `docs/base-addons-admin.md` §6) |
 | `edition_older` | 409 | An older edition of a pack than this box has already had; refused as a rollback, the job ends `failed_rollback` (added 2026-11-23, Track A §6, `docs/shelld.md` §7.4) |
 | `admin_unavailable` | 503 | `deltos-shelld` cannot be reached, so nothing about the box can be changed right now (added 2026-11-27, §6.8) |
