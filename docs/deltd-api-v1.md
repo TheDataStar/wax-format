@@ -173,6 +173,7 @@ These are `identityd`'s: `deltd` forwards them to `identityd` over its local soc
 |---|---|---|
 | `GET /packs/{uuid}/outline?path=` | The page's sections, for the contents list and for anchoring notes (needs the chunks table, ask F3) | Signed in |
 | `GET /packs/{uuid}/reader?path=` | The page's readable text and images without layout, for reader mode and large text | Signed in |
+| `GET /packs/{uuid}/image?path=` | One of the page's pictures for reader mode, on the WebOS's own origin (added 2026-11-29): `image/*` entries only, the pack's visibility as for the page, `default-src 'none'` with `sandbox` so an SVG runs nothing, `ETag`, `private, no-cache`. The pack zone's `Cross-Origin-Resource-Policy: same-origin` (§4.2) stays as it is. | Signed in |
 | `GET /packs/{uuid}/speech?path=` | Sentences with audio from the box's text-to-speech, so the WebOS can highlight each sentence as it plays | Signed in, when the box's measured resources allow it |
 | `POST /progress-events` | The WebOS reports `pack_opened` and `pack_closed`, and relays `unit_completed` and `quiz_scored` from a pack frame (§8.2) | Signed in, not Guest |
 

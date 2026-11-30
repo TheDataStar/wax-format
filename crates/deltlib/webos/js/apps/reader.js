@@ -182,9 +182,9 @@ export async function mount(win, arg) {
       if (s.heading && !(s.level === 1 && s.heading === r.title)) sec.append(h("h" + Math.min(6, Math.max(2, s.level || 2)), s.heading));
       const mine = marks.filter((m) => m.passage == null || m.passage === s.ordinal);
       for (const p of s.paragraphs || []) sec.append(paragraph(p, mine));
-      // Pictures cannot be shown here yet: the pack zone forbids loading its
-      // files from another site (API §4.2), which this page is (docs/webos.md §7).
-      for (const img of s.images || []) sec.append(h("figure.noimg", icon("page"), h("figcaption", img.alt ? t("reader.picture", { alt: img.alt }) : t("reader.pictureNoAlt"))));
+      // Pictures come through the API on this origin (the pack zone keeps
+      // its files to itself, API §4.2); one that cannot load shows its words.
+      for (const img of s.images || []) sec.append(picture(r.pack, img));
       art.append(sec);
     }
     const lost = marks.filter((m) => m.needs_attention);
@@ -195,6 +195,16 @@ export async function mount(win, arg) {
 
   // A paragraph with this person's highlights in it marked. A highlight that
   // spans paragraphs is not marked here; it is still listed in Saved.
+  function picture(pack, img) {
+    const words = img.alt ? t("reader.picture", { alt: img.alt }) : t("reader.pictureNoAlt");
+    const fig = h("figure.readimg");
+    const pic = h("img", { src: `/api/v1/packs/${encodeURIComponent(pack)}/image?path=${encodeURIComponent(img.path)}`, alt: img.alt || "", loading: "lazy", decoding: "async",
+      onerror: () => { fig.className = "noimg"; fill(fig, icon("page"), h("figcaption", words)); } });
+    fig.append(pic);
+    if (img.alt) fig.append(h("figcaption", img.alt));
+    return fig;
+  }
+
   function paragraph(text, marks) {
     const found = [];
     for (const m of marks) {

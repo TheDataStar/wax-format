@@ -490,3 +490,8 @@ select.field { appearance: auto; }
   .table .tr { grid-template-columns: 1fr 1fr; }
   .table .tr.th { display: none; }
 }
+
+/* ---------- stage 7: pictures in reader view ---------- */
+.readimg { margin: 0 0 18px; display: grid; gap: 6px; justify-items: center; }
+.readimg img { max-width: 100%; height: auto; border-radius: var(--r-md); background: #fff; }
+.readimg figcaption { color: var(--ink-2); font: 13px/1.4 var(--ui); text-align: center; max-width: 60ch; }

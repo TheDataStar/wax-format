@@ -412,6 +412,22 @@ async fn outline_and_reader_come_from_the_pages_sections() {
     assert_eq!(r["sections"][2]["images"], json!([{"path": "img/a.png", "alt": "A picture"}]));
     assert_eq!(r["languages"], json!(["en"]));
 
+    // the page's pictures come through the API, on the WebOS's own origin
+    let r = b.raw("GET", &format!("/api/v1/packs/{ID}/image?path=img/a.png"), Some("alice"), None, None, None).await;
+    assert_eq!(r.status(), StatusCode::OK);
+    assert_eq!(r.headers()["content-type"], "image/png");
+    assert!(r.headers()["content-security-policy"].to_str().unwrap().contains("sandbox"), "an SVG opened on its own runs nothing");
+    assert_eq!(r.headers()["x-content-type-options"], "nosniff");
+    let tag = r.headers()["etag"].to_str().unwrap().to_string();
+    assert_eq!(body(r).await, vec![7u8; 64]);
+    let again = Request::builder().uri(format!("/api/v1/packs/{ID}/image?path=img/a.png")).header("host", WEBOS)
+        .header("cookie", "delt_session=alice").header("if-none-match", tag).body(Body::empty()).unwrap();
+    assert_eq!(b.app.clone().oneshot(again).await.unwrap().status(), StatusCode::NOT_MODIFIED);
+    let (st, v) = b.get(&format!("/api/v1/packs/{ID}/image?path=Hydrogen.html"), "alice").await;
+    assert_eq!((st, v["code"].as_str()), (StatusCode::BAD_REQUEST, Some("invalid_request")), "pictures only");
+    let r = b.raw("GET", &format!("/api/v1/packs/{ID}/image?path=img/a.png"), None, None, None, None).await;
+    assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
+
     let (st, v) = b.get(&format!("/api/v1/packs/{ID}/reader?path=img/a.png"), "alice").await;
     assert_eq!((st, v["code"].as_str()), (StatusCode::BAD_REQUEST, Some("invalid_request")));
     let (st, v) = b.get(&format!("/api/v1/packs/{ID}/outline"), "alice").await;

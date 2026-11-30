@@ -221,6 +221,16 @@ await step("laptop", async () => {
   await page.click(`${W} [aria-label="Reader view: plain text, highlights and notes"]`);
   await page.waitForSelector(`${W} .readtext h1:has-text('The Amazon')`);
   check("reader view draws the page's text from the box", (await page.locator(`${W} .readtext p:has-text('more water')`).count()) === 1);
+  await page.waitForFunction((w) => [...document.querySelectorAll(`${w} .readimg img`)].filter((i) => i.complete && i.naturalWidth > 0).length === 2, W, { timeout: 8000 });
+  check("reader view shows the page's pictures, served by the box on its own address", (await page.locator(`${W} .noimg`).count()) === 0);
+  const imgSrc = await page.locator(`${W} .readimg img[alt^='A map']`).getAttribute("src");
+  const probe = await ctx.newPage();
+  await probe.goto(new URL(imgSrc, HOME).href);
+  await probe.waitForTimeout(500);
+  check("a pack's SVG opened on its own runs no script on the WebOS's address", (await probe.title()) !== "ran");
+  const notPic = await page.evaluate(async (src) => (await fetch(src.replace(/path=[^&]*/, "path=amazon.html"))).status, imgSrc);
+  check("the picture route refuses anything that is not a picture", notPic === 400, notPic);
+  await probe.close();
   // select a few words the way a person would, then press Highlight
   await page.locator(`${W} .readtext p:has-text('more water')`).evaluate((p) => {
     const tn = p.firstChild, s = tn.textContent.indexOf("more water"), r = document.createRange();

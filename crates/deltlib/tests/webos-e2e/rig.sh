@@ -41,7 +41,7 @@ rm -rf "$DIR"/deltd "$DIR"/id "$DIR"/admin-password "$DIR"/state.json "$DIR"/sh 
 python3 -I "$HERE/make-sources.py" "$DIR/src"
 build() { # name folder lang version uuid [guest]
   local out="$DIR/packs/$1.wax"
-  [ -f "$out" ] && return 0
+  rm -f "$out"  # always from the current sources (they take a second)
   local recipe=()
   if [ "${6:-}" = guest ]; then printf '[pack]\nguest_accessible = true\n' > "$DIR/src/$1.toml"; recipe=(--recipe "$DIR/src/$1.toml"); fi
   "$BIN/wss" convert "$DIR/src/$2" -o "$out" "${recipe[@]}" --category reference --min-ram-bytes 67108864 \
