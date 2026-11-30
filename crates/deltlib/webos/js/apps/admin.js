@@ -170,6 +170,15 @@ const PAGES = {
         h("div.open", appIcon(byId.reader, { label: initials(p.name), colour: packColour(p.archive_uuid) }),
           h("div.tx", h("b", p.name), h("small", [p.version, (p.languages || []).map(languageName).join(", "), p.size_bytes != null ? bytesText(p.size_bytes) : null, p.guest_accessible ? t("admin.guestsSee") : null].filter(Boolean).join(" · ")))),
         h("div.acts",
+          // the admin's choice over the pack's own; going back to the pack's
+          // own choice clears it, so a later edition's manifest counts again
+          btn(t(p.guest_accessible ? "admin.guest.close" : "admin.guest.open"), "people", async () => {
+            const want = !p.guest_accessible;
+            try {
+              await change("PUT", `/packs/${enc(p.archive_uuid)}/guest-access`, { guest_accessible: want === !!p.guest_by_author ? null : want });
+              toast(t(want ? "admin.guest.opened" : "admin.guest.closed", { name: p.name })); redraw();
+            } catch (e) { failed(e); }
+          }),
           mine?.can_roll_back ? btn(t("admin.rollBack"), "back", async () => {
             if (!(await ask({ title: t("admin.rollBack.ask", { name: p.name }), more: t("admin.rollBack.more"), ok: t("admin.rollBack") }))) return;
             try { await change("POST", `/packs/${enc(p.archive_uuid)}/rollback`, {}, { working: t("admin.working.job") }); toast(t("admin.rolledBack", { name: p.name })); redraw(); } catch (e) { failed(e); }
@@ -231,7 +240,17 @@ const PAGES = {
   },
 
   async people({ redraw }) {
-    const all = (await get("/profiles")).items || [];
+    const [list, guest] = await Promise.all([get("/profiles"), get("/guest-access")]);
+    const all = list.items || [];
+    const guestCard = card(t("admin.guest"),
+      h("p.muted", t(guest.allowed ? "admin.guest.on" : "admin.guest.off")),
+      h("div", btn(t(guest.allowed ? "admin.guest.stop" : "admin.guest.allow"), "user", async () => {
+        if (guest.allowed && !(await ask({ title: t("admin.guest.stop.ask"), more: t("admin.guest.stop.more"), ok: t("admin.guest.stop"), danger: true }))) return;
+        try {
+          await change("PUT", "/guest-access", { allowed: !guest.allowed });
+          toast(t(guest.allowed ? "admin.guest.stopped" : "admin.guest.allowed")); redraw();
+        } catch (e) { failed(e); }
+      }, guest.allowed ? "" : ".primary")));
     const roleText = (m) => (m.roles || []).map((g) => t("admin.role." + (ROLES.includes(g.role) ? g.role : "other"), { role: g.role, scope: g.scope || "" }) + (g.scope ? " · " + g.scope : "")).join(", ");
     const add = btn(t("admin.people.add"), "plus", async () => {
       const v = await form({ title: t("admin.people.add"), more: t("admin.people.add.more"), ok: t("admin.people.add.ok"),
@@ -321,6 +340,7 @@ const PAGES = {
     return [
       head(t("admin.people"), add),
       h("p.muted", t("admin.people.more", { n: all.length })),
+      guestCard,
       keys.map((k) => card(k ? t("class.name", { c: k }) : t("admin.people.noClass"), h("div.rows", groups.get(k).map(row)))),
     ];
   },

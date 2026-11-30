@@ -323,6 +323,46 @@ fn job_not_found() -> Problem {
     Problem::new(StatusCode::NOT_FOUND, "job_not_found", "No such job.")
 }
 
+impl Api {
+    /// `PUT /packs/{uuid}/guest-access`: the admin's choice whether Guest may
+    /// read a pack, over its manifest's `guest_accessible` (contract §11:
+    /// the override lives in the on-device catalog, deltd's own). Curating
+    /// what the box offers is `content.install`, over HTTPS.
+    pub(crate) async fn pack_guest(&self, method: &Method, id: &str, headers: &HeaderMap, body: &[u8], conn: &ConnInfo) -> Result<Response<Body>, Problem> {
+        if *method != Method::PUT {
+            return Err(Problem::new(StatusCode::METHOD_NOT_ALLOWED, "invalid_request", "Method not allowed."));
+        }
+        let token = session_token(headers).ok_or_else(not_signed_in)?;
+        let session = self.ident.session_by_token(&token).ok_or_else(not_signed_in)?;
+        write_allowed(headers, conn, &self.webos_host, Some(&session))?;
+        if !conn.https || !session.secure {
+            return Err(secure_required());
+        }
+        if !holds(&session, "content.install") {
+            return Err(denied());
+        }
+        let allowed = match body_json(headers, body)?.get("guest_accessible") {
+            Some(Value::Bool(b)) => Some(*b),
+            Some(Value::Null) => None,
+            _ => return Err(invalid("guest_accessible is true, false, or null for the pack's own choice")),
+        };
+        let lib = Arc::clone(&self.lib);
+        let (uuid, found) = (id.to_string(), id.to_string());
+        let done = tokio::task::spawn_blocking(move || lib.set_guest_override(&uuid, allowed))
+            .await
+            .map_err(|_| Problem::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Something went wrong."))?
+            .map_err(|e| Problem::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Something went wrong.").detail(e.to_string()))?;
+        if !done {
+            return Err(Problem::new(StatusCode::NOT_FOUND, "pack_not_found", "No such pack on this box.").detail(found));
+        }
+        let snap = self.lib.snapshot();
+        let p = &snap.by_uuid[id];
+        let v = json!({ "archive_uuid": id, "guest_accessible": p.guest_accessible(),
+                        "guest_by_author": p.guest_by_author(), "guest_override": p.guest_override() });
+        Ok(private_json(StatusCode::OK, &v, conn, vec![]))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

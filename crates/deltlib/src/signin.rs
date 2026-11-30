@@ -237,6 +237,7 @@ impl Api {
                 | ["profiles", _, "password"]
                 | ["roles"]
                 | ["roles", _]
+                | ["guest-access"]
                 | ["classes", _, "members"]
                 | ["classes", _, "members", _, "sign-in-card"]
                 | ["classes", _, "members", _, "devices"]
@@ -385,6 +386,19 @@ impl Api {
                 }
                 self.exports.forget(pid);
                 Ok(ok(json!({ "removed": true })))
+            }
+            (Method::GET | Method::HEAD, ["guest-access"]) => {
+                let v = self.forward(json!({ "call": "guest_access", "ctx": ctx, "token": need_token()? }))?;
+                Ok(ok(json!({ "allowed": v })))
+            }
+            (Method::PUT, ["guest-access"]) => {
+                write_allowed(headers, conn, &self.webos_host, session.as_ref())?;
+                let b = body_json(headers, body)?;
+                let allow = b.get("allowed").and_then(Value::as_bool).ok_or_else(|| invalid("allowed is true or false"))?;
+                let v = self
+                    .forward_blocking(json!({ "call": "set_guest_access", "ctx": ctx, "token": need_token()?, "allow": allow }))
+                    .await?;
+                Ok(ok(json!({ "allowed": v })))
             }
             (Method::GET | Method::HEAD, ["roles"]) => {
                 let token = need_token()?;

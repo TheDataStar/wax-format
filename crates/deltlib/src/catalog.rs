@@ -21,7 +21,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use crate::hostname::MAX_PACK_INDEX;
 
 /// Schema version of this table, in `PRAGMA user_version`.
-pub const CATALOG_SCHEMA_VERSION: i64 = 1;
+pub const CATALOG_SCHEMA_VERSION: i64 = 2;
 
 #[derive(Debug, thiserror::Error)]
 pub enum CatalogError {
@@ -63,6 +63,13 @@ impl Catalog {
                  pack_index      INTEGER PRIMARY KEY CHECK (pack_index BETWEEN 0 AND 511),
                  last_generation INTEGER NOT NULL CHECK (last_generation >= 1),
                  archive_uuid    TEXT UNIQUE          -- NULL while the index is free
+             );
+             -- 2 (2026-11-30): the admin's choice whether Guest may read a
+             -- pack, over its manifest's guest_accessible (contract §11);
+             -- kept by pack id, so a reinstalled pack keeps it
+             CREATE TABLE IF NOT EXISTS guest_overrides (
+                 archive_uuid TEXT PRIMARY KEY,
+                 allowed      INTEGER NOT NULL CHECK (allowed IN (0, 1))
              );",
         )?;
         conn.execute_batch(&format!("PRAGMA user_version = {CATALOG_SCHEMA_VERSION};"))?;
@@ -134,6 +141,29 @@ impl Catalog {
             "UPDATE pack_slots SET archive_uuid = NULL WHERE archive_uuid = ?1",
             [archive_uuid],
         )?;
+        Ok(())
+    }
+
+    /// The admin's Guest choice for a pack, if they made one.
+    pub fn guest_override(&self, archive_uuid: &str) -> Result<Option<bool>, CatalogError> {
+        Ok(self
+            .conn
+            .query_row("SELECT allowed FROM guest_overrides WHERE archive_uuid = ?1", [archive_uuid], |r| {
+                r.get::<_, i64>(0)
+            })
+            .optional()?
+            .map(|v| v == 1))
+    }
+
+    /// Set (`Some`) or clear (`None`, back to the manifest) the Guest choice.
+    pub fn set_guest_override(&mut self, archive_uuid: &str, allowed: Option<bool>) -> Result<(), CatalogError> {
+        match allowed {
+            Some(a) => self.conn.execute(
+                "INSERT OR REPLACE INTO guest_overrides VALUES (?1, ?2)",
+                params![archive_uuid, a as i64],
+            )?,
+            None => self.conn.execute("DELETE FROM guest_overrides WHERE archive_uuid = ?1", [archive_uuid])?,
+        };
         Ok(())
     }
 

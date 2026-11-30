@@ -674,3 +674,34 @@ fn removing_a_person_asks_the_password_and_takes_everything_of_theirs() {
     let m = b.reg.update_profile(&https(), &a, &tid, &ch).unwrap();
     assert_eq!((m.display_name.as_str(), m.class_or_group), ("Mrs Okafor", None));
 }
+
+#[test]
+fn guest_access_is_off_by_default_and_the_admin_turns_it_on_and_off() {
+    let b = Box_::new();
+    let a = b.admin();
+    assert!(!b.reg.guest_access(&https(), &a).unwrap());
+    assert!(b.reg.tap_list(&kiosk()).unwrap().iter().all(|e| !e.guest), "no Guest tile while off");
+    assert!(b.reg.set_guest_access(&https(), &a, true).unwrap());
+    let g = b.reg.tap_list(&kiosk()).unwrap().into_iter().find(|e| e.guest).expect("the Guest tile");
+    let s = b.reg.sign_in_tap(&kiosk(), &g.profile_id).unwrap();
+    assert!(s.session.guest);
+    // a Guest card for walk-in visitors' own phones
+    let card = b.reg.issue_card(&https(), &a, &g.profile_id, None).unwrap();
+    let code = card.code.clone();
+    let phone = b.reg.sign_in_card(&http(), &code).unwrap();
+    // turning it off ends Guest at once, everywhere
+    assert!(!b.reg.set_guest_access(&https(), &a, false).unwrap());
+    assert!(b.reg.session(&s.session_token).unwrap().is_none());
+    assert!(b.reg.session(&phone.session_token).unwrap().is_none());
+    assert_eq!(b.reg.sign_in_tap(&kiosk(), &g.profile_id).unwrap_err(), Error::SignInFailed);
+    assert_eq!(b.reg.sign_in_card(&http(), &code).unwrap_err(), Error::SignInFailed);
+    assert!(b.reg.tap_list(&kiosk()).unwrap().iter().all(|e| !e.guest));
+    // on again: the same one Guest, not a second
+    b.reg.set_guest_access(&https(), &a, true).unwrap();
+    let again = b.reg.tap_list(&kiosk()).unwrap().into_iter().find(|e| e.guest).unwrap();
+    assert_eq!(again.profile_id, g.profile_id);
+    // only an admin, only over HTTPS
+    assert_eq!(b.reg.guest_access(&http(), &a).unwrap_err(), Error::SecureRequired);
+    let t = b.teacher("Okafor", "5a");
+    assert_eq!(b.reg.set_guest_access(&https(), &t, true).unwrap_err(), Error::PermissionDenied);
+}

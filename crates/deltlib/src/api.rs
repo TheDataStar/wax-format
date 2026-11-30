@@ -242,6 +242,8 @@ fn pack_summary(p: &Pack) -> Value {
         "category": p.manifest.get("category"),
         "languages": p.languages(),
         "guest_accessible": p.guest_accessible(),
+        "guest_by_author": p.guest_by_author(),
+        "guest_override": p.guest_override(),
         "live_entry_count": p.live_entry_count,
         "search": search_status(p),
     })
@@ -310,6 +312,9 @@ impl Api {
             if let Some(r) = self.classes(method, &segs, headers, body, conn).await {
                 return r;
             }
+            if let ["packs", id, "guest-access"] = segs.as_slice() {
+                return self.pack_guest(method, id, headers, body, conn).await.unwrap_or_else(Problem::response);
+            }
         }
         if method != Method::GET && method != Method::HEAD {
             let mut r = Problem::new(StatusCode::METHOD_NOT_ALLOWED, "invalid_request", "Method not allowed.").response();
@@ -340,10 +345,12 @@ impl Api {
         match result {
             Ok(v) => {
                 // Exact caching (rule 10): the tag covers the packs' states, the
-                // request, and whether the caller is Guest.
+                // request, whether the caller is Guest, and the admin's Guest
+                // choices (they change what Guest sees without a new edition).
                 let mut h = Sha256::new();
                 for p in snap.by_uuid.values() {
                     h.update(p.state_token.as_bytes());
+                    h.update([p.guest_override().map_or(0, |g| 1 + g as u8)]);
                 }
                 h.update(path.as_bytes());
                 h.update(query.unwrap_or("").as_bytes());

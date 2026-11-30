@@ -60,6 +60,7 @@ The Classroom app shows for anyone in a class (the session's `class_or_group`) o
 | Packs | Every pack on the box, with remove and (when an earlier edition is kept) go back; packs found on a plugged-in drive, with install for signed ones and "Cannot install" for unsigned ones. |
 | Add-ons | Installed add-ons (start, stop, go back, remove keeping or dropping their data) and bundles found on a drive. Empty until an add-on key exists and G1 can start add-ons. |
 | Roles | Every role, what it may do in plain words and how many people have it; make a role from the box's permissions, change any but Admin, delete one no one has (stage 8). |
+| Guest access | In People: "Allow Guest access" (off on a new box) and stop it, which signs Guest out everywhere; in Packs: "Let guests read" or "Hide from guests" on each pack, the admin's choice over the pack's own (stage 9). |
 | Wi-Fi and network | Change the hotspot (name, password, country, channel; asks for the password again), devices connected now with name-it and keep-this-address, names on the network, and sharing an uplink. |
 | Backups | Drives, "Back up now" (drive, passphrase typed twice, 10 characters minimum), and restore as two steps: open the backup and review what it would bring back (people, admins, packs to reinstall, Wi-Fi, whether the certificate is the same), then restore. |
 | Activity | Every change from shelld's action log, in plain words, who made it and how it went. |
@@ -181,3 +182,4 @@ The QR check needs a QR reader: Python with `zxing-cpp` and `Pillow`, named by `
 6. **What the WebOS found** (built 2026-11-29): People, pack installs without an id, backups listed on a drive.
 7. **Pictures in reader view** (built 2026-11-29).
 8. **The role editor** (built 2026-11-29): roles made, changed and deleted; people changed and removed (API §6.1, `identityd.md` §5.2).
+9. **Guest access** (built 2026-11-30): "Allow Guest access" (`identityd.md` §5.3) and the admin's per-pack Guest choice in deltd's catalog (contract §11). Printing a Guest card from the WebOS is not built: the card route is per class and Guest has none (the register allows an admin to issue one).
