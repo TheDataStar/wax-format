@@ -48,13 +48,15 @@ pub struct Api {
     pub shell: Option<Arc<dyn crate::admin::Shell>>,
     /// Export jobs and their files (deltd API §6.7), shared across requests.
     pub exports: Arc<crate::export::Exports>,
+    /// Other boxes (docs/fleet.md). `None`: this server pairs with none.
+    pub fleet: Option<Arc<crate::fleet::Fleet>>,
 }
 
 /// What the box measured about itself (contract §9), for `GET /status`
 /// (API §6.8, "two more endpoints"): the profile, architecture, RAM, storage and GPU for anyone
 /// signed in; the whole record for `benchmark.view`. `null` until the box
 /// has measured itself (`docs/box-capability.md`); never guessed.
-fn capability_view(path: &std::path::Path, full: bool) -> Value {
+pub(crate) fn capability_view(path: &std::path::Path, full: bool) -> Value {
     const SUMMARY: [&str; 5] = ["profile", "arch", "ram_bytes", "storage_bytes", "gpu"];
     let Some(Value::Object(rec)) = std::fs::read(path).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else {
         return Value::Null;
@@ -66,6 +68,7 @@ fn capability_view(path: &std::path::Path, full: bool) -> Value {
 }
 
 /// An error in the RFC 9457 shape with a code from API §7's closed list.
+#[derive(Debug)]
 pub struct Problem {
     status: StatusCode,
     code: &'static str,
@@ -306,6 +309,10 @@ impl Api {
         {
             let segs: Vec<&str> = rest.split('/').collect();
             let q = query_map(query);
+            // before anything that needs a session: two of these are box to box
+            if let Some(r) = self.fleet(method, &segs, headers, body, conn).await {
+                return r;
+            }
             if let Some(r) = self.people(method, &segs, &q, headers, body, conn).await {
                 return r;
             }

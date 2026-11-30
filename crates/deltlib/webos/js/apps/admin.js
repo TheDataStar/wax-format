@@ -4,8 +4,9 @@
 // job; a change that asks for the password again asks here, once, and the
 // password goes to the box only inside that one request.
 //
-// Only sections the box can carry out today are shown. The home screen and
-// other boxes wait on their shelld actions (docs/webos.md §7).
+// Only sections the box can carry out today are shown. The home screen waits
+// on its shelld action (docs/webos.md §7). Other boxes is deltd's own
+// (docs/fleet.md): pairing changes nothing about the box's system.
 import { h, fill, initials } from "../dom.js";
 import { icon } from "../icons.js";
 import { t, agoText, bytesText, dateText, languageName } from "../i18n.js";
@@ -27,6 +28,7 @@ const SECTIONS = [
   { id: "services", icon: "sliders", needs: "admin.console", group: "box" },
   { id: "storage", icon: "box", needs: "admin.console", group: "box" },
   { id: "power", icon: "power", needs: "admin.console", group: "box" },
+  { id: "boxes", icon: "boxes", needs: "fleet.manage", group: "box" },
   { id: "backups", icon: "shield", needs: "backup.manage", group: "care" },
   { id: "updates", icon: "download", needs: "system.update", group: "care" },
   { id: "activity", icon: "clock", needs: "admin.console", group: "care" },
@@ -588,6 +590,84 @@ const PAGES = {
       card(t("admin.pow.power"),
         h("p.muted", t("admin.pow.power.more")),
         h("div.acts", btn(t("admin.pow.restart"), "reload", power("restart")), btn(t("admin.pow.shut_down"), "power", power("shut_down"), ".danger"))),
+    ];
+  },
+
+  // other boxes on the same network: pair with the code one shows, then see how each is
+  async boxes({ redraw }) {
+    const r = await get("/fleet");
+    const me = r.box || {};
+    const sees = (r.peers || []).filter((p) => p.direction === "sees");
+    const seenBy = (r.peers || []).filter((p) => p.direction === "seen_by");
+    const rename = async () => {
+      const v = await form({ title: t("admin.fleet.rename"), ok: t("save"),
+        fields: [{ key: "name", label: t("admin.fleet.name"), value: me.name, help: t("admin.fleet.name.help") }],
+        check: (x) => (!x.name.trim() ? t("admin.fleet.name.none") : x.name.trim().length > 60 ? t("admin.fleet.name.long") : "") });
+      if (!v) return;
+      try { await change("PUT", "/fleet/name", { name: v.name.trim() }); redraw(); } catch (e) { failed(e); }
+    };
+    const makeCode = async () => { try { await change("POST", "/fleet/pairing-code"); redraw(); } catch (e) { failed(e); } };
+    const stopCode = async () => { try { await change("DELETE", "/fleet/pairing-code"); redraw(); } catch (e) { failed(e); } };
+    const pair = async () => {
+      const v = await form({ title: t("admin.fleet.pair"), more: t("admin.fleet.pair.more"), ok: t("admin.fleet.pair.ok"),
+        fields: [{ key: "address", label: t("admin.fleet.address"), placeholder: "192.168.4.2", help: t("admin.fleet.address.help") },
+          { key: "code", label: t("admin.fleet.code"), placeholder: "123456", inputmode: "numeric", autocomplete: "one-time-code" }],
+        check: (x) => (!x.address.trim() ? t("admin.fleet.address.none") : !/^\d{6}$/.test(x.code.trim()) ? t("admin.fleet.code.bad") : "") });
+      if (!v) return;
+      try {
+        const p = await change("POST", "/fleet/peers", { address: v.address.trim(), code: v.code.trim() }, { working: t("admin.fleet.pairing") });
+        if (p == null) return;
+        toast(t("admin.fleet.paired", { name: p.name }));
+        redraw();
+      } catch (e) { failed(e); }
+    };
+    const unpair = (p) => async () => {
+      const sure = await ask({ title: t("admin.fleet.unpair.ask", { name: p.name }), more: t(p.direction === "sees" ? "admin.fleet.unpair.more" : "admin.fleet.unpair.seenBy"), ok: t("admin.fleet.unpair"), danger: true });
+      if (!sure) return;
+      try { if (await change("DELETE", `/fleet/peers/${enc(p.id)}`) == null) return; toast(t("admin.fleet.unpaired", { name: p.name })); redraw(); } catch (e) { failed(e); }
+    };
+    // each box this one sees is asked once, as the page opens
+    const peerRow = (p) => {
+      const line = h("small", t("admin.fleet.asking"));
+      const facts = h("div.facts");
+      const show = (live) => {
+        const s = live.status || {};
+        const state = live.state === "answering" ? ["ok", t("admin.fleet.answering")]
+          : live.state === "unpaired_by_other" ? ["warn", t("admin.fleet.unpairedThere")]
+          : live.state === "unreachable" ? ["warn", t("admin.fleet.unreachable")] : ["warn", live.detail || t("admin.fleet.refused")];
+        fill(line, h("span.dot." + state[0]), " ", state[1], live.last_seen ? " · " + t("admin.fleet.lastSeen", { when: when(live.last_seen) }) : "", " · ", p.address);
+        const off = s.now_unix ? Math.abs(s.now_unix - Date.now() / 1000) : 0;
+        fill(facts, s.version ? h("dl.kv",
+          h("dt", t("admin.fleet.version")), h("dd", t("admin.upd.name", { v: s.version })),
+          h("dt", t("admin.packs")), h("dd", String(s.packs ?? 0)),
+          s.storage ? h("dt", t("admin.storage")) : null, s.storage ? h("dd", t("admin.fleet.free", { free: bytesText(s.storage.free_bytes), total: bytesText(s.storage.total_bytes) })) : null,
+          s.capability?.profile ? h("dt", t("admin.cap.profile")) : null, s.capability?.profile ? h("dd", t("admin.cap.profile." + s.capability.profile)) : null,
+          off > 300 ? h("dt", t("admin.fleet.clock")) : null, off > 300 ? h("dd", t("admin.fleet.clockOff")) : null) : null);
+      };
+      show({ state: "asking", status: p.status, last_seen: p.last_seen });
+      fill(line, t("admin.fleet.asking"));
+      get(`/fleet/peers/${enc(p.id)}/status`).then(show, (e) => fill(line, h("span.dot.warn"), " ", e.title || t("admin.fleet.unreachable")));
+      return h("div.row.item.peer",
+        h("div.open", h("span.lico", icon("boxes")), h("div.tx", h("b", p.name), line, facts)),
+        h("div.acts", btn(t("admin.fleet.unpair"), "x", unpair(p))));
+    };
+    const code = r.pairing_code;
+    const left = code ? Math.max(0, Math.round((code.expires_at * 1000 - Date.now()) / 60000)) : 0;
+    return [
+      head(t("admin.boxes"), btn(t("admin.fleet.pair"), "plus", pair, ".primary")),
+      h("p.muted", t("admin.fleet.more")),
+      card(t("admin.fleet.this"),
+        h("dl.kv", h("dt", t("admin.fleet.name")), h("dd", me.name), h("dt", t("trust.fingerprint")), h("dd.mono.fp", me.ca_fingerprint || t("admin.none"))),
+        code ? h("div.pcode", h("small", t("admin.fleet.code.show")), h("b.mono", { "aria-label": code.code.split("").join(" ") }, code.code.slice(0, 3) + " " + code.code.slice(3)),
+          h("small.muted", t("admin.fleet.code.left", { n: left, tries: code.tries_left }))) : null,
+        h("div.acts", btn(t("admin.fleet.rename"), "edit", rename),
+          code ? btn(t("admin.fleet.code.stop"), "x", stopCode) : btn(t("admin.fleet.code.make"), "key", makeCode))),
+      card(t("admin.fleet.sees", { n: sees.length }), sees.length ? h("div.rows", sees.map(peerRow)) : empty("boxes", t("admin.fleet.none"), t("admin.fleet.none.more"))),
+      seenBy.length ? card(t("admin.fleet.seenBy", { n: seenBy.length }), h("p.muted", t("admin.fleet.seenBy.more")),
+        h("div.rows", seenBy.map((p) => h("div.row.item",
+          h("div.open", h("span.lico", icon("eye")), h("div.tx", h("b", p.name), h("small", t("admin.fleet.pairedAt", { when: when(p.paired_at) }) + (p.last_seen ? " · " + t("admin.fleet.askedAt", { when: when(p.last_seen) }) : "")))),
+          h("div.acts", btn(t("admin.fleet.unpair"), "x", unpair(p))))))) : null,
+      card(t("admin.fleet.only"), h("p.muted", t("admin.fleet.only.more"))),
     ];
   },
 
