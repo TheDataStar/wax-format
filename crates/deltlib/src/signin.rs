@@ -239,6 +239,7 @@ impl Api {
                 | ["roles"]
                 | ["roles", _]
                 | ["guest-access"]
+                | ["guest-access", "sign-in-card"]
                 | ["security", "sessions"]
                 | ["security", "sessions", _]
                 | ["classes"]
@@ -406,6 +407,11 @@ impl Api {
                     .forward_blocking(json!({ "call": "set_guest_access", "ctx": ctx, "token": need_token()?, "allow": allow }))
                     .await?;
                 Ok(ok(json!({ "allowed": v })))
+            }
+            (Method::POST, ["guest-access", "sign-in-card"]) => {
+                write_allowed(headers, conn, &self.webos_host, session.as_ref())?;
+                let v = self.forward(json!({ "call": "issue_guest_card", "ctx": ctx, "token": need_token()? }))?;
+                Ok(private_json(StatusCode::CREATED, &v, conn, vec![]))
             }
             (Method::GET | Method::HEAD, ["security", "sessions"]) => {
                 let v = self.forward(json!({ "call": "list_secure_sessions", "ctx": ctx, "token": need_token()? }))?;

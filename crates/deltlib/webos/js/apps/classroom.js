@@ -205,11 +205,11 @@ export function mount(win, arg) {
 }
 
 /** A sign-in card to hand over or print: name, QR code and the typed code. */
-export function showCard(name, card, cls) {
+export function showCard(name, card, cls, note = t("class.card.private")) {
   const sheet = h("div.printcard", { role: "group", "aria-label": t("class.cardFor", { name }) },
     h("div.pc-brand", icon("logo"), "DeltOS"),
     h("div.pc-name", name),
-    h("div.pc-class", t("class.name", { c: cls })),
+    cls ? h("div.pc-class", t("class.name", { c: cls })) : null,
     h("div.pc-qr", qrSvg(card.qr_text, t("class.qr"))),
     h("div.pc-code", card.code),
     h("p.pc-how", t("class.card.how", { host: location.host })),
@@ -218,7 +218,7 @@ export function showCard(name, card, cls) {
   const scrim = h("div.scrim.cardscrim", { onclick: (e) => { if (e.target === scrim) close(); } },
     h("div.sheet.glass.cardsheet", { role: "dialog", "aria-modal": "true", "aria-label": t("class.cardFor", { name }) },
       h("h1", t("class.cardFor", { name })),
-      h("p.muted", t("class.card.private")),
+      h("p.muted", note),
       sheet,
       h("div.acts",
         h("button.btn", { type: "button", onclick: () => { document.body.classList.add("printing"); window.print(); document.body.classList.remove("printing"); } }, icon("download"), t("class.print")),

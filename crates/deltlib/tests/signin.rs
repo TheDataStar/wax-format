@@ -695,6 +695,12 @@ async fn guest_access_is_the_admins_and_so_is_which_packs_guest_reads() {
     let guest = v["items"].as_array().unwrap().iter().find(|e| e["guest"] == true).expect("the Guest tile")["profile_id"].as_str().unwrap().to_string();
     let (s, _, _) = b.req(&mut kiosk, KIOSK, "POST", "/api/v1/session", Some(json!({ "profile_id": guest })), &[]).await;
     assert_eq!(s, StatusCode::OK);
+    // a Guest card for visitors' own phones: the admin's, and it signs a phone in as Guest
+    let (s, card, _) = b.req(&mut a, LAPTOP, "POST", "/api/v1/guest-access/sign-in-card", None, &[]).await;
+    assert_eq!(s, StatusCode::CREATED, "{card}");
+    let mut visitor = Browser::default();
+    let (s, v, _) = b.req(&mut visitor, PHONE, "POST", "/api/v1/session", Some(json!({ "sign_in_code": card["code"] })), &[]).await;
+    assert_eq!((s, v["guest"].as_bool()), (StatusCode::OK, Some(true)), "{v}");
     // the pack's manifest says nothing, so Guest does not see it
     let (_, v, _) = b.req(&mut kiosk, KIOSK, "GET", "/api/v1/packs", None, &[]).await;
     assert!(v["items"].as_array().unwrap().is_empty(), "{v}");

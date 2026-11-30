@@ -318,7 +318,12 @@ const PAGES = {
           await change("PUT", "/guest-access", { allowed: !guest.allowed });
           toast(t(guest.allowed ? "admin.guest.stopped" : "admin.guest.allowed")); redraw();
         } catch (e) { failed(e); }
-      }, guest.allowed ? "" : ".primary")));
+      }, guest.allowed ? "" : ".primary"),
+      // one card for walk-in visitors' own phones; a new one stops the last
+      guest.allowed ? btn(t("admin.guest.card"), "card", async () => {
+        if (!(await ask({ title: t("admin.guest.card.ask"), more: t("admin.guest.card.more"), ok: t("admin.guest.card") }))) return;
+        try { const c = await change("POST", "/guest-access/sign-in-card", {}); if (c) showCard(t("admin.guest.cardName"), c, null, t("admin.guest.card.note")); } catch (e) { failed(e); }
+      }) : null));
     const roleText = (m) => (m.roles || []).map((g) => t("admin.role." + (ROLES.includes(g.role) ? g.role : "other"), { role: g.role, scope: g.scope || "" }) + (g.scope ? " · " + g.scope : "")).join(", ");
     const add = btn(t("admin.people.add"), "plus", async () => {
       const v = await form({ title: t("admin.people.add"), more: t("admin.people.add.more"), ok: t("admin.people.add.ok"),
