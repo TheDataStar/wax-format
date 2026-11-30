@@ -21,7 +21,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use crate::hostname::MAX_PACK_INDEX;
 
 /// Schema version of this table, in `PRAGMA user_version`.
-pub const CATALOG_SCHEMA_VERSION: i64 = 3;
+pub const CATALOG_SCHEMA_VERSION: i64 = 4;
 
 #[derive(Debug, thiserror::Error)]
 pub enum CatalogError {
@@ -74,6 +74,12 @@ impl Catalog {
              -- 3 (2026-11-30): what everyone's home screen shows, the
              -- admin's choice (docs/webos.md stage 19): one JSON value
              CREATE TABLE IF NOT EXISTS home_screen (
+                 id       INTEGER PRIMARY KEY CHECK (id = 1),
+                 settings TEXT NOT NULL
+             );
+             -- 4 (2026-11-30): how the box's own screen (the kiosk) starts,
+             -- the admin's choice (docs/webos.md stage 22): one JSON value
+             CREATE TABLE IF NOT EXISTS box_screen (
                  id       INTEGER PRIMARY KEY CHECK (id = 1),
                  settings TEXT NOT NULL
              );",
@@ -180,6 +186,16 @@ impl Catalog {
 
     pub fn set_home_screen(&mut self, settings: &str) -> Result<(), CatalogError> {
         self.conn.execute("INSERT OR REPLACE INTO home_screen VALUES (1, ?1)", [settings])?;
+        Ok(())
+    }
+
+    /// The box's own screen settings as kept (JSON), if the admin set any.
+    pub fn box_screen(&self) -> Result<Option<String>, CatalogError> {
+        Ok(self.conn.query_row("SELECT settings FROM box_screen WHERE id = 1", [], |r| r.get(0)).optional()?)
+    }
+
+    pub fn set_box_screen(&mut self, settings: &str) -> Result<(), CatalogError> {
+        self.conn.execute("INSERT OR REPLACE INTO box_screen VALUES (1, ?1)", [settings])?;
         Ok(())
     }
 

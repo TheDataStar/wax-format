@@ -74,6 +74,16 @@ export function start(root, session) {
   renderTop();
   renderHome();
   loadPacks().then(renderHome);
+  if (session.kiosk) boxScreen();
+}
+
+// the box's own screen starts as the admin set it (docs/webos.md stage 22):
+// Simple mode keeps every app full screen; one app may open after sign-in
+async function boxScreen() {
+  let s;
+  try { s = await get("/box-screen"); } catch { return; }
+  if (s.simple) { wm.S.forceTablet = true; wm.computeMode(); }
+  if (s.opens && s.opens !== "home" && available(byId[s.opens])) openApp(s.opens);
 }
 
 // ---------- top bar ----------

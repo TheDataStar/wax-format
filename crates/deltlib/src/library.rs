@@ -274,6 +274,14 @@ impl Library {
         self.catalog.lock().unwrap_or_else(|p| p.into_inner()).set_home_screen(settings)
     }
 
+    pub fn box_screen(&self) -> Result<Option<String>, CatalogError> {
+        self.catalog.lock().unwrap_or_else(|p| p.into_inner()).box_screen()
+    }
+
+    pub fn set_box_screen(&self, settings: &str) -> Result<(), CatalogError> {
+        self.catalog.lock().unwrap_or_else(|p| p.into_inner()).set_box_screen(settings)
+    }
+
     pub fn set_guest_override(&self, archive_uuid: &str, allowed: Option<bool>) -> Result<bool, CatalogError> {
         let snap = self.snapshot();
         let Some(p) = snap.by_uuid.get(archive_uuid) else { return Ok(false) };
