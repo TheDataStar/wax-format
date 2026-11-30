@@ -194,6 +194,7 @@ fn start_with(key: Key, arch: &str) -> Box_ {
         pack_data_owner: None,
         pack_folders: vec![("incoming".into(), root.join("incoming"))],
         units: std::sync::Arc::new(deltos_shelld::services::Systemctl::default()),
+            mounter: std::sync::Arc::new(deltos_shelld::storage::System::default()),
         vitals_root: std::path::PathBuf::from("/"),
     };
     let shell = Shell::new(cfg, Box::new(deltos_backup::restore::NoServices));

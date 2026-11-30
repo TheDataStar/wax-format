@@ -12,6 +12,7 @@ pub mod log;
 pub mod packs;
 pub mod server;
 pub mod services;
+pub mod storage;
 
 pub use action::Action;
 pub use server::{serve, Config, NetPaths, Shell};

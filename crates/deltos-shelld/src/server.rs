@@ -79,6 +79,8 @@ pub struct Config {
     pub pack_folders: Vec<(String, PathBuf)>,
     /// systemd (tests and the browser rig: a stand-in).
     pub units: Arc<dyn crate::services::Units>,
+    /// `lsblk`, `mount` and `umount` (the browser rig: stand-ins).
+    pub mounter: Arc<dyn crate::storage::Mounter>,
     /// Where `/proc` and `/sys` are read from for the box's vitals.
     pub vitals_root: PathBuf,
 }
@@ -122,6 +124,7 @@ enum Authz {
     Addon(addons::Authorized),
     Pack(packs::Authorized),
     Service(crate::services::Authorized),
+    Storage(crate::storage::Authorized),
 }
 
 struct Work {
@@ -270,6 +273,7 @@ impl Shell {
             Action::Addon(x) => addons::authorize(x, &caller, &ask).map(Authz::Addon),
             Action::Pack(x) => packs::authorize(x, &caller, &ask).map(Authz::Pack),
             Action::Service(x) => crate::services::authorize(x, &caller, &ask).map(Authz::Service),
+            Action::Storage(x) => crate::storage::authorize(x, &caller, &ask).map(Authz::Storage),
         };
         let authz = match authz {
             Ok(z) => z,
@@ -286,6 +290,7 @@ impl Shell {
             Authz::Addon(z) => z.by().to_string(),
             Authz::Pack(z) => z.by().to_string(),
             Authz::Service(z) => z.by().to_string(),
+            Authz::Storage(z) => z.by().to_string(),
         };
         if long {
             let id = random_id();
@@ -420,6 +425,17 @@ impl Shell {
                 let lines = self.cfg.units.log(&m.run.entry, crate::services::LOG_LINES).map_err(|e| Failure::new("internal", e))?;
                 Ok(json!({ "name": name, "lines": lines }))
             }
+            "storage" => {
+                self.reader(req, crate::storage::LIST_PERMISSION)?;
+                let drives = crate::storage::drives(self.cfg.mounter.as_ref(), &self.cfg.drives).map_err(|e| Failure::new("internal", e))?;
+                let space = crate::storage::space(&crate::storage::Places {
+                    packs: &self.cfg.packs.packs,
+                    packs_data: &self.cfg.packs.packs_data,
+                    addon_programs: &self.cfg.addons.programs,
+                    addon_data: &self.cfg.addons.data,
+                });
+                Ok(json!({ "drives": drives, "space": space, "filesystems": crate::storage::FILESYSTEMS }))
+            }
             "action_log" => {
                 self.reader(req, "admin.console")?;
                 let t = self.cfg.log.tail(200).map_err(|e| Failure::new("internal", e.to_string()))?;
@@ -471,6 +487,7 @@ fn run(cfg: &Config, jobs: &Mutex<BTreeMap<String, Job>>, finished: &Mutex<VecDe
             reg.and_then(|reg| addons::installed_manifests(&cfg.addons, &reg, None).map_err(|e| Failure::new(e.code(), e.to_string())))
                 .and_then(|ms| crate::services::perform(&ms, cfg.units.as_ref(), z).map_err(|(c, d)| Failure::new(&c, d)))
         }
+        Authz::Storage(z) => crate::storage::perform(cfg.mounter.as_ref(), &cfg.drives, z).map_err(|(c, d)| Failure::new(&c, d)),
         Authz::Addon(z) => {
             let mut progress = |s: &str| set_job(jobs, &w.job, |j| j.state = s.into());
             addons::perform(&cfg.addons, z, &cfg.sources(), &cfg.trust, &addons::Measured(&cfg.addons), &mut progress)

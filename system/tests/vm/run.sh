@@ -71,6 +71,8 @@ for d in "$DEBS"/*.deb; do
 done
 cp "$PACK" "$SH/science.wax"
 mkdir -p "$SH/packs"; cp "$MORE/moby.wax" "$MORE/kusamakura.wax" "$SH/packs/"
+# a blank USB stick (the guest formats it FAT, as a teacher's would come)
+rm -f "$WORK/usb.img"; truncate -s 128M "$WORK/usb.img"
 rm -f "$WORK/share.img"
 mkfs.ext4 -q -L DELTSHARE -d "$SH" "$WORK/share.img" 1G
 
@@ -101,6 +103,7 @@ timeout 90m qemu-system-aarch64 -M virt $ACCEL -smp 4 -m 2048 \
     -drive if=virtio,format=qcow2,file="$WORK/disk.qcow2" \
     -drive if=virtio,format=raw,file="$WORK/seed.img" \
     -drive if=virtio,format=raw,file="$WORK/share.img" \
+    -device qemu-xhci -drive if=none,id=stick,format=raw,file="$WORK/usb.img" -device usb-storage,drive=stick,removable=on \
     -nic user,model=virtio-net-pci \
     -display none -serial file:"$WORK/console.log" 2>"$WORK/qemu.log" \
     || { echo "qemu ended abnormally (see $WORK/qemu.log, $WORK/console.log)"; }

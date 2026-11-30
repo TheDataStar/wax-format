@@ -134,7 +134,7 @@ Each rule is written so a test can check it (§13).
 16. **Unknown hostnames are refused.** `deltd` answers only the hostnames it serves (the WebOS name, issued pack hostnames, and the box's own service names). A request naming any other `Host` is refused before routing. This stops "DNS rebinding", where an outside website tricks a phone into treating the box as that website.
 17. **Managed devices stay on HTTPS.** Over HTTPS the WebOS sends `Strict-Transport-Security` for its own hostname only (not its subdomains), so a teacher's device that has the certificate never quietly falls back to plain HTTP. Visitors without the certificate never receive it.
 18. **Untrusted input is handled by helpers, not the key holder.** Converting a ZIM, reading a USB drive's file listing and checking an uploaded pack run in the helpers of §3, as unprivileged users with no network, writing only to a staging folder. `deltos-shelld` then installs the result through the normal checks.
-19. **Removable drives are mounted harmlessly:** read-only unless the action writes a backup, never allowing programs to run from the drive or special device files on it, and only for the filesystem types Track E names.
+19. **Removable drives are mounted harmlessly:** read-only unless the action writes a backup, never allowing programs to run from the drive or special device files on it, and only for the filesystem types Track E names. *(Track E named none; FAT, exFAT and ext4 were decided 2026-11-30 under delegation, NTFS left out: `docs/shelld.md` §3.3.)*
 
 ## 8. The fixed list of actions
 
@@ -145,7 +145,7 @@ The first version of the closed list. Permission names are contract §4 names; `
 | `install_pack` | Install or update a signed pack | source id from a catalog, drive, peer or upload listing; expected `archive_uuid` | `content.install` | No |
 | `remove_pack` | Remove an installed pack | `archive_uuid` | `content.install` | **Yes** |
 | `roll_back_pack` | Undo a pack's last update (SPEC §7.5) | `archive_uuid` | `content.install` | No |
-| `mount_removable` / `eject_removable` | Read a USB drive, or safely eject it | drive id from the drive listing | `content.install` | No |
+| `mount_removable` / `eject_removable` | Read a USB drive, or safely eject it | drive id from the drive listing; `for_backup` to open it writable | `content.install`; `backup.manage` when `for_backup` (rule 19, 2026-11-30) | No |
 | `convert_zim_from_drive` | Convert a ZIM on a mounted drive into a pack, in the background, when measured storage allows (decided 2026-11-15) | drive id, file id from that drive's listing | `content.install` | No |
 | `stage_upload` | Accept an uploaded pack file into staging for `install_pack` | upload id; declared size | `content.install` | No |
 | `join_network` / `configure_ap` | Join a Wi-Fi network, or change the box's own hotspot | network id from the scan listing, or hotspot name and passphrase within Track E's limits | `network.configure` | **Yes** |

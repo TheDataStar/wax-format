@@ -36,6 +36,31 @@ struct Box_ {
     admin_pw: String,
     key: minisign::KeyPair,
     units: Arc<FakeUnits>,
+    mounter: Arc<FakeMounter>,
+}
+
+/// lsblk, mount and umount: the box's own disk, a FAT stick, an NTFS drive.
+#[derive(Default)]
+struct FakeMounter {
+    calls: std::sync::Mutex<Vec<String>>,
+}
+impl deltos_shelld::storage::Mounter for FakeMounter {
+    fn devices(&self) -> Result<Vec<deltos_shelld::storage::Device>, String> {
+        deltos_shelld::storage::parse_lsblk(
+            r#"{"blockdevices":[
+              {"name":"mmcblk0p2","path":"/dev/mmcblk0p2","fstype":"ext4","label":"root","size":31000000000,"rm":false,"hotplug":false,"mountpoints":["/"]},
+              {"name":"sdb1","path":"/dev/sdb1","fstype":"vfat","label":"SCHOOL","size":16000000000,"rm":true,"hotplug":true,"mountpoints":[null]},
+              {"name":"sdc1","path":"/dev/sdc1","fstype":"ntfs","label":"WINDOWS","size":500000000000,"rm":false,"hotplug":true,"mountpoints":[null]}]}"#,
+        )
+    }
+    fn mount(&self, device: &str, fstype: &str, options: &str, target: &Path) -> Result<(), String> {
+        self.calls.lock().unwrap().push(format!("mount {fstype} {options} {device} {}", target.file_name().unwrap().to_string_lossy()));
+        Ok(())
+    }
+    fn unmount(&self, target: &Path) -> Result<(), String> {
+        self.calls.lock().unwrap().push(format!("umount {}", target.file_name().unwrap().to_string_lossy()));
+        Ok(())
+    }
 }
 
 /// systemd, as far as these tests need it.
@@ -224,6 +249,8 @@ fn start_with(deltd_uids: Vec<u32>, trust: Option<bool>) -> Box_ {
     let src = format!("{}/../../system/apps/home.toml", env!("CARGO_MANIFEST_DIR"));
     std::fs::copy(src, layout.programs.join("home.toml")).unwrap();
     let units = Arc::new(FakeUnits::default());
+    let mounter = Arc::new(FakeMounter::default());
+    std::fs::create_dir_all(root.join("drives")).unwrap();
     let cfg = Config {
         identityd: deltos_identity::Client::with_connections(&id_shelld, 2),
         log: ActionLog::open(&root.join("actions.log")).unwrap(),
@@ -240,6 +267,7 @@ fn start_with(deltd_uids: Vec<u32>, trust: Option<bool>) -> Box_ {
         pack_data_owner: None,
         pack_folders: vec![],
         units: Arc::clone(&units) as Arc<dyn deltos_shelld::services::Units>,
+        mounter: Arc::clone(&mounter) as Arc<dyn deltos_shelld::storage::Mounter>,
         vitals_root: root.join("no-proc"),
     };
     let shell = Shell::new(cfg, Box::new(deltos_backup::restore::NoServices));
@@ -249,7 +277,7 @@ fn start_with(deltd_uids: Vec<u32>, trust: Option<bool>) -> Box_ {
 
     let id = deltos_identity::Client::with_connections(&id_deltd, 2);
     let admin = sign_in(&id, "admin", &admin_pw, true);
-    Box_ { shelld: Client::new(&sock), id, admin, admin_pw, key, dir, units }
+    Box_ { shelld: Client::new(&sock), id, admin, admin_pw, key, dir, units, mounter }
 }
 
 fn start() -> Box_ {
@@ -308,7 +336,7 @@ fn every_check_refuses_on_its_own() {
     assert_eq!(code(b.act(&teacher, "remove_addon", json!({ "id": "notes", "keep_data": true }))), "permission_denied");
     // not on the list; on the list but not built; an argument outside the shape
     assert_eq!(code(b.act(&b.admin, "run_command", json!({ "cmd": "id" }))), "invalid_request");
-    let e = b.act(&b.admin, "mount_removable", json!({})).unwrap_err();
+    let e = b.act(&b.admin, "join_network", json!({})).unwrap_err();
     assert!(e["detail"].as_str().unwrap().contains("not built yet"), "{e}");
     let mut extra = args.clone();
     extra["also"] = json!(1);
@@ -326,7 +354,7 @@ fn every_check_refuses_on_its_own() {
         assert!(approve.iter().any(|l| l.contains(&format!("\"result\":\"{r}\""))), "{r} not logged:\n{log}");
     }
     assert!(approve[2].contains("\"by\":\"") && !approve[2].contains("\"by\":\"unknown\""), "the teacher is named: {}", approve[2]);
-    assert!(log.contains("\"action\":\"run_command\"") && log.contains("\"action\":\"mount_removable\""));
+    assert!(log.contains("\"action\":\"run_command\"") && log.contains("\"action\":\"join_network\""));
 }
 
 #[test]
@@ -571,4 +599,37 @@ fn health_and_services_list_every_base_service_and_restart_one_by_name() {
     assert_eq!(b.units.restarted.lock().unwrap().len(), 1);
     let log = std::fs::read_to_string(b.dir.path().join("actions.log")).unwrap();
     assert!(log.contains("restart_service name=home"), "{log}");
+}
+
+#[test]
+fn drives_open_read_only_by_kernel_name_and_only_in_the_formats_the_box_opens() {
+    let b = start();
+    let l = b.shelld.call(&json!({ "call": "list", "listing": "storage", "session": b.admin, "over_https": true })).unwrap();
+    let ids: Vec<&str> = l["drives"].as_array().unwrap().iter().map(|d| d["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["sdb1", "sdc1"], "never the box's own disk: {l}");
+    assert_eq!((l["drives"][0]["supported"].as_bool(), l["drives"][1]["supported"].as_bool()), (Some(true), Some(false)));
+    assert!(l["space"]["packs_bytes"].is_u64() && l["space"]["addon_bytes"].is_u64(), "{l}");
+    let d = b.shelld.call(&json!({ "call": "describe", "action": "mount_removable", "args": { "drive": "sdb1", "for_backup": true } })).unwrap();
+    assert_eq!(d["permission"], "backup.manage");
+    let r = b.act(&b.admin, "mount_removable", json!({ "drive": "sdb1" })).unwrap();
+    assert_eq!(r["open"], true, "{r}");
+    assert_eq!(
+        *b.mounter.calls.lock().unwrap(),
+        vec!["mount vfat nosuid,nodev,noexec,noatime,ro,uid=0,gid=0,fmask=0133,dmask=0022 /dev/sdb1 sdb1".to_string()]
+    );
+    assert!(b.root().join("drives/sdb1").is_dir());
+    // NTFS is refused by name; the box's own disk and paths are never reachable
+    let e = b.act(&b.admin, "mount_removable", json!({ "drive": "sdc1" })).unwrap_err();
+    assert!(e["detail"].as_str().unwrap().contains("ntfs"), "{e}");
+    assert_eq!(code(b.act(&b.admin, "mount_removable", json!({ "drive": "mmcblk0p2" }))), "invalid_request");
+    assert_eq!(code(b.act(&b.admin, "mount_removable", json!({ "drive": "../../etc" }))), "invalid_request");
+    assert_eq!(code(b.act(&b.admin, "mount_removable", json!({ "drive": "sdb1", "options": "exec" }))), "invalid_request");
+    let r = b.act(&b.admin, "eject_removable", json!({ "drive": "sdb1" })).unwrap();
+    assert_eq!(r["ejected"], true);
+    assert_eq!(b.mounter.calls.lock().unwrap().last().unwrap(), "umount sdb1");
+    assert!(!b.root().join("drives/sdb1").exists(), "its folder goes with it");
+    assert_eq!(code(b.act(&b.admin, "eject_removable", json!({ "drive": "sdb1" }))), "invalid_request");
+    assert_eq!(b.mounter.calls.lock().unwrap().len(), 2);
+    let log = std::fs::read_to_string(b.dir.path().join("actions.log")).unwrap();
+    assert!(log.contains("mount_removable drive=sdb1 for_backup=false") && log.contains("eject_removable drive=sdb1"), "{log}");
 }

@@ -243,6 +243,31 @@ check "the admin restarts DNS and DHCP by name through shelld (a job)" bash -c "
 if until_t 20 bash -c "[ \"\$($P dig +short +time=2 +tries=1 @10.42.0.1 printer.deltos.lan | head -1)\" = 10.42.0.20 ]"; then ok "after the restart the phone still resolves the approved name"; else bad "after the restart the phone still resolves the approved name"; fi
 r=$(ACT restart_service '{"name":"ssh"}' "$ADMIN_COOKIE" true); j=$(JOB "$r")
 check "shelld restarts only a service a DeltOS manifest names" bash -c "echo '$j' | grep -q '\"state\":\"failed\"'"
+# Storage and drives (docs/shelld.md section 3.3): a real USB stick
+modprobe usb-storage 2>/dev/null || true
+until_t 30 bash -c "lsblk -dno TRAN | grep -qx usb" || true
+STICK=$(lsblk -dnpo NAME,TRAN | awk '$2=="usb"{print $1; exit}'); SID=$(basename "${STICK:-none}")
+info "USB stick: ${STICK:-none}"
+check "the emulated USB stick is there and formatted FAT" bash -c "[ -b '$STICK' ] && mkfs.vfat -n CLASSUSB '$STICK' && udevadm settle"
+r=$(SA "{\"call\":\"list\",\"listing\":\"storage\",\"session\":\"$ADMIN_COOKIE\",\"over_https\":true}"); echo "# $r" >> "$OUT"
+check "shelld lists the stick by its kernel name as FAT, and never the box's own disk" python3 -c "
+import json,sys; o=json.loads(sys.argv[1])['ok']; d={x['id']:x for x in o['drives']}
+assert d['$SID']['fstype']=='vfat' and d['$SID']['supported'] and not d['$SID']['open'], d
+assert not any(k.startswith('vd') for k in d), d
+assert o['space']['free_bytes']>0 and o['space']['packs_bytes']>0, o['space']" "$r"
+r=$(ACT mount_removable "{\"drive\":\"$SID\"}" "$ADMIN_COOKIE" true); echo "# $r" >> "$OUT"
+check "the admin opens the stick through shelld, read-only, nothing on it can run" bash -c "echo '$r' | grep -q '\"open\":true' && findmnt -no OPTIONS /run/deltos/drives/$SID | grep -q '^ro,nosuid,nodev,noexec'"
+check "nothing can be written to a drive opened to read" bash -c "! touch /run/deltos/drives/$SID/x 2>/dev/null"
+r=$(ACT eject_removable "{\"drive\":\"$SID\"}" "$ADMIN_COOKIE" true)
+check "ejecting it unmounts it and takes its folder away" bash -c "echo '$r' | grep -q ejected && ! findmnt /run/deltos/drives/$SID >/dev/null && [ ! -e /run/deltos/drives/$SID ]"
+r=$(ACT mount_removable "{\"drive\":\"$SID\",\"for_backup\":true}" "$ADMIN_COOKIE" true)
+check "opened for a backup it is writable, still never running programs" bash -c "findmnt -no OPTIONS /run/deltos/drives/$SID | grep -q '^rw,nosuid,nodev,noexec'"
+j=$(JOB "$(ACT start_backup "{\"drive\":\"$SID\",\"passphrase\":\"vm stick backup passphrase\"}" "$ADMIN_COOKIE" true)"); echo "# $j" >> "$OUT"
+check "a backup is written to the stick the box opened" bash -c "echo '$j' | grep -q '\"state\":\"done\"' && ls /run/deltos/drives/$SID/deltos-backup-*.age >/dev/null"
+r=$(ACT eject_removable "{\"drive\":\"$SID\"}" "$ADMIN_COOKIE" true)
+check "and ejected again" bash -c "echo '$r' | grep -q ejected && ! findmnt /run/deltos/drives/$SID >/dev/null"
+r=$(ACT mount_removable '{"drive":"vda1"}' "$ADMIN_COOKIE" true)
+check "the box's own disk is never opened as a drive" bash -c "echo '$r' | grep -q invalid_request && ! findmnt /run/deltos/drives/vda1 >/dev/null"
 # Packs through shelld (docs/shelld.md section 7). A throwaway test key and
 # two signed editions of a small pack, made here; a real box trusts only the
 # project's key, which nobody has made yet.

@@ -73,6 +73,13 @@ struct Args {
     systemctl: PathBuf,
     #[arg(long, default_value = "journalctl")]
     journalctl: PathBuf,
+    /// lsblk, mount and umount, for drives (tests: stand-in scripts).
+    #[arg(long, default_value = "lsblk")]
+    lsblk: PathBuf,
+    #[arg(long, default_value = "mount")]
+    mount: PathBuf,
+    #[arg(long, default_value = "umount")]
+    umount: PathBuf,
 }
 
 /// The uid and primary gid of a user.
@@ -188,6 +195,7 @@ fn run(a: Args) -> Result<(), String> {
         pack_data_owner: data_owner,
         pack_folders,
         units: std::sync::Arc::new(deltos_shelld::services::Systemctl { systemctl: a.systemctl.clone(), journalctl: a.journalctl.clone() }),
+        mounter: std::sync::Arc::new(deltos_shelld::storage::System { lsblk: a.lsblk.clone(), mount: a.mount.clone(), umount: a.umount.clone() }),
         vitals_root: PathBuf::from("/"),
     };
     let services: Box<dyn deltos_backup::Services + Send> =
