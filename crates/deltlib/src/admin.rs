@@ -163,7 +163,7 @@ fn unavailable() -> Problem {
     Problem::new(StatusCode::SERVICE_UNAVAILABLE, "admin_unavailable", "Changing the box is not available right now.")
 }
 
-fn secure_required() -> Problem {
+pub(crate) fn secure_required() -> Problem {
     Problem::new(
         StatusCode::FORBIDDEN,
         "secure_connection_required",
@@ -346,7 +346,7 @@ impl Api {
         }
     }
 
-    async fn identity_call(&self, req: Value) -> Result<Value, Problem> {
+    pub(crate) async fn identity_call(&self, req: Value) -> Result<Value, Problem> {
         let ident = Arc::clone(&self.ident);
         tokio::task::spawn_blocking(move || ident.call(&req))
             .await

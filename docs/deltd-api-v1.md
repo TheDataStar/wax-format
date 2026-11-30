@@ -250,6 +250,9 @@ These endpoints never act themselves. They check, then hand the job to `deltos-s
 | `GET /drives` and `GET /drives/{id}/files` | listing; hands out the ids actions take | `content.install` |
 | `POST /drives/{id}/mount` and `POST /drives/{id}/eject` | `mount_removable` / `eject_removable`: `{id}` is the drive's kernel name from `GET /storage`; the mount body may carry `{"for_backup": true}` to open it writable (`docs/shelld.md` §3.3, built 2026-11-30) | `content.install`; `backup.manage` to open for a backup |
 | `GET /updates`, `POST /updates` and `POST /updates/rollback` | listing: the release running, the one kept, and each `.deltos-update` on a drive (signed, version, notes, newer); `POST` is `apply_update` `{"source"}`, a job; `rollback` is `roll_back_update`; both re-confirmed, `409 busy` while a job runs (`docs/shelld.md` §3.5, added 2026-11-30) | `system.update` |
+| `GET /fleet`, `PUT /fleet/name`, `POST`/`DELETE /fleet/pairing-code` | Other boxes (`docs/fleet.md`, added 2026-11-30): this box's id, name and CA fingerprint, the live pairing code, and every peer kept (`sees`: this box paired with it; `seen_by`: it paired with this box); rename this box; make or withdraw the six-digit code another box pairs with (10 minutes, 5 tries, one use). `deltd`'s own; nothing goes to shelld | `fleet.manage` |
+| `POST /fleet/peers`, `DELETE /fleet/peers/{id}`, `GET /fleet/peers/{id}/status` | Pair with the box at `{"address", "code"}` (an IP address, port 443 unless given; SPAKE2, `docs/fleet.md` §3.3), unpair (the other box is told when it can be reached), and ask a paired box how it is now. Pairing and unpairing re-confirmed (`confirm_password`, checked by identityd `confirm_action`) | `fleet.manage` |
+| `POST /fleet/pair`, `GET /fleet/status`, `POST /fleet/unpair` | **Box to box, no person's session or `Origin`**, HTTPS only: the two SPAKE2 steps (`{"step": "start"|"finish"}`), and the two calls a paired box may make, signed with the pair's secret (`X-DeltOS-Box`, `-Time`, `-Nonce`, `-Signature`; `docs/fleet.md` §3.5). Status answers name, version, packs count, free space, capability summary and the box's time; never people | none (the signature) |
 | `GET /clock` and `POST /clock` | listing: the box's time, time zone, whether NTP is on and synchronised, whether the time is past the clock floor, and the box's time zones; `POST` is `set_clock` `{"unix_seconds"?, "time_zone"?}`, a job (`docs/shelld.md` §3.4, added 2026-11-30) | `admin.console` |
 | `POST /power` | `power_box` `{"what": "restart" \| "shut_down"}`, re-confirmed; `409 busy` while a job runs (added 2026-11-30) | `admin.console` |
 | `GET /storage` | listing: the box's own space (free, packs, packs' data, add-ons) and every removable drive with its format and whether it is open (added 2026-11-30) | `admin.console` |
@@ -316,6 +319,12 @@ Every error has the same JSON shape and a code from one closed list, so the WebO
 | `pack_damaged` | 500 | A hash check failed; a health event is raised |
 | `app_not_found` | 404 | No installed add-on with that id, or no bundle at that source id (added 2026-11-23, `docs/shelld.md`) |
 | `busy` | 409 | The box is doing something that must finish first; `detail` names it (added 2026-11-30: `power_box` while a job runs, `docs/shelld.md` §3.4) |
+| `pairing_refused` | 409 | The other box did not pair: not waiting to pair, the code did not match or is used up, or it could not prove it is the box at that address; `detail` says which (added 2026-11-30, `docs/fleet.md`) |
+| `box_unreachable` | 502 | The other box did not answer, or is not a DeltOS box (added 2026-11-30) |
+| `not_paired` | 403 | A box-to-box call from a box this one is not paired with, or with a bad or repeated signature (added 2026-11-30) |
+| `clock_mismatch` | 403 | A signed box-to-box call more than 5 minutes from this box's clock (added 2026-11-30) |
+| `peer_not_found` | 404 | No paired box with that id (added 2026-11-30) |
+| `fleet_unavailable` | 503 | This box has no certificates yet, so it cannot pair (added 2026-11-30) |
 | `does_not_fit` | 409 | The fit check refused the add-on; `detail` lists each reason (added 2026-11-23, `docs/base-addons-admin.md` §6) |
 | `edition_older` | 409 | An older edition of a pack than this box has already had; refused as a rollback, the job ends `failed_rollback` (added 2026-11-23, Track A §6, `docs/shelld.md` §7.4) |
 | `admin_unavailable` | 503 | `deltos-shelld` cannot be reached, so nothing about the box can be changed right now (added 2026-11-27, §6.8) |

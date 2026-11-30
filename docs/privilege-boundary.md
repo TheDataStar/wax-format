@@ -150,7 +150,7 @@ The first version of the closed list. Permission names are contract §4 names; `
 | `stage_upload` | Accept an uploaded pack file into staging for `install_pack` | upload id; declared size | `content.install` | No |
 | `join_network` / `configure_ap` | Join a Wi-Fi network, or change the box's own hotspot | network id from the scan listing, or hotspot name and passphrase within Track E's limits | `network.configure` | **Yes** |
 | `restart_service` | Restart one named DeltOS service | service name from the installed app manifests (contract §15) | `service.restart` | No |
-| `pair_box` | Pair with another box (F6) | pairing code | `fleet.manage` | **Yes** |
+| `pair_box` | Pair with another box (F6). **Carried out by `deltd` itself** (2026-11-30, `docs/fleet.md`): pairing changes no system state and shelld has no network, so `deltd` checks `fleet.manage` and identityd checks the password again (`confirm_action`); the name stays on this list as the permission and re-confirmation it is held to | address, pairing code | `fleet.manage` | **Yes** |
 | `start_backup` | Write an encrypted backup to a mounted drive (F10) | drive id; passphrase | `backup.manage` | No |
 | `review_backup` | Open a backup with its passphrase, check it and stage it for Track F §9's review; changes nothing live (added 2026-11-21, `docs/box-backup.md` §5) | drive id, backup id; passphrase | `backup.manage` | No |
 | `restore_backup` | Put the reviewed backup in place (`docs/box-backup.md` §5) | review id and review digest from `review_backup` (amended 2026-11-21: the passphrase is given at review) | `backup.manage` | **Yes** |

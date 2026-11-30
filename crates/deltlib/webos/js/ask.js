@@ -57,7 +57,7 @@ export function form({ title, more = "", fields, ok = t("ok"), danger = false, c
       let el;
       if (f.type === "select") el = h("select.field", { id }, (f.options || []).map(([v, l]) => h("option", { value: v, selected: v === f.value }, l)));
       else if (f.type === "switch") el = h("input", { id, type: "checkbox", checked: !!f.value });
-      else el = h("input.field", { id, type: f.type || "text", value: f.value ?? "", min: f.min, max: f.max, minlength: f.minLength, autocomplete: f.type === "password" ? "new-password" : "off" });
+      else el = h("input.field", { id, type: f.type || "text", value: f.value ?? "", min: f.min, max: f.max, minlength: f.minLength, placeholder: f.placeholder, inputmode: f.inputmode, autocomplete: f.autocomplete || (f.type === "password" ? "new-password" : "off") });
       inputs[f.key] = el;
       return h("label.frow" + (f.type === "switch" ? ".sw" : ""), { for: id }, h("span.fl", f.label), el, f.help ? h("small.muted", f.help) : null);
     };

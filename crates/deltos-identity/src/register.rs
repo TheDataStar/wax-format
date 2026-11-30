@@ -1403,6 +1403,21 @@ impl Register {
     // Contract §4.2: roles are data an admin composes; privilege boundary
     // §174: role editing is `admin.console`, secure only.
 
+    /// A change `deltd` makes itself, with no shelld behind it (pairing
+    /// another box, `docs/fleet.md`): a secure session holding `permission`
+    /// box-wide, and the person's password asked again (privilege boundary
+    /// §6). The first try may carry no password: it is answered
+    /// `ConfirmationRequired` without counting as a wrong one. Their id.
+    pub fn confirm_action(&self, ctx: &Ctx, token: &str, permission: &str, password: Option<&str>) -> Result<String> {
+        let s = self.secure_session(ctx, token)?;
+        if !s.holds(permission, None) {
+            return Err(Error::PermissionDenied);
+        }
+        let password = password.filter(|p| !p.is_empty()).ok_or(Error::ConfirmationRequired)?;
+        self.check_password(ctx, &s.profile_id, password)?;
+        Ok(s.profile_id)
+    }
+
     fn admin_session(&self, ctx: &Ctx, token: &str) -> Result<SessionView> {
         let s = self.secure_session(ctx, token)?;
         if !s.holds("admin.console", None) {

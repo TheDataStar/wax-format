@@ -9,6 +9,7 @@ import { createRequire } from "node:module";
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import https from "node:https";
 
 // CommonJS require finds a Playwright installed anywhere on NODE_PATH or globally
 const { chromium, devices } = createRequire(import.meta.url)("playwright");
@@ -66,6 +67,33 @@ const frameOf = async (page) => {
   return el.contentFrame();
 };
 const titleOf = (page) => page.locator(".win.front .tbar .ttl").textContent();
+
+// The second box (rig.sh, port 8443), driven by its API: its admin makes the
+// pairing code there while the browser pairs from the first box.
+const BOX2 = { cookie: "", csrf: "" };
+function box2(method, p, body) {
+  return new Promise((resolve, reject) => {
+    const data = body ? JSON.stringify(body) : null;
+    const headers = { host: "home.deltos.lan", origin: "https://home.deltos.lan", cookie: BOX2.cookie };
+    if (data) { headers["content-type"] = "application/json"; headers["content-length"] = Buffer.byteLength(data); }
+    if (method !== "GET" && BOX2.csrf) headers["x-delt-csrf"] = BOX2.csrf;
+    const req = https.request({ host: state.addr, port: 8443, path: "/api/v1" + p, method, servername: "home.deltos.lan", headers,
+      ca: fs.readFileSync(path.join(DIR, "tls2/ca.crt")) }, (res) => {
+      let b = "";
+      res.on("data", (c) => (b += c));
+      res.on("end", () => {
+        const set = res.headers["set-cookie"] || [];
+        if (set.length) BOX2.cookie = set.map((c) => c.split(";")[0]).join("; ");
+        let j = null;
+        try { j = JSON.parse(b); } catch {}
+        resolve({ status: res.statusCode, json: j });
+      });
+    });
+    req.on("error", reject);
+    if (data) req.write(data);
+    req.end();
+  });
+}
 
 // ---------- laptop ----------
 await step("laptop", async () => {
@@ -692,6 +720,36 @@ await step("admin", async () => {
   await page.click(".ask button[type=submit]");
   await confirmIfAsked(".toast:has-text('going back to DeltOS 0.1.0')");
   check("and goes back to the release it kept, the password asked again", asked === askedUpd + 2 && binLink() === "releases/0.1.0/bin", binLink());
+
+  // Other boxes: the second box shows a code, this one pairs with it and sees how it is
+  const si = await box2("POST", "/session", { sign_in_name: state.admin.name, password: state.admin.password });
+  BOX2.csrf = si.json?.csrf_token || "";
+  await box2("PUT", "/fleet/name", { name: "Room 2 box" });
+  await page.locator(`${W} .side button`, { hasText: "Other boxes" }).click();
+  await page.waitForSelector(`${W} .card2:has-text('This box')`);
+  const fleetText = await page.textContent(`${W} .saved`);
+  check("Other boxes shows this box's name and fingerprint, and no boxes paired yet", fleetText.includes("DeltOS box") && fleetText.includes("No boxes paired yet") && fleetText.includes("Never people"), fleetText.slice(0, 400));
+  const pc = await box2("POST", "/fleet/pairing-code");
+  const code2 = pc.json?.pairing_code?.code || "";
+  check("the second box makes a six-digit pairing code", si.status === 200 && /^\d{6}$/.test(code2), JSON.stringify(pc.json));
+  const askedFleet = asked;
+  await page.locator(`${W} .head button`, { hasText: "Pair a box" }).click();
+  await page.locator(".formsheet input").nth(0).fill(`${state.addr}:8443`);
+  await page.locator(".formsheet input").nth(1).fill(code2);
+  await page.click(".formsheet button[type=submit]");
+  await confirmIfAsked(".toast:has-text('Paired with Room 2 box')");
+  await page.waitForSelector(`${W} .row.item.peer:has-text('Working')`, { timeout: 30000 });
+  const peerText = await page.textContent(`${W} .row.item.peer`);
+  check("pairing asks for the password again, then the other box is listed working, with its DeltOS, packs and free space", asked === askedFleet + 1 && peerText.includes("Room 2 box") && peerText.includes("DeltOS 0.") && peerText.includes("free of"), peerText.slice(0, 400));
+  const b2 = await box2("GET", "/fleet");
+  check("the second box lists this one as a box that can see it, and its code is used up", (b2.json?.peers || []).length === 1 && b2.json.peers[0].direction === "seen_by" && b2.json.pairing_code === null, JSON.stringify(b2.json).slice(0, 400));
+  await shot(page, "32-admin-boxes.png");
+  await page.locator(`${W} .row.item.peer button`, { hasText: "Unpair" }).click();
+  await page.waitForSelector(".ask:has-text('Nothing is deleted on either box')");
+  await page.click(".ask button[type=submit]");
+  await confirmIfAsked(".toast:has-text('Unpaired Room 2 box')");
+  const b3 = await box2("GET", "/fleet");
+  check("unpairing asks again, and the other box is told and forgets this one", asked === askedFleet + 2 && (b3.json?.peers || []).length === 0, JSON.stringify(b3.json).slice(0, 300));
 
   await page.locator(`${W} .side button`, { hasText: "Wi-Fi and network" }).click();
   await page.locator(`${W} .head button`, { hasText: "Change Wi-Fi" }).click();

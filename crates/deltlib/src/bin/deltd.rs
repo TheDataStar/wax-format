@@ -107,6 +107,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         None => None,
     };
 
+    // pairing needs the box's own certificates: it proves which box this is
+    let fleet = match (&a.tls_cert_dir, &tls) {
+        (Some(d), Some(_)) => Some(Arc::new(deltlib::fleet::Fleet::open(
+            &a.state_dir.join(deltlib::fleet::FLEET_DB),
+            d,
+            &a.webos_host,
+            &a.state_dir,
+        )?)),
+        _ => None,
+    };
+
     let bg = Arc::clone(&lib);
     let every = Duration::from_secs(a.rescan_seconds.max(1));
     tokio::spawn(async move {
@@ -129,6 +140,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .with_connectivity_checks(a.answer_connectivity_checks)
             .with_https(tls.is_some())
             .with_personal(Some(personal))
+            .with_fleet(fleet)
             .with_shell(a.shelld_socket.as_ref().map(|s| Arc::new(deltlib::admin::ShelldLink::new(s)) as Arc<dyn deltlib::admin::Shell>))
             .with_capability(Some(a.capability.clone()))
             .with_ca_cert(a.tls_cert_dir.as_ref().map(|d| d.join("ca.crt"))),

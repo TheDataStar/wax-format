@@ -47,6 +47,8 @@ pub struct AppState {
     pub shell: Option<Arc<dyn crate::admin::Shell>>,
     /// Export jobs and their finished files, in memory (deltd API §6.7).
     pub exports: Arc<crate::export::Exports>,
+    /// Other boxes (docs/fleet.md).
+    pub fleet: Option<Arc<crate::fleet::Fleet>>,
 }
 
 impl AppState {
@@ -61,7 +63,14 @@ impl AppState {
             capability: None,
             shell: None,
             exports: Arc::default(),
+            fleet: None,
         }
+    }
+
+    /// Pair with other boxes through this store (docs/fleet.md).
+    pub fn with_fleet(mut self, fleet: Option<Arc<crate::fleet::Fleet>>) -> Self {
+        self.fleet = fleet;
+        self
     }
 
     /// Hand admin actions to this key holder (deltd API §6.8).
@@ -140,6 +149,7 @@ async fn dispatch(State(st): State<AppState>, req: Request) -> Response<Body> {
             personal: st.zone.personal.clone(),
             shell: st.shell.clone(),
             exports: Arc::clone(&st.exports),
+            fleet: st.fleet.clone(),
         };
         return api.handle(&parts.method, &path, parts.uri.query(), &parts.headers, &body, &conn).await;
     }

@@ -20,7 +20,7 @@ ADDR=${RIG_ADDR:-$(hostname -I 2>/dev/null | awk '{print $1}')}
 ADDR=${ADDR:-127.0.0.1}
 
 if [ "${2:-}" = stop ]; then
-  for p in deltd identityd shelld; do [ -f "$DIR/$p.pid" ] && kill "$(cat "$DIR/$p.pid")" 2>/dev/null || true; done
+  for p in deltd deltd2 identityd shelld; do [ -f "$DIR/$p.pid" ] && kill "$(cat "$DIR/$p.pid")" 2>/dev/null || true; done
   mountpoint -q "$DIR/sh/drives/usb-stick" && umount "$DIR/sh/drives/usb-stick"
   exit 0
 fi
@@ -31,11 +31,11 @@ if ! setpriv --reuid=nobody --regid=nogroup --clear-groups test -x "$DIR"; then
 fi
 cargo build --release -q -p deltlib -p deltos-identity -p deltos-tls -p wss-core -p deltos-shelld -p deltos-net --bins --manifest-path "$ROOT/Cargo.toml"
 mkdir -p "$DIR"/{packs,b4,deltd,id,ca,tls,src}
-for p in deltd identityd shelld; do [ -f "$DIR/$p.pid" ] && kill "$(cat "$DIR/$p.pid")" 2>/dev/null || true; done
+for p in deltd deltd2 identityd shelld; do [ -f "$DIR/$p.pid" ] && kill "$(cat "$DIR/$p.pid")" 2>/dev/null || true; done
 sleep 0.3
 mountpoint -q "$DIR/sh/drives/usb-stick" && umount "$DIR/sh/drives/usb-stick"
 # every run is a fresh box: no people, sessions or personal data left over
-rm -rf "$DIR"/deltd "$DIR"/id "$DIR"/admin-password "$DIR"/state.json "$DIR"/sh && mkdir -p "$DIR"/deltd "$DIR"/id "$DIR"/sh/{root,drives/usb-stick,net,incoming}
+rm -rf "$DIR"/deltd "$DIR"/deltd2 "$DIR"/ca2 "$DIR"/tls2 "$DIR"/id "$DIR"/admin-password "$DIR"/state.json "$DIR"/sh && mkdir -p "$DIR"/deltd "$DIR"/id "$DIR"/sh/{root,drives/usb-stick,net,incoming}
 
 # --- three small packs: English (open to guests), English, French ---
 python3 -I "$HERE/make-sources.py" "$DIR/src"
@@ -155,6 +155,16 @@ printf '{"schema":1,"profile":"classroom","ram_bytes":4294967296,"storage_bytes"
   --identity-socket "$DIR/identityd.sock" --shelld-socket "$DIR/sh/shelld.sock" --listen $ADDR:80 --tls-listen $ADDR:443 --tls-cert-dir "$DIR/tls" --capability "$DIR/capability.json" \
   >"$DIR/deltd.log" 2>&1 & echo $! > "$DIR/deltd.pid"
 for _ in $(seq 100); do curl -s -o /dev/null --noproxy '*' --resolve home.deltos.lan:80:$ADDR http://home.deltos.lan/ && break; sleep 0.1; done
+
+# --- a second box on the same network, for Other boxes (docs/fleet.md): its own
+# CA, certificates and state, HTTPS on port 8443. It shares this rig's people
+# (one identityd), which a real second box would not; pairing never uses them.
+"$BIN/deltos-tls-provision" --ca-dir "$DIR/ca2" --tls-dir "$DIR/tls2" --key-group root >/dev/null
+mkdir -p "$DIR/deltd2" "$DIR/packs2" "$DIR/b4-2"
+"$BIN/deltd" --packs "$DIR/packs2" --catalog-dir "$DIR/b4-2" --state-dir "$DIR/deltd2" --webos-host home.deltos.lan \
+  --identity-socket "$DIR/identityd.sock" --listen $ADDR:8080 --tls-listen $ADDR:8443 --tls-cert-dir "$DIR/tls2" \
+  >"$DIR/deltd2.log" 2>&1 & echo $! > "$DIR/deltd2.pid"
+for _ in $(seq 100); do curl -s -o /dev/null --noproxy '*' --resolve home.deltos.lan:8080:$ADDR http://home.deltos.lan:8080/ && break; sleep 0.1; done
 
 # --- people: a teacher, two students with sign-in cards, a guest card ---
 python3 -I "$HERE/setup.py" "$DIR" "$ADDR"
