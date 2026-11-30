@@ -87,6 +87,8 @@ fn boot_with(shell: bool) -> Box_ {
             pack_check: Helper { program: "/bin/false".into(), user: None },
             pack_data_owner: None,
             pack_folders: vec![("incoming".into(), root.join("incoming"))],
+            units: std::sync::Arc::new(deltos_shelld::services::Systemctl::default()),
+            vitals_root: std::path::PathBuf::from("/"),
         };
         let s = deltos_shelld::Shell::new(cfg, Box::new(deltos_backup::restore::NoServices));
         let l = UnixListener::bind(&sock).unwrap();

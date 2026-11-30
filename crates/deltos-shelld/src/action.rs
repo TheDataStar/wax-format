@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use crate::addons;
 use crate::packs;
+use crate::services;
 use deltos_backup::Passphrase;
 use deltos_net::{Secret, Target};
 
@@ -21,6 +22,7 @@ pub enum Action {
     Backup(deltos_backup::Action),
     Addon(addons::Action),
     Pack(packs::Action),
+    Service(services::Action),
 }
 
 /// Built and dispatched by this shelld (privilege boundary §8). The rest of
@@ -44,6 +46,7 @@ pub const BUILT: &[&str] = &[
     "install_pack",
     "remove_pack",
     "roll_back_pack",
+    "restart_service",
 ];
 
 /// On privilege boundary §8, not built yet (`docs/shelld.md` §6 says why each waits).
@@ -53,7 +56,6 @@ pub const NOT_BUILT: &[&str] = &[
     "convert_zim_from_drive",
     "stage_upload",
     "join_network",
-    "restart_service",
     "pair_box",
     "apply_update",
     "roll_back_update",
@@ -237,6 +239,7 @@ impl Action {
             }
             "remove_pack" => Action::Pack(packs::Action::RemovePack { archive_uuid: args::<PackId>(a)?.archive_uuid }),
             "roll_back_pack" => Action::Pack(packs::Action::RollBackPack { archive_uuid: args::<PackId>(a)?.archive_uuid }),
+            "restart_service" => Action::Service(services::Action::RestartService { name: args::<Name>(a)?.name }),
             n if NOT_BUILT.contains(&n) => return Err(format!("{n} is on the action list but not built yet")),
             n => return Err(format!("{n:?} is not an action")),
         })
@@ -248,6 +251,7 @@ impl Action {
             Action::Backup(a) => a.name(),
             Action::Addon(a) => a.name(),
             Action::Pack(a) => a.name(),
+            Action::Service(a) => a.name(),
         }
     }
 
@@ -257,6 +261,7 @@ impl Action {
             Action::Backup(_) => deltos_backup::actions::PERMISSION,
             Action::Addon(a) => a.permission(),
             Action::Pack(a) => a.permission(),
+            Action::Service(a) => a.permission(),
         }
     }
 
@@ -266,6 +271,7 @@ impl Action {
             Action::Backup(a) => a.needs_reconfirm(),
             Action::Addon(a) => a.needs_reconfirm(),
             Action::Pack(a) => a.needs_reconfirm(),
+            Action::Service(a) => a.needs_reconfirm(),
         }
     }
 
@@ -278,6 +284,7 @@ impl Action {
             Action::Backup(a) => a.args_digest(),
             Action::Addon(a) => a.args_digest(),
             Action::Pack(a) => a.args_digest(),
+            Action::Service(a) => a.args_digest(),
         }
     }
 
@@ -288,6 +295,7 @@ impl Action {
             Action::Backup(_) => true,
             Action::Addon(a) => a.is_long(),
             Action::Pack(a) => a.is_long(),
+            Action::Service(a) => a.is_long(),
         }
     }
 
@@ -303,6 +311,7 @@ impl Action {
             Action::Backup(a) => a.summary(),
             Action::Addon(a) => a.summary(),
             Action::Pack(a) => a.summary(),
+            Action::Service(a) => a.summary(),
         }
     }
 }

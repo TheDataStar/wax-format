@@ -12,7 +12,8 @@
 //!   `{"job": id}` at once.
 //! * `job` `{job, session, over_https}`: a job's state, for the person who started it.
 //! * `list` `{listing, session, over_https}`: `addons`, `addon_sources`,
-//!   `packs`, `pack_sources`, `drives`, `leases`, `action_log`, each behind its permission.
+//!   `packs`, `pack_sources`, `drives`, `leases`, `action_log`, `services`,
+//!   `service_log` (with `name`), each behind its permission.
 //!
 //! **Callers** (rules 1 and 2): the socket is `0660` in a folder whose group
 //! is `deltos-shellc`, and on every connection the caller's user id is read
@@ -76,6 +77,10 @@ pub struct Config {
     pub pack_data_owner: Option<(u32, u32)>,
     /// Extra folders packs are listed from, by name (`--pack-source`).
     pub pack_folders: Vec<(String, PathBuf)>,
+    /// systemd (tests and the browser rig: a stand-in).
+    pub units: Arc<dyn crate::services::Units>,
+    /// Where `/proc` and `/sys` are read from for the box's vitals.
+    pub vitals_root: PathBuf,
 }
 
 impl Config {
@@ -116,6 +121,7 @@ enum Authz {
     Backup(deltos_backup::Authorized),
     Addon(addons::Authorized),
     Pack(packs::Authorized),
+    Service(crate::services::Authorized),
 }
 
 struct Work {
@@ -263,6 +269,7 @@ impl Shell {
             Action::Backup(b) => deltos_backup::actions::authorize(b, &caller, &ask).map(Authz::Backup),
             Action::Addon(x) => addons::authorize(x, &caller, &ask).map(Authz::Addon),
             Action::Pack(x) => packs::authorize(x, &caller, &ask).map(Authz::Pack),
+            Action::Service(x) => crate::services::authorize(x, &caller, &ask).map(Authz::Service),
         };
         let authz = match authz {
             Ok(z) => z,
@@ -278,6 +285,7 @@ impl Shell {
             Authz::Backup(z) => z.by().to_string(),
             Authz::Addon(z) => z.by().to_string(),
             Authz::Pack(z) => z.by().to_string(),
+            Authz::Service(z) => z.by().to_string(),
         };
         if long {
             let id = random_id();
@@ -391,6 +399,27 @@ impl Shell {
                     "mac": x.mac, "address": x.address.to_string(), "device_name": x.device_name, "expires_unix": x.expires_unix,
                 })).collect::<Vec<_>>() }))
             }
+            "services" => {
+                self.reader(req, crate::services::LIST_PERMISSION)?;
+                let reg = addons::Register::load(&self.cfg.addons).map_err(internal)?;
+                let ms = addons::installed_manifests(&self.cfg.addons, &reg, None).map_err(internal)?;
+                Ok(json!({
+                    "services": crate::services::list(&ms, self.cfg.units.as_ref()),
+                    "box": crate::services::vitals(&self.cfg.vitals_root),
+                }))
+            }
+            "service_log" => {
+                self.reader(req, crate::services::LIST_PERMISSION)?;
+                let name = req.get("name").and_then(Value::as_str).unwrap_or("");
+                let reg = addons::Register::load(&self.cfg.addons).map_err(internal)?;
+                let ms = addons::installed_manifests(&self.cfg.addons, &reg, None).map_err(internal)?;
+                let m = ms
+                    .iter()
+                    .find(|m| m.id == name && m.run.form == deltos_apps::manifest::RunForm::Systemd)
+                    .ok_or_else(|| Failure::new("invalid_request", format!("no service {name:?} on this box")))?;
+                let lines = self.cfg.units.log(&m.run.entry, crate::services::LOG_LINES).map_err(|e| Failure::new("internal", e))?;
+                Ok(json!({ "name": name, "lines": lines }))
+            }
             "action_log" => {
                 self.reader(req, "admin.console")?;
                 let t = self.cfg.log.tail(200).map_err(|e| Failure::new("internal", e.to_string()))?;
@@ -436,6 +465,11 @@ fn run(cfg: &Config, jobs: &Mutex<BTreeMap<String, Job>>, finished: &Mutex<VecDe
             packs::perform(&env, z, &mut progress)
                 .map(|o| serde_json::to_value(o).unwrap())
                 .map_err(|e| Failure::new(e.code(), e.to_string()))
+        }
+        Authz::Service(z) => {
+            let reg = addons::Register::load(&cfg.addons).map_err(|e| Failure::new(e.code(), e.to_string()));
+            reg.and_then(|reg| addons::installed_manifests(&cfg.addons, &reg, None).map_err(|e| Failure::new(e.code(), e.to_string())))
+                .and_then(|ms| crate::services::perform(&ms, cfg.units.as_ref(), z).map_err(|(c, d)| Failure::new(&c, d)))
         }
         Authz::Addon(z) => {
             let mut progress = |s: &str| set_job(jobs, &w.job, |j| j.state = s.into());

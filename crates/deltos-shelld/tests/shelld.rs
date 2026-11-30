@@ -35,6 +35,33 @@ struct Box_ {
     admin: String,
     admin_pw: String,
     key: minisign::KeyPair,
+    units: Arc<FakeUnits>,
+}
+
+/// systemd, as far as these tests need it.
+#[derive(Default)]
+struct FakeUnits {
+    restarted: std::sync::Mutex<Vec<String>>,
+}
+impl deltos_shelld::services::Units for FakeUnits {
+    fn state(&self, unit: &str) -> Result<deltos_shelld::services::UnitState, String> {
+        let n = self.restarted.lock().unwrap().iter().filter(|u| *u == unit).count() as u64;
+        Ok(deltos_shelld::services::UnitState {
+            load: "loaded".into(),
+            active: if n == 0 { "failed".into() } else { "active".into() },
+            sub: "running".into(),
+            restarts: Some(n),
+            memory_bytes: Some(15 << 20),
+            since_unix: Some(1_800_000_000),
+        })
+    }
+    fn restart(&self, unit: &str) -> Result<(), String> {
+        self.restarted.lock().unwrap().push(unit.into());
+        Ok(())
+    }
+    fn log(&self, unit: &str, lines: usize) -> Result<Vec<String>, String> {
+        Ok((0..lines.min(3)).map(|i| format!("{unit}: line {i}")).collect())
+    }
 }
 
 impl Box_ {
@@ -191,6 +218,12 @@ fn start_with(deltd_uids: Vec<u32>, trust: Option<bool>) -> Box_ {
         Some(false) => Trust::from_base64(&minisign::KeyPair::generate_unencrypted_keypair().unwrap().pk.to_base64()).unwrap(),
         None => Trust::none(),
     };
+    // the base services a box runs, by their real manifests
+    std::fs::create_dir_all(&layout.programs).unwrap();
+    // (only home: an unmeasured one would change every add-on's fit check)
+    let src = format!("{}/../../system/apps/home.toml", env!("CARGO_MANIFEST_DIR"));
+    std::fs::copy(src, layout.programs.join("home.toml")).unwrap();
+    let units = Arc::new(FakeUnits::default());
     let cfg = Config {
         identityd: deltos_identity::Client::with_connections(&id_shelld, 2),
         log: ActionLog::open(&root.join("actions.log")).unwrap(),
@@ -206,6 +239,8 @@ fn start_with(deltd_uids: Vec<u32>, trust: Option<bool>) -> Box_ {
         pack_check: deltos_shelld::packs::Helper { program: env!("CARGO_BIN_EXE_deltos-pack-check").into(), user: None },
         pack_data_owner: None,
         pack_folders: vec![],
+        units: Arc::clone(&units) as Arc<dyn deltos_shelld::services::Units>,
+        vitals_root: root.join("no-proc"),
     };
     let shell = Shell::new(cfg, Box::new(deltos_backup::restore::NoServices));
     let sock = root.join("shelld.sock");
@@ -214,7 +249,7 @@ fn start_with(deltd_uids: Vec<u32>, trust: Option<bool>) -> Box_ {
 
     let id = deltos_identity::Client::with_connections(&id_deltd, 2);
     let admin = sign_in(&id, "admin", &admin_pw, true);
-    Box_ { shelld: Client::new(&sock), id, admin, admin_pw, key, dir }
+    Box_ { shelld: Client::new(&sock), id, admin, admin_pw, key, dir, units }
 }
 
 fn start() -> Box_ {
@@ -504,4 +539,36 @@ fn another_person_cannot_read_someone_s_job() {
     let a2 = sign_in(&b.id, "admin2", "second-admin-pass", true);
     let r = b.shelld.call(&json!({ "call": "job", "job": j["job"], "session": a2, "over_https": true }));
     assert_eq!(code(r), "invalid_request");
+}
+
+#[test]
+fn health_and_services_list_every_base_service_and_restart_one_by_name() {
+    let b = start();
+    let l = b.shelld.call(&json!({ "call": "list", "listing": "services", "session": b.admin, "over_https": true })).unwrap();
+    let svc = l["services"].as_array().unwrap();
+    let home = svc.iter().find(|s| s["name"] == "home").expect("home");
+    assert_eq!((home["health"].as_str(), home["unit"].as_str()), (Some("failed"), Some("deltos-deltd.service")), "{home}");
+    assert_eq!(home["memory_bytes"], 15u64 << 20);
+    assert!(home["floor_bytes"].is_u64(), "the floor its manifest declares");
+    assert!(l["box"]["cpus"].as_u64().unwrap() >= 1);
+    let log = b.shelld.call(&json!({ "call": "list", "listing": "service_log", "name": "home", "session": b.admin, "over_https": true })).unwrap();
+    assert_eq!(log["lines"][0], "deltos-deltd.service: line 0");
+    // over plain HTTP, nothing
+    let e = b.shelld.call(&json!({ "call": "list", "listing": "services", "session": b.admin, "over_https": false }));
+    assert_eq!(e.unwrap_err()["code"], "secure_connection_required");
+
+    let d = b.shelld.call(&json!({ "call": "describe", "action": "restart_service", "args": { "name": "home" } })).unwrap();
+    assert_eq!((d["permission"].as_str(), d["needs_reconfirm"].as_bool(), d["long"].as_bool()), (Some("service.restart"), Some(false), Some(true)));
+    let j = b.act(&b.admin, "restart_service", json!({ "name": "home" })).unwrap();
+    let j = b.wait(&b.admin, &j);
+    assert_eq!((j["state"].as_str(), j["result"]["health"].as_str()), (Some("done"), Some("healthy")), "{j}");
+    assert_eq!(*b.units.restarted.lock().unwrap(), vec!["deltos-deltd.service".to_string()]);
+    // only a name a manifest gives, never a unit
+    let j = b.act(&b.admin, "restart_service", json!({ "name": "sshd" })).unwrap();
+    assert_eq!(b.wait(&b.admin, &j)["state"], "failed");
+    assert_eq!(code(b.act(&b.admin, "restart_service", json!({ "name": "x;reboot" }))), "invalid_request");
+    assert_eq!(code(b.act(&b.admin, "restart_service", json!({ "unit": "deltos-deltd.service" }))), "invalid_request");
+    assert_eq!(b.units.restarted.lock().unwrap().len(), 1);
+    let log = std::fs::read_to_string(b.dir.path().join("actions.log")).unwrap();
+    assert!(log.contains("restart_service name=home"), "{log}");
 }

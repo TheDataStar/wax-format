@@ -593,6 +593,22 @@ await step("admin", async () => {
   await page.waitForSelector(".toast:has-text('Guest access is off')");
   check("stopping Guest access asks first, then it is off", (await page.textContent(`${W} .card2:has-text('Guest access')`)).includes("Off."));
 
+  // Health and services: what systemd says (a stand-in in this rig), log, restart
+  await page.locator(`${W} .side button`, { hasText: "Health and services" }).click();
+  await page.waitForSelector(`${W} .svc`);
+  const svcText = await page.textContent(`${W} .saved`);
+  check("Health and services lists the four base services, one stopped after a problem", (await page.locator(`${W} .svc`).count()) === 4 && svcText.includes("Stopped after a problem") && svcText.includes("Working") && svcText.includes("Memory"), svcText.slice(0, 500));
+  const hot = page.locator(`${W} .svc:has-text('Stopped after a problem')`);
+  await hot.locator("button", { hasText: "Log" }).click();
+  await hot.locator("pre.svclog:not([hidden])").waitFor();
+  check("a service's recent log lines open under it", (await hot.locator("pre.svclog").textContent()).includes("ready"));
+  await hot.locator("button", { hasText: "Restart" }).click();
+  await page.click(".ask button[type=submit]");
+  await page.waitForSelector(".toast:has-text('restarted')", { timeout: 60000 });
+  await page.waitForFunction((sel) => !document.querySelector(sel)?.textContent.includes("Stopped after a problem"), `${W} .saved`);
+  check("restarting it asks first, runs as a job, and it is working again", (await page.textContent(`${W} .saved`)).includes("restarted once"));
+  await shot(page, "26-admin-services.png");
+
   await page.locator(`${W} .side button`, { hasText: "Wi-Fi and network" }).click();
   await page.locator(`${W} .head button`, { hasText: "Change Wi-Fi" }).click();
   const sheet = page.locator(".formsheet");

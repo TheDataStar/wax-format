@@ -68,6 +68,11 @@ struct Args {
     /// shelld runs as root: the helper never runs as root.
     #[arg(long, default_value = "deltos-packcheck")]
     pack_check_user: String,
+    /// systemctl, for Health and services (tests: a stand-in script).
+    #[arg(long, default_value = "systemctl")]
+    systemctl: PathBuf,
+    #[arg(long, default_value = "journalctl")]
+    journalctl: PathBuf,
 }
 
 /// The uid and primary gid of a user.
@@ -182,6 +187,8 @@ fn run(a: Args) -> Result<(), String> {
         pack_check: packs::Helper { program: a.pack_check, user: if am_root { helper_user } else { None } },
         pack_data_owner: data_owner,
         pack_folders,
+        units: std::sync::Arc::new(deltos_shelld::services::Systemctl { systemctl: a.systemctl.clone(), journalctl: a.journalctl.clone() }),
+        vitals_root: PathBuf::from("/"),
     };
     let services: Box<dyn deltos_backup::Services + Send> =
         if system { Box::new(Systemd) } else { Box::new(deltos_backup::restore::NoServices) };

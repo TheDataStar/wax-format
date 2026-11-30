@@ -75,9 +75,27 @@ shelld forgets them (the log keeps the outcome).
 | Built | Not built yet (refused by name: "on the list but not built yet") |
 |---|---|
 | `approve_name`, `remove_name`, `set_address_reservation`, `remove_address_reservation`, `set_uplink_sharing`, `configure_ap` (network, `deltos_net::actions`) | |
-| `start_backup`, `review_backup`, `restore_backup` (`deltos_backup::actions`) | `mount_removable`, `eject_removable`, `convert_zim_from_drive`, `stage_upload`, `join_network`, `restart_service`, `pair_box`, `apply_update`, `roll_back_update` |
+| `start_backup`, `review_backup`, `restore_backup` (`deltos_backup::actions`) | `mount_removable`, `eject_removable`, `convert_zim_from_drive`, `stage_upload`, `join_network`, `pair_box`, `apply_update`, `roll_back_update` |
 | `install_addon`, `update_addon`, `roll_back_addon`, `remove_addon`, `set_addon_running` (§4) | `power_box`, `set_clock`, `set_language`, `set_home_screen`, `save_support_file`, `export_activity` (stage 4, with the dashboard) |
 | `install_pack`, `remove_pack`, `roll_back_pack` (§7) | |
+| `restart_service` (base services, §3.2; 2026-11-30) | |
+
+### 3.2 Health and services (2026-11-30)
+
+`crates/deltos-shelld/src/services.rs`. Two listings, both behind
+`admin.console`: `services` gives each base service whose manifest
+(`/usr/lib/deltos/apps/*.toml`, systemd form) names a unit, with its health in
+contract §7.1's words (`healthy`, `starting`, `restarting`, `stopped`,
+`failed`, from `systemctl show`'s ActiveState and SubState), memory now
+against its declared floor, restarts and since when; and the box's own load,
+memory, the hottest thermal zone and, on a Raspberry Pi, whether it is
+throttled now. `service_log` gives the last 40 journal lines of one service,
+named by its manifest's name, never a unit typed in. `restart_service`
+(`service.restart`, no re-confirm, a job) restarts one base service by that
+name; a name no manifest gives is refused, so `ssh` or any other unit cannot
+be reached. `systemctl` and `journalctl` are flags (`--systemctl`,
+`--journalctl`) so the browser rig can answer from a file; the VM recipe uses
+the real ones.
 
 Each family keeps its own type, checks and `Authorized` in the crate that
 owns what it changes: nothing in those crates changes the box except through
@@ -208,8 +226,8 @@ a drive on an admin's request.
 - **`convert_zim_from_drive`, `stage_upload`**: how a box-converted or
   uploaded pack is trusted is open (privilege boundary §14).
 - **`join_network`**: needs the Wi-Fi scan listing (E3 client mode).
-- **`restart_service`**: needs G1 for add-ons; base services restart on
-  failure on their own.
+- **`restart_service` for add-ons**: needs G1. Base services are built
+  (§3.2); each also restarts on failure on its own.
 - **The internal list** (§9): its callers (`identityd` on kiosk sign-out,
   `deltd`'s catalogue, the health daemon) do not call shelld yet.
 - **`deltd`'s side**: the endpoints that pass requests to shelld (deltd API
