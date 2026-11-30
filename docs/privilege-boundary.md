@@ -163,7 +163,7 @@ The first version of the closed list. Permission names are contract §4 names; `
 | `set_clock` | Set the time from the admin's device, and the time zone; then `deltos-tls` reissues certificates made under the untrusted clock (**built 2026-11-30**, `docs/shelld.md` §3.4: refused before the clock floor and while NTP keeps the time) | time from the device; time zone from the listing | `admin.console` | No |
 | `set_language` | **[Proposed 2026-11-22]** The shell's default language | language from the listing | `admin.console` | No |
 | `set_home_screen` | **[Proposed 2026-11-22]** Featured packs and apps, the notice to everyone, guest access | ids from the library and app listings; notice text within a fixed length | `content.install` | No |
-| `save_support_file` / `export_activity` | **[Proposed 2026-11-22]** Write the support file (no names or personal data) or the action log to a mounted drive | drive id | `admin.console` | No |
+| `save_support_file` / `export_activity` | **[Built 2026-11-30, `docs/shelld.md` §3.6]** Write the support file (no names or personal data) or the action log to a mounted drive | drive id | `admin.console` | No |
 
 - **Listings are reads, and come first.** Drive contents, Wi-Fi scans, uploads and available updates are listed by read calls that hand out the ids the actions above take (rule 6). A listing shows each person only what they could act on or see.
 - **Long actions return a job.** `install_pack`, `convert_zim_from_drive`, backups and updates report progress through the job states of contract §7.2. The permission is checked when the job starts; a job already running is not stopped if the person signs out.

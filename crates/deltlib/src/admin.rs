@@ -98,6 +98,11 @@ fn route(method: &Method, segs: &[&str]) -> Option<Result<Route, &'static str>> 
         (["drives", _, "mount"], _) => return Some(Err("POST")),
         (["drives", id, "eject"], "POST") => Act("eject_removable", vec![("drive", s(id))]),
         (["drives", _, "eject"], _) => return Some(Err("POST")),
+        // the support file and the action log, to a drive (docs/shelld.md §3.6)
+        (["drives", id, "support-file"], "POST") => Act("save_support_file", vec![("drive", s(id))]),
+        (["drives", _, "support-file"], _) => return Some(Err("POST")),
+        (["drives", id, "activity"], "POST") => Act("export_activity", vec![("drive", s(id))]),
+        (["drives", _, "activity"], _) => return Some(Err("POST")),
         // system updates (docs/shelld.md §3.5)
         (["updates"], "GET") => List("updates", "system.update"),
         (["updates"], "POST") => Act("apply_update", vec![]),

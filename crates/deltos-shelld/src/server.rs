@@ -140,6 +140,7 @@ enum Authz {
     Storage(crate::storage::Authorized),
     Power(crate::power::Authorized),
     Update(crate::updates::Authorized),
+    Support(crate::support::Authorized),
 }
 
 struct Work {
@@ -291,6 +292,7 @@ impl Shell {
             Action::Storage(x) => crate::storage::authorize(x, &caller, &ask).map(Authz::Storage),
             Action::Power(x) => crate::power::authorize(x, &caller, &ask).map(Authz::Power),
             Action::Update(x) => crate::updates::authorize(x, &caller, &ask).map(Authz::Update),
+            Action::Support(x) => crate::support::authorize(x, &caller, &ask).map(Authz::Support),
         };
         let authz = match authz {
             Ok(z) => z,
@@ -310,6 +312,7 @@ impl Shell {
             Authz::Storage(z) => z.by().to_string(),
             Authz::Power(z) => z.by().to_string(),
             Authz::Update(z) => z.by().to_string(),
+            Authz::Support(z) => z.by().to_string(),
         };
         // a restart or shut-down never cuts a job short: it waits for none
         // and is refused while one runs (docs/shelld.md §3.4)
@@ -533,6 +536,14 @@ fn run(cfg: &Config, jobs: &Mutex<BTreeMap<String, Job>>, finished: &Mutex<VecDe
         Authz::Power(z) => crate::power::perform(cfg.host.as_ref(), cfg.units.as_ref(), z).map_err(|(c, d)| Failure::new(&c, d)),
         Authz::Update(z) => crate::updates::perform(&cfg.updates, &cfg.update_sources(), &cfg.update_trust, Arc::clone(&cfg.host), z)
             .map_err(|p| Failure::new(p.code, p.detail)),
+        Authz::Support(z) => crate::support::perform(
+            &cfg.drives,
+            z,
+            now(),
+            || support_report(cfg),
+            || cfg.log.tail(usize::MAX).map_err(|e| e.to_string()),
+        )
+        .map_err(|(c, d)| Failure::new(&c, d)),
         Authz::Addon(z) => {
             let mut progress = |s: &str| set_job(jobs, &w.job, |j| j.state = s.into());
             addons::perform(&cfg.addons, z, &cfg.sources(), &cfg.trust, &addons::Measured(&cfg.addons), &mut progress)
@@ -579,6 +590,61 @@ fn run(cfg: &Config, jobs: &Mutex<BTreeMap<String, Job>>, finished: &Mutex<VecDe
     if let Some(tx) = w.reply {
         let _ = tx.send(r);
     }
+}
+
+/// What a support file says about the box: no names, no personal data
+/// (`docs/shelld.md` §3.6). Each part that cannot be read says why instead.
+fn support_report(cfg: &Config) -> Value {
+    let manifests = addons::Register::load(&cfg.addons)
+        .and_then(|reg| addons::installed_manifests(&cfg.addons, &reg, None).map(|ms| (reg, ms)));
+    let (services, logs, addons_v) = match &manifests {
+        Ok((reg, ms)) => {
+            let logs: serde_json::Map<String, Value> = ms
+                .iter()
+                .filter(|m| m.run.form == deltos_apps::manifest::RunForm::Systemd)
+                .map(|m| {
+                    let lines = cfg.units.log(&m.run.entry, crate::services::LOG_LINES).unwrap_or_default();
+                    (m.id.clone(), json!(lines.iter().map(|l| crate::support::mask(l)).collect::<Vec<_>>()))
+                })
+                .collect();
+            let addons_v: Vec<Value> = reg.apps.iter().map(|(id, r)| json!({ "id": id, "version": r.version, "wanted_running": r.wanted_running })).collect();
+            (json!(crate::services::list(ms, cfg.units.as_ref())), Value::Object(logs), json!(addons_v))
+        }
+        Err(e) => (json!({ "unreadable": e.to_string() }), Value::Null, Value::Null),
+    };
+    let packs_v = packs::installed_files(&cfg.packs)
+        .map(|fs| json!(fs.iter().map(|f| json!({ "archive_uuid": f.archive_uuid, "bytes": f.bytes })).collect::<Vec<_>>()))
+        .unwrap_or_else(|e| json!({ "unreadable": e.to_string() }));
+    let drives: Vec<Value> = crate::storage::drives(cfg.mounter.as_ref(), &cfg.drives)
+        .map(|ds| ds.iter().map(|d| json!({ "fstype": d.fstype, "size_bytes": d.size_bytes, "supported": d.supported, "open": d.open, "writable": d.writable })).collect())
+        .unwrap_or_default();
+    json!({
+        "kind": "deltos-support-file",
+        "schema": 1,
+        "says": "How this box is, for whoever helps its admin. No names, no personal data, no addresses; nothing was sent anywhere.",
+        "release": cfg.updates.current().ok(),
+        "capability": std::fs::read_to_string(&cfg.addons.capability).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()),
+        "clock": crate::power::listing(cfg.host.as_ref(), now() as i64).ok().map(|mut c| {
+            // the box's list of time zones says nothing about it
+            if let Some(o) = c.as_object_mut() {
+                o.remove("time_zones");
+            }
+            c
+        }),
+        "box": crate::services::vitals(&cfg.vitals_root),
+        "services": services,
+        "service_logs": logs,
+        "space": crate::storage::space(&crate::storage::Places {
+            packs: &cfg.packs.packs,
+            packs_data: &cfg.packs.packs_data,
+            addon_programs: &cfg.addons.programs,
+            addon_data: &cfg.addons.data,
+        }),
+        "drives": drives,
+        "packs": packs_v,
+        "addons": addons_v,
+        "activity": crate::support::activity_without_people(&cfg.log.tail(crate::support::ACTIVITY_ENTRIES).unwrap_or_default()),
+    })
 }
 
 /// Serve the socket forever: a thread per connection, only from deltd.

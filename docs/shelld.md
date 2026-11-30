@@ -76,12 +76,13 @@ shelld forgets them (the log keeps the outcome).
 |---|---|
 | `approve_name`, `remove_name`, `set_address_reservation`, `remove_address_reservation`, `set_uplink_sharing`, `configure_ap` (network, `deltos_net::actions`) | |
 | `start_backup`, `review_backup`, `restore_backup` (`deltos_backup::actions`) | `convert_zim_from_drive`, `stage_upload`, `join_network`, `pair_box` |
-| `install_addon`, `update_addon`, `roll_back_addon`, `remove_addon`, `set_addon_running` (§4) | `set_language`, `set_home_screen`, `save_support_file`, `export_activity` (§6 says why each waits) |
+| `install_addon`, `update_addon`, `roll_back_addon`, `remove_addon`, `set_addon_running` (§4) | `set_language`, `set_home_screen` (§6 says why each waits) |
 | `install_pack`, `remove_pack`, `roll_back_pack` (§7) | |
 | `restart_service` (base services, §3.2; 2026-11-30) | |
 | `mount_removable`, `eject_removable` (§3.3; 2026-11-30) | |
 | `power_box`, `set_clock` (§3.4; 2026-11-30) | |
 | `apply_update`, `roll_back_update` (§3.5; 2026-11-30) | |
+| `save_support_file`, `export_activity` (§3.6; 2026-11-30) | |
 
 ### 3.2 Health and services (2026-11-30)
 
@@ -251,6 +252,36 @@ makes. Shelld reads the request into the family's fixed shape
 (`deny_unknown_fields`: an extra argument is an error, never ignored) and
 hands it over.
 
+### 3.6 The support file and the activity export (2026-11-30)
+
+Two files an admin writes to a drive on request, to hand to whoever helps
+them (privilege boundary §8). Nothing is ever sent anywhere (contract §16).
+Both take a drive id from a listing, need `admin.console` over a secure
+session, and ask no password again: they change nothing on the box. The
+drive must be open for writing (as for a backup, §3.3). The file is written
+beside its final name and renamed into place, then the folder is synced.
+
+**`save_support_file`** writes `deltos-support-<unix time>.json`. Its
+contents were decided under delegation, to answer "what is wrong with this
+box" without telling anyone who uses it:
+
+| Carried | Left out, and why |
+|---|---|
+| The running release; the capability record; the clock (time zone, NTP, whether it is trusted) | The box's list of time zones: it says nothing about the box |
+| Each base service's state, memory and restarts, and its last 40 log lines, with network and hardware addresses masked (`[address]`, `[hardware address]`) | Anything else from the journal. DeltOS's services log no reading by design (no query log, contract §16), so the lines left are about the services |
+| The box's vitals and space; each drive's type, size and whether it is open | Drive labels: a label is whatever its owner named it ("Amara's stick") |
+| Installed packs by id and size, add-ons by id and version | Names of people anywhere |
+| The action log's last 200 entries as when, which action and how it ended | Who (`by`), the arguments and the detail: these can name a person, a Wi-Fi network or a drive |
+
+**`export_activity`** writes `deltos-activity-<unix time>.jsonl`: the action
+log as kept (§5), the admin's own record of who changed what. It names
+people by profile id only, and secrets were never in it.
+
+deltd: `POST /drives/{id}/support-file` and `POST /drives/{id}/activity`
+(API §6.8). The WebOS offers them in Box settings' About ("Save a support
+file") and Activity ("Save to a drive"), and sends the admin to Storage to
+open a drive when none is open for writing.
+
 ## 4. Add-ons
 
 ### 4.1 The pipeline
@@ -381,8 +412,8 @@ a drive on an admin's request.
   stage 19): the home screen is what the box offers, kept in `deltd`'s
   catalog like the Guest choice per pack, and changes nothing of the
   box's system. The name stays as the permission it is held to.
-- **`save_support_file`, `export_activity`**: wait for the support file's
-  contents and F14's aggregate export to be designed.
+- **`save_support_file`, `export_activity`**: built 2026-11-30, §3.6. F14's
+  aggregate export is a separate thing and still waits for its design.
 - **`convert_zim_from_drive`, `stage_upload`**: how a box-converted or
   uploaded pack is trusted is open (privilege boundary §14).
 - **`join_network`**: needs the Wi-Fi scan listing (E3 client mode).

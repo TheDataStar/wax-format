@@ -1051,12 +1051,13 @@ const PAGES = {
     ];
   },
 
-  async activity() {
+  async activity({ go }) {
     const log = ((await get("/audit")).entries || []).slice().reverse();
-    return [head(t("admin.activity")), h("p.muted", t("admin.activity.more")), log.length ? activityRows(log) : empty("clock", t("admin.noActivity"))];
+    return [head(t("admin.activity"), btn(t("admin.toDrive.activity"), "download", () => saveToDrive("activity", go))),
+      h("p.muted", t("admin.activity.more")), log.length ? activityRows(log) : empty("clock", t("admin.noActivity"))];
   },
 
-  async about() {
+  async about({ go }) {
     const [s, c] = await Promise.all([get("/status"), get("/certificate").catch(() => null)]);
     return [
       head(t("admin.about")),
@@ -1066,10 +1067,35 @@ const PAGES = {
         h("dt", t("admin.features")), h("dd", Object.entries(s.features || {}).filter(([, on]) => on).map(([k]) => k).join(", ")),
         c ? h("dt", t("trust.fingerprint")) : null, c ? h("dd.mono.fp", c.fingerprint_sha256) : null)),
       card(t("admin.cap"), measured(s.capability)),
-      card(t("admin.notYet"), h("p.muted", t("admin.notYet.more"))),
+      card(t("admin.support"), h("p.muted", t("admin.support.more")),
+        h("div.acts", btn(t("admin.toDrive.support"), "download", () => saveToDrive("support-file", go)))),
     ];
   },
 };
+
+/**
+ * Write the support file or the action log to a drive open for writing
+ * (docs/shelld.md §3.6). Nothing is sent anywhere: the admin carries it.
+ */
+async function saveToDrive(kind, go) {
+  let drives = [];
+  try { drives = ((await get("/storage")).drives || []).filter((d) => d.open && d.writable); } catch (e) { return failed(e); }
+  if (!drives.length) {
+    toast(t("admin.toDrive.none"), { error: true, more: t("admin.toDrive.none.more") });
+    return go("storage");
+  }
+  let drive = drives[0].id;
+  if (drives.length > 1) {
+    const v = await form({ title: t(kind === "activity" ? "admin.toDrive.activity" : "admin.toDrive.support"), ok: t("admin.toDrive.ok"),
+      fields: [{ key: "drive", type: "select", label: t("admin.toDrive.which"), options: drives.map((d) => [d.id, d.label || d.id]), value: drive }] });
+    if (!v) return;
+    drive = v.drive;
+  }
+  try {
+    const r = await change("POST", `/drives/${enc(drive)}/${kind}`, {});
+    if (r) toast(t("admin.toDrive.saved", { file: r.file }), { more: t("admin.toDrive.saved.more") });
+  } catch (e) { failed(e); }
+}
 
 /**
  * The box's clock needs the admin: it is before the clock floor (a box with no

@@ -878,6 +878,25 @@ await step("admin", async () => {
   check("Activity lists every change: the backup, its review, the Wi-Fi, the clock and the update, made by you", act.includes("Backed up the box") && act.includes("Opened a backup to review") && act.includes("Changed the Wi-Fi") && act.includes("Set the clock") && act.includes("Updated DeltOS") && act.includes("You"), act.slice(0, 500));
   await shot(page, "22-admin-activity.png");
 
+  // the action log and a support file, written to the drive open for writing; nothing sent anywhere
+  const stick = path.join(DIR, "sh/drives/usb-stick");
+  await page.locator(`${W} .head button`, { hasText: "Save to a drive" }).click();
+  await page.waitForSelector(".toast:has-text('Saved deltos-activity-')");
+  const actFile = fs.readdirSync(stick).find((f) => f.startsWith("deltos-activity-"));
+  check("the admin saves the action log to the drive", !!actFile && fs.readFileSync(path.join(stick, actFile), "utf8").includes("configure_ap"), String(actFile));
+  await page.locator(`${W} .side button`, { hasText: "About" }).click();
+  await page.locator(`${W} button`, { hasText: "Save a support file" }).click();
+  await page.waitForSelector(".toast:has-text('Saved deltos-support-')");
+  const supFile = fs.readdirSync(stick).find((f) => f.startsWith("deltos-support-"));
+  const sup = supFile ? fs.readFileSync(path.join(stick, supFile), "utf8") : "";
+  let supJson = {};
+  try { supJson = JSON.parse(sup); } catch { /* checked below */ }
+  check("a support file says how the box is, with no names, passwords or addresses in it",
+    supJson.kind === "deltos-support-file" && Array.isArray(supJson.activity) && supJson.activity.length > 0 && supJson.services &&
+    !sup.includes("Ms Reyes") && !sup.includes("Okafor") && !sup.includes("Chidi") && !sup.includes(state.admin.password) && !sup.includes(state.addr) && !sup.includes("\"by\""),
+    sup.slice(0, 400));
+  await shot(page, "39-admin-support.png");
+
   await page.locator(`${W} .side button`, { hasText: "Overview" }).click();
   await page.waitForSelector(`${W} .stats`);
   const ov2 = await page.textContent(`${W} .saved`);

@@ -14,6 +14,7 @@ use crate::packs;
 use crate::power;
 use crate::services;
 use crate::storage;
+use crate::support;
 use crate::updates;
 use deltos_backup::Passphrase;
 use deltos_net::{Secret, Target};
@@ -29,6 +30,7 @@ pub enum Action {
     Storage(storage::Action),
     Power(power::Action),
     Update(updates::Action),
+    Support(support::Action),
 }
 
 /// Built and dispatched by this shelld (privilege boundary §8). The rest of
@@ -59,6 +61,8 @@ pub const BUILT: &[&str] = &[
     "set_clock",
     "apply_update",
     "roll_back_update",
+    "save_support_file",
+    "export_activity",
 ];
 
 /// On privilege boundary §8, not built yet (`docs/shelld.md` §6 says why each waits).
@@ -69,8 +73,6 @@ pub const NOT_BUILT: &[&str] = &[
     "pair_box",
     "set_language",
     "set_home_screen",
-    "save_support_file",
-    "export_activity",
 ];
 
 fn args<T: for<'de> Deserialize<'de>>(v: &Value) -> Result<T, String> {
@@ -264,6 +266,8 @@ impl Action {
                 args::<Empty>(a)?;
                 Action::Update(updates::Action::RollBackUpdate)
             }
+            "save_support_file" => Action::Support(support::Action::SaveSupportFile { drive: args::<storage::DriveArg>(a)?.drive }),
+            "export_activity" => Action::Support(support::Action::ExportActivity { drive: args::<storage::DriveArg>(a)?.drive }),
             n if NOT_BUILT.contains(&n) => return Err(format!("{n} is on the action list but not built yet")),
             n => return Err(format!("{n:?} is not an action")),
         })
@@ -279,6 +283,7 @@ impl Action {
             Action::Storage(a) => a.name(),
             Action::Power(a) => a.name(),
             Action::Update(a) => a.name(),
+            Action::Support(a) => a.name(),
         }
     }
 
@@ -292,6 +297,7 @@ impl Action {
             Action::Storage(a) => a.permission(),
             Action::Power(a) => a.permission(),
             Action::Update(a) => a.permission(),
+            Action::Support(a) => a.permission(),
         }
     }
 
@@ -305,6 +311,7 @@ impl Action {
             Action::Storage(a) => a.needs_reconfirm(),
             Action::Power(a) => a.needs_reconfirm(),
             Action::Update(a) => a.needs_reconfirm(),
+            Action::Support(a) => a.needs_reconfirm(),
         }
     }
 
@@ -321,6 +328,7 @@ impl Action {
             Action::Storage(a) => a.args_digest(),
             Action::Power(a) => a.args_digest(),
             Action::Update(a) => a.args_digest(),
+            Action::Support(a) => a.args_digest(),
         }
     }
 
@@ -335,6 +343,7 @@ impl Action {
             Action::Storage(a) => a.is_long(),
             Action::Power(a) => a.is_long(),
             Action::Update(a) => a.is_long(),
+            Action::Support(a) => a.is_long(),
         }
     }
 
@@ -354,6 +363,7 @@ impl Action {
             Action::Storage(a) => a.summary(),
             Action::Power(a) => a.summary(),
             Action::Update(a) => a.summary(),
+            Action::Support(a) => a.summary(),
         }
     }
 }

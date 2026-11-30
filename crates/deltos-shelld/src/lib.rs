@@ -14,6 +14,7 @@ pub mod server;
 pub mod services;
 pub mod power;
 pub mod storage;
+pub mod support;
 pub mod updates;
 
 pub use action::Action;
