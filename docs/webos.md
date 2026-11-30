@@ -127,6 +127,22 @@ Measured by the browser check (2026-11-29, Chromium, 13 files). An app's own fil
 
 The browser check fails if the first visit passes **60,000 bytes**. `deltlib/tests/webos.rs` also adds up every file the screen has, apps not yet opened included (**75,896 bytes** gzipped at stage 4; 64,801 at stage 3), and fails past **100,000**. On the box's Wi-Fi (`base-addons-admin.md` §4, the radio is the limit) forty phones joining at once cost under 2 MB together, once. A jump in this number means something heavy slipped in.
 
+### On the emulated ARM64 box (stage 5, 2026-11-29)
+
+`system/tests/vm/webos-load.py` runs inside the VM recipe (`system/tests/vm/run.sh`: aarch64, 2 GB, 4 cores, the box installed and booted as on real hardware) from the virtual phone, over the virtual Wi-Fi, through the box's own DNS. It loads the screen as a browser does on a first visit (the page, then every module it imports, gzip asked for), then a second visit, then every app's files, then forty phones opening the screen at once. Result: **7 of 7 checks**, the recipe **235 of 235** (`RESULT PASS`).
+
+| | Measured on ARM64 (emulated) |
+|---|---|
+| First visit | **13 files, 51,156 bytes**: byte for byte what the browser check measured on x86 |
+| Second visit (the page's `304`) | **506 bytes** |
+| Every file the screen has, every app opened | 24 files, 90,313 bytes |
+| 40 phones at once | all 40 got the whole screen; 2,046,240 bytes together |
+| `deltd`'s memory across those 40 | 13.1 MiB before, 14.2 MiB after |
+
+What this settles: the box serves the screen on ARM64 exactly as on x86, compressed and cached the same way, and forty phones arriving together cost the radio about 2 MB once and `deltd` about 1 MiB. **What it does not settle is speed.** The emulator runs ARM code on an x86 machine in software, and the phones run on the same four emulated cores. A first visit took 1.8 s and 192.5 ms of `deltd`'s processor time there, against 13 ms and 1.0 ms on the x86 rig, and forty at once took 127 s. Those are figures for the emulator, not for a board. A Pi's real figures wait for hardware testing (on hold, Commander, 2026-11-20); the recipe reports the same keys (`webos_*` in `measure.txt`), so the real board's numbers will drop in alongside.
+
+The capacity record's `first_visit_bytes` (`crates/deltos-apps/capacity/measured-x86-dev-one-core.toml`) now counts the screen as well: 829,968 (the pack's shared files, measured before the WebOS existed) + 51,156 = **881,124**.
+
 ## 6. How it is checked
 
 * `cargo test -p deltlib --test webos` and the unit tests in `webos.rs`: headers, caching, gzip round trip, `304`, `404`/`405`, the WebOS on its hostname only and the API unchanged, the size budget, no inline script, every file listed.
@@ -156,4 +172,4 @@ The QR check needs a QR reader: Python with `zxing-cpp` and `Pillow`, named by `
 2. **Personal reading** (built 2026-11-29): bookmarks, highlights with notes, reading lists, history and export (API §6.5, §6.7) as apps and as reader tools; reader mode; `pack_opened` and `pack_closed` progress events.
 3. **Classroom** (built 2026-11-29): a teacher's lists assigned to a class and who opened or completed each item (API §6.6, HTTPS), sign-in cards to print, the class's students.
 4. **Box settings, the Admin Dashboard** (built 2026-11-29): `base-addons-admin.md` §8 on the admin endpoints (API §6.8), over HTTPS with re-confirmation: overview, packs, add-ons, Wi-Fi and network, backups and restore review, activity.
-5. **Measure** on the emulated ARM64 box (and the real one when testing starts), and fix what that finds. The capacity record's `first_visit_bytes` (`crates/deltos-apps/capacity/measured-x86-dev-one-core.toml`, 829,968, measured before the WebOS existed) is to be measured again against the real screen then.
+5. **Measure** (done on the emulated ARM64 box 2026-11-29, §5): the same bytes as on x86, forty phones at once whole, `deltd` about 1 MiB more; the capacity record counts the screen. Speed on a real board waits for hardware testing.

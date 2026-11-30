@@ -168,6 +168,7 @@ article URL in turn; CPU from `/proc/<pid>/stat`, memory from
 |---|---:|---:|
 | A page's own HTML and files (mean) | 9,123 | 3,021 |
 | The pack's shared scripts and styles (26 files, fetched once per device) | 829,968 | 228,682 |
+| The DeltOS WebOS, first visit (13 files, once per device; measured 2026-11-29, `docs/webos.md` §5) | 51,156 (gzipped) | 51,156 |
 
 Idle memory: `deltd` 13.4 MiB with one pack, `identityd` 5.3 MiB with one admin.
 
