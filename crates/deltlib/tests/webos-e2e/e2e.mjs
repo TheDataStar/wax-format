@@ -632,6 +632,22 @@ await step("admin", async () => {
   check("About shows what the box measured: profile, memory, processor, Wi-Fi", ["A classroom", "4 GB", "ARM (64-bit)", "Can make its own Wi-Fi", "Keeps time when off"].every((x) => capText.includes(x)), capText.slice(0, 400));
   await shot(page, "28-admin-about.png");
 
+  // Storage: what uses the space; drives opened read-only, NTFS refused by name, eject
+  await page.locator(`${W} .side button`, { hasText: "Storage" }).click();
+  await page.waitForSelector(`${W} .row.item:has-text('CLASS USB')`);
+  const stoText = await page.textContent(`${W} .saved`);
+  check("Storage shows the space used and each drive: the FAT stick plugged in, the NTFS drive refused by name, never the box's own disk", stoText.includes("Free") && stoText.includes("Packs") && stoText.includes("Plugged in") && stoText.includes("Cannot open: NTFS") && !stoText.includes("mmcblk0p2"), stoText.slice(0, 600));
+  const usb = page.locator(`${W} .row.item:has-text('CLASS USB')`);
+  await usb.locator("button", { hasText: /^Open$/ }).click();
+  await page.waitForSelector(".toast:has-text('CLASS USB is open')");
+  await page.waitForSelector(`${W} .row.item:has-text('CLASS USB'):has-text('Open to read')`);
+  check("the admin opens a drive, read-only", (await usb.textContent()).includes("Open to read"));
+  await shot(page, "29-admin-storage.png");
+  await usb.locator("button", { hasText: "Eject" }).click();
+  await page.waitForSelector(".toast:has-text('safe to unplug')");
+  await page.waitForSelector(`${W} .row.item:has-text('CLASS USB'):has-text('Plugged in')`);
+  check("and ejects it: safe to unplug", (await usb.textContent()).includes("Plugged in"));
+
   await page.locator(`${W} .side button`, { hasText: "Wi-Fi and network" }).click();
   await page.locator(`${W} .head button`, { hasText: "Change Wi-Fi" }).click();
   const sheet = page.locator(".formsheet");

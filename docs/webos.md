@@ -63,6 +63,7 @@ The Classroom app shows for anyone in a class (the session's `class_or_group`) o
 | Guest access | In People: "Allow Guest access" (off on a new box) and stop it, which signs Guest out everywhere; in Packs: "Let guests read" or "Hide from guests" on each pack, the admin's choice over the pack's own (stage 9). |
 | Sign-in and security | The secure sign-ins open now (who, on the box's screen or their own device, when they signed in and last used it), Sign out for any but this device; a warning with "Add an admin" while the box has one admin; the box's certificate fingerprint and download; how long each kind of sign-in lasts (stage 12). |
 | Health and services | Each base service with its health as a dot and a word ("Working", "Stopped after a problem"), memory now against its floor, restarts and since when; its last log lines; Restart for holders of `service.restart`, followed as a job; the box's processor load, memory, temperature and throttling (stage 11). |
+| Storage | The box's free space and what uses it (packs, packs' own data, add-ons, system and other); each drive plugged in with its name, format and size; Open (read-only), Open for a backup, Eject; a drive in a format the box does not open (NTFS) shown and refused by name (stage 15). |
 | Wi-Fi and network | Change the hotspot (name, password, country, channel; asks for the password again), devices connected now with name-it and keep-this-address, names on the network, and sharing an uplink. |
 | Backups | Drives, "Back up now" (drive, passphrase typed twice, 10 characters minimum), and restore as two steps: open the backup and review what it would bring back (people, admins, packs to reinstall, Wi-Fi, whether the certificate is the same), then restore. |
 | Activity | Every change from shelld's action log, in plain words, who made it and how it went. |
@@ -77,6 +78,8 @@ The Classroom app shows for anyone in a class (the session's `class_or_group`) o
 **Stage 13 (2026-11-30):** `GET /status` now carries the capability record, as API §6.8 always said it would, and About in Box settings shows it in plain words; `benchmark.view` joins the base permission catalogue (contract §4.2 lists it).
 
 **Stage 14 (2026-11-30), "Finish setting up":** Overview shows "Finish setting up, n of 6 done" with a bar and the six steps the box can check, each opening the place to do it, until all are done (`base-addons-admin.md` §8; identityd marks the first admin's printed password until they change it themselves, `identityd.md` §5.4).
+
+**Stage 15 (2026-11-30), Storage:** shelld opens and ejects USB drives (FAT, exFAT, ext4; read-only unless for a backup; decided and recorded in `docs/shelld.md` §3.3) and reports what uses the box's space; Box settings shows both.
 
 Only what the box can carry out today is shown. Storage, power and time, the home screen, updates, other boxes and the first-run wizard (`base-addons-admin.md` §8) wait for their shelld actions (`docs/shelld.md` §6); About says they come later rather than showing controls that do nothing.
 

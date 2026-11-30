@@ -75,10 +75,11 @@ shelld forgets them (the log keeps the outcome).
 | Built | Not built yet (refused by name: "on the list but not built yet") |
 |---|---|
 | `approve_name`, `remove_name`, `set_address_reservation`, `remove_address_reservation`, `set_uplink_sharing`, `configure_ap` (network, `deltos_net::actions`) | |
-| `start_backup`, `review_backup`, `restore_backup` (`deltos_backup::actions`) | `mount_removable`, `eject_removable`, `convert_zim_from_drive`, `stage_upload`, `join_network`, `pair_box`, `apply_update`, `roll_back_update` |
+| `start_backup`, `review_backup`, `restore_backup` (`deltos_backup::actions`) | `convert_zim_from_drive`, `stage_upload`, `join_network`, `pair_box`, `apply_update`, `roll_back_update` |
 | `install_addon`, `update_addon`, `roll_back_addon`, `remove_addon`, `set_addon_running` (§4) | `power_box`, `set_clock`, `set_language`, `set_home_screen`, `save_support_file`, `export_activity` (stage 4, with the dashboard) |
 | `install_pack`, `remove_pack`, `roll_back_pack` (§7) | |
 | `restart_service` (base services, §3.2; 2026-11-30) | |
+| `mount_removable`, `eject_removable` (§3.3; 2026-11-30) | |
 
 ### 3.2 Health and services (2026-11-30)
 
@@ -96,6 +97,51 @@ name; a name no manifest gives is refused, so `ssh` or any other unit cannot
 be reached. `systemctl` and `journalctl` are flags (`--systemctl`,
 `--journalctl`) so the browser rig can answer from a file; the VM recipe uses
 the real ones.
+
+### 3.3 Storage and drives (2026-11-30)
+
+`crates/deltos-shelld/src/storage.rs`.
+
+**Decided 2026-11-30: the filesystem types rule 19 leaves to Track E.**
+Track E named none, and under Commander's delegation the recommended
+choice was taken rather than leaving drives unbuilt: the box opens **FAT
+(`vfat`), exFAT and ext4**, and nothing else. FAT and exFAT are how USB
+sticks and SD cards come; ext4 is what a Linux machine makes. **NTFS is
+left out**: its kernel driver is the youngest and largest of the choices,
+and a crafted drive is the input rule 19 guards against. A Windows-formatted
+drive is listed and refused by name ("this drive's format, ntfs, is not one
+the box opens"). Adding NTFS later, read-only, is one line here and a
+decision for Track E.
+
+- **Which drives:** only devices the kernel reports as removable or
+  hot-plugged (`lsblk` `RM`/`HOTPLUG`), with a filesystem; never the box's
+  own disk. A drive is named by its kernel name (`sdb1`) from the
+  `storage` listing, never a path (rule 6).
+- **How:** `systemd-mount --fsck=no --type=<type> --options=nosuid,nodev,noexec,noatime,ro` at
+  `/run/deltos/drives/<name>`; FAT and exFAT also `uid=0,gid=0,fmask=0133,
+  dmask=0022`, since they have no owners on the drive. **Read-only unless
+  opened for a backup** (`for_backup`, rule 19), which needs
+  `backup.manage`; opening to read needs `content.install`, as does eject.
+  Neither asks for the password again: nothing on the box changes.
+- **Eject:** `sync`, `systemd-umount`, remove the folder. A drive still in use is
+  not ejected, and says so.
+- **The `storage` listing** (`admin.console`): each removable drive with
+  its label, format, size, whether the box opens that format, and whether
+  it is open (and writable) or in use elsewhere; and the box's own space:
+  total and free on the drive holding the packs, and bytes in packs, packs'
+  own data and add-ons.
+- **Why systemd mounts it, not shelld** (found on the emulated ARM64 box,
+  2026-11-30): shelld's unit gives it a mount namespace of its own
+  (`PrivateTmp`, `ProtectHome`, `ProtectKernelModules`), so a drive shelld
+  mounted itself was seen by shelld alone and nothing else on the box, and
+  the unit cannot load the filesystem's kernel module. `systemd-mount` asks
+  systemd to mount it in the box's own namespace, from where it reaches
+  shelld's too. `--fsck=no`: no checker is run as root on a drive the box
+  does not trust.
+- `lsblk`, `systemd-mount` and `systemd-umount` are flags (`--lsblk`, `--mount`,
+  `--umount`) so the browser rig, where shelld is not root, answers from
+  stand-ins; the VM recipe opens, writes a backup to and ejects a real
+  (emulated) USB stick.
 
 Each family keeps its own type, checks and `Authorized` in the crate that
 owns what it changes: nothing in those crates changes the box except through
@@ -219,10 +265,9 @@ a drive on an admin's request.
   it every add-on and pack install ends `not_enough_resources` ("the box
   has not measured itself yet"), never guessed. Shelld does not write it:
   the profile is a setup choice, not something a key holder measures.
-- **`mount_removable`**: rule 19 allows only "the filesystem types Track E
-  names", and Track E names none. Until it does, shelld lists any mount point
-  under `/run/deltos/drives/` as a drive (root at the console can mount one
-  there), and backups and add-on listings work through that.
+- **Drives** (`mount_removable`, `eject_removable`): built 2026-11-30, §3.3.
+  A mount point made under `/run/deltos/drives/` by root at the console is
+  still listed and usable as before.
 - **`convert_zim_from_drive`, `stage_upload`**: how a box-converted or
   uploaded pack is trusted is open (privilege boundary §14).
 - **`join_network`**: needs the Wi-Fi scan listing (E3 client mode).

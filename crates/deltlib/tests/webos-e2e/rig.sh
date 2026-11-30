@@ -94,13 +94,27 @@ case "$1" in
 esac
 exit 1
 SH
+# drives: a FAT stick and an NTFS drive the kernel calls removable; "mount"
+# only records (shelld runs as nobody here), and lsblk then reports it open
+cat > "$DIR/sh/fake-lsblk" <<'SH'
+#!/bin/sh
+d="$(dirname "$0")"
+m=$(grep -x 'sdz1' "$d/mounted" 2>/dev/null >/dev/null && printf '"%s/drives/sdz1"' "$d" || printf null)
+printf '{"blockdevices":[{"name":"mmcblk0p2","path":"/dev/mmcblk0p2","fstype":"ext4","label":"root","size":31000000000,"rm":false,"hotplug":false,"mountpoints":["/"]},{"name":"sdz1","path":"/dev/sdz1","fstype":"vfat","label":"CLASS USB","size":16008609792,"rm":true,"hotplug":true,"mountpoints":[%s]},{"name":"sdy1","path":"/dev/sdy1","fstype":"ntfs","label":"HOME PC","size":500107862016,"rm":false,"hotplug":true,"mountpoints":[null]}]}\n' "$m"
+SH
+printf '#!/bin/sh\nfor a; do last=$a; done\nbasename "$last" >> "$(dirname "$0")/mounted"\n' > "$DIR/sh/fake-mount"
+printf '#!/bin/sh\nfor a; do last=$a; done\nn=$(basename "$last"); grep -vx "$n" "$(dirname "$0")/mounted" > "$(dirname "$0")/mounted.new"; mv "$(dirname "$0")/mounted.new" "$(dirname "$0")/mounted"\n' > "$DIR/sh/fake-umount"
+chmod 755 "$DIR/sh/fake-lsblk" "$DIR/sh/fake-mount" "$DIR/sh/fake-umount"
 printf '#!/bin/sh\nfor u; do unit=$u; done\necho "2026-11-30T09:00:00+0000 box $unit[1]: started"\necho "2026-11-30T09:00:01+0000 box $unit[1]: ready"\n' > "$DIR/sh/fake-journalctl"
 chmod 755 "$DIR/sh/fake-systemctl" "$DIR/sh/fake-journalctl"
+# deltd serves the packs from where the key holder keeps them, as on a box
+mkdir -p "$DIR/sh/root/var/lib/deltos/packs" && cp "$DIR/packs/"*.wax "$DIR/sh/root/var/lib/deltos/packs/"
 chown -R nobody "$DIR/sh"
 setpriv --reuid=nobody --regid=nogroup --clear-groups "$BIN/deltos-shelld" --socket "$DIR/sh/shelld.sock" --identityd "$DIR/identityd.sock" --action-log "$DIR/sh/actions.log" \
   --deltd-uid 0 --net-registry "$DIR/sh/net/registry.sqlite" --net-settings "$DIR/sh/net/run" --root "$DIR/sh/root" \
   --drives "$DIR/sh/drives" --pack-source incoming="$DIR/sh/incoming" --pack-check "$BIN/deltos-pack-check" \
   --systemctl "$DIR/sh/fake-systemctl" --journalctl "$DIR/sh/fake-journalctl" \
+  --lsblk "$DIR/sh/fake-lsblk" --mount "$DIR/sh/fake-mount" --umount "$DIR/sh/fake-umount" \
   >"$DIR/shelld.log" 2>&1 & echo $! > "$DIR/shelld.pid"
 for _ in $(seq 50); do [ -S "$DIR/sh/shelld.sock" ] && break; sleep 0.1; done
 
@@ -108,7 +122,7 @@ for _ in $(seq 50); do [ -S "$DIR/sh/shelld.sock" ] && break; sleep 0.1; done
 printf '{"schema":1,"profile":"classroom","ram_bytes":4294967296,"storage_bytes":64000000000,"arch":"aarch64","gpu":"none","has_wifi":true,"can_ap":true,"has_rtc":false,"os_ram_bytes":311427072}\n' > "$DIR/capability.json"
 
 # --- deltd: plain HTTP for visitors, HTTPS for admins and teachers ---
-"$BIN/deltd" --packs "$DIR/packs" --catalog-dir "$DIR/b4" --state-dir "$DIR/deltd" --webos-host home.deltos.lan \
+"$BIN/deltd" --packs "$DIR/sh/root/var/lib/deltos/packs" --catalog-dir "$DIR/b4" --state-dir "$DIR/deltd" --webos-host home.deltos.lan \
   --identity-socket "$DIR/identityd.sock" --shelld-socket "$DIR/sh/shelld.sock" --listen $ADDR:80 --tls-listen $ADDR:443 --tls-cert-dir "$DIR/tls" --capability "$DIR/capability.json" \
   >"$DIR/deltd.log" 2>&1 & echo $! > "$DIR/deltd.pid"
 for _ in $(seq 100); do curl -s -o /dev/null --noproxy '*' --resolve home.deltos.lan:80:$ADDR http://home.deltos.lan/ && break; sleep 0.1; done

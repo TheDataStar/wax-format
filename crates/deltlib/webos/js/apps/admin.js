@@ -26,6 +26,7 @@ const SECTIONS = [
   { id: "security", icon: "lock", needs: "admin.console", group: "box" },
   { id: "network", icon: "wifi", needs: "network.configure", group: "box" },
   { id: "services", icon: "sliders", needs: "admin.console", group: "box" },
+  { id: "storage", icon: "box", needs: "admin.console", group: "box" },
   { id: "backups", icon: "shield", needs: "backup.manage", group: "care" },
   { id: "activity", icon: "clock", needs: "admin.console", group: "care" },
   { id: "about", icon: "info", needs: null, group: "end" },
@@ -506,6 +507,42 @@ const PAGES = {
     ];
   },
 
+  // the box's own space, and drives: open to read, open for a backup, eject
+  async storage({ redraw }) {
+    const r = await get("/storage");
+    const sp = r.space || {};
+    const used = sp.total_bytes != null && sp.free_bytes != null ? sp.total_bytes - sp.free_bytes : null;
+    const other = used != null ? Math.max(0, used - sp.packs_bytes - sp.pack_data_bytes - sp.addon_bytes) : null;
+    const FS = { vfat: "FAT", exfat: "exFAT", ext4: "ext4", ntfs: "NTFS" };
+    const fsName = (f) => FS[f] || f || t("admin.none");
+    const act = async (path, body, okKey, name) => {
+      try { await change("POST", path, body); toast(t(okKey, { name })); redraw(); } catch (e) { failed(e); }
+    };
+    const row = (d) => {
+      const name = d.label || d.id;
+      const state = d.busy ? t("admin.sto.busy") : !d.supported ? t("admin.sto.unsupported", { fs: fsName(d.fstype) }) : d.open ? t(d.writable ? "admin.sto.openRw" : "admin.sto.openRo") : t("admin.sto.closed");
+      return h("div.row.item",
+        h("div.open", h("span.lico" + (d.supported ? "" : ".warn"), icon(d.supported ? "box" : "warn")),
+          h("div.tx", h("b", name), h("small", [d.label ? d.id : null, d.fstype ? fsName(d.fstype) : null, d.size_bytes != null ? bytesText(d.size_bytes) : null, state].filter(Boolean).join(" · ")))),
+        h("div.acts",
+          !d.open && d.supported && !d.busy && holds("content.install") ? btn(t("admin.sto.open"), "book", () => act(`/drives/${enc(d.id)}/mount`, {}, "admin.sto.opened", name)) : null,
+          !d.open && d.supported && !d.busy && holds("backup.manage") ? btn(t("admin.sto.openBackup"), "shield", () => act(`/drives/${enc(d.id)}/mount`, { for_backup: true }, "admin.sto.opened", name)) : null,
+          d.open && holds("content.install") ? btn(t("admin.sto.eject"), "up", () => act(`/drives/${enc(d.id)}/eject`, {}, "admin.sto.ejected", name)) : null));
+    };
+    return [
+      head(t("admin.storage")),
+      h("p.muted", t("admin.sto.more")),
+      h("div.stats",
+        stat(t("admin.sto.free"), sp.free_bytes != null ? bytesText(sp.free_bytes) : t("admin.svc.unknown"), sp.total_bytes && sp.free_bytes / sp.total_bytes < 0.1 ? "warn" : null),
+        stat(t("admin.sto.packs"), bytesText(sp.packs_bytes || 0)),
+        stat(t("admin.sto.packData"), bytesText(sp.pack_data_bytes || 0)),
+        stat(t("admin.sto.addons"), bytesText(sp.addon_bytes || 0)),
+        other != null ? stat(t("admin.sto.system"), bytesText(other)) : null),
+      card(t("admin.drives"), (r.drives || []).length ? h("div.rows", r.drives.map(row)) : h("p.muted", t("admin.sto.noDrives")),
+        h("p.muted", t("admin.sto.formats"))),
+    ];
+  },
+
   async backups({ redraw }) {
     const drives = (await get("/drives")).drives || [];
     const opts = drives.map((d) => [d.id, `${d.id}${d.free_bytes != null ? " · " + t("admin.free", { size: bytesText(d.free_bytes) }) : ""}${d.writable ? "" : " · " + t("admin.readOnly")}`]);
@@ -649,7 +686,7 @@ function measured(c) {
 // shelld's closed action list (privilege boundary §8), in plain words
 const ACTIONS = ["approve_name", "remove_name", "set_address_reservation", "remove_address_reservation", "set_uplink_sharing", "configure_ap",
   "start_backup", "review_backup", "restore_backup", "install_addon", "update_addon", "roll_back_addon", "remove_addon", "set_addon_running",
-  "install_pack", "remove_pack", "roll_back_pack", "restart_service"];
+  "install_pack", "remove_pack", "roll_back_pack", "restart_service", "mount_removable", "eject_removable"];
 
 function activityRows(entries) {
   const you = ctx.session.profile_id;

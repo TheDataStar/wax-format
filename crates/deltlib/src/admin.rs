@@ -91,6 +91,13 @@ fn route(method: &Method, segs: &[&str]) -> Option<Result<Route, &'static str>> 
         // drives and backups (docs/box-backup.md)
         (["drives"], "GET") => List("drives", "backup.manage"),
         (["drives"], _) => return Some(Err("GET")),
+        // storage and opening drives (rule 19; docs/shelld.md §3.3)
+        (["storage"], "GET") => List("storage", "admin.console"),
+        (["storage"], _) => return Some(Err("GET")),
+        (["drives", id, "mount"], "POST") => Act("mount_removable", vec![("drive", s(id))]),
+        (["drives", _, "mount"], _) => return Some(Err("POST")),
+        (["drives", id, "eject"], "POST") => Act("eject_removable", vec![("drive", s(id))]),
+        (["drives", _, "eject"], _) => return Some(Err("POST")),
         (["backups"], "POST") => Act("start_backup", vec![]),
         (["backups"], _) => return Some(Err("POST")),
         (["backups", id, "review"], "POST") => Act("review_backup", vec![("backup_id", s(id))]),
