@@ -80,6 +80,13 @@ struct Args {
     mount: PathBuf,
     #[arg(long, default_value = "systemd-umount")]
     umount: PathBuf,
+    /// The update signing key (minisign .pub). Without it every system
+    /// update is refused (docs/shelld.md §3.5).
+    #[arg(long)]
+    update_key: Option<PathBuf>,
+    /// Another folder updates are listed from, as NAME=DIR.
+    #[arg(long)]
+    update_source: Vec<String>,
     /// timedatectl and date, for Power and time (the browser rig: stand-ins;
     /// power uses --systemctl).
     #[arg(long, default_value = "timedatectl")]
@@ -171,6 +178,18 @@ fn run(a: Args) -> Result<(), String> {
             PackTrust::none()
         }
     };
+    let mut update_folders = Vec::new();
+    for s in &a.update_source {
+        let (n, d) = s.split_once('=').ok_or_else(|| format!("--update-source {s:?}: NAME=DIR"))?;
+        update_folders.push((n.to_string(), PathBuf::from(d)));
+    }
+    let update_trust = match &a.update_key {
+        Some(p) => deltos_shelld::updates::Trust::from_file(p)?,
+        None => {
+            eprintln!("deltos-shelld: no --update-key: system updates will be refused");
+            deltos_shelld::updates::Trust::none()
+        }
+    };
     let am_root = unsafe { libc::geteuid() } == 0;
     let helper_user = match ids_of(&a.pack_check_user) {
         Some((0, _)) => return Err(format!("--pack-check-user {:?} is root; the pack checker never runs as root", a.pack_check_user)),
@@ -202,6 +221,9 @@ fn run(a: Args) -> Result<(), String> {
         pack_folders,
         units: std::sync::Arc::new(deltos_shelld::services::Systemctl { systemctl: a.systemctl.clone(), journalctl: a.journalctl.clone() }),
         mounter: std::sync::Arc::new(deltos_shelld::storage::System { lsblk: a.lsblk.clone(), mount: a.mount.clone(), umount: a.umount.clone() }),
+        updates: deltos_shelld::updates::Layout::under(&a.root),
+        update_trust,
+        update_folders,
         host: std::sync::Arc::new(deltos_shelld::power::System { timedatectl: a.timedatectl.clone(), date: a.date.clone(), systemctl: a.systemctl.clone() }),
         vitals_root: PathBuf::from("/"),
     };

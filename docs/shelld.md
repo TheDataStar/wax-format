@@ -75,12 +75,13 @@ shelld forgets them (the log keeps the outcome).
 | Built | Not built yet (refused by name: "on the list but not built yet") |
 |---|---|
 | `approve_name`, `remove_name`, `set_address_reservation`, `remove_address_reservation`, `set_uplink_sharing`, `configure_ap` (network, `deltos_net::actions`) | |
-| `start_backup`, `review_backup`, `restore_backup` (`deltos_backup::actions`) | `convert_zim_from_drive`, `stage_upload`, `join_network`, `pair_box`, `apply_update`, `roll_back_update` |
+| `start_backup`, `review_backup`, `restore_backup` (`deltos_backup::actions`) | `convert_zim_from_drive`, `stage_upload`, `join_network`, `pair_box` |
 | `install_addon`, `update_addon`, `roll_back_addon`, `remove_addon`, `set_addon_running` (§4) | `set_language`, `set_home_screen`, `save_support_file`, `export_activity` (§6 says why each waits) |
 | `install_pack`, `remove_pack`, `roll_back_pack` (§7) | |
 | `restart_service` (base services, §3.2; 2026-11-30) | |
 | `mount_removable`, `eject_removable` (§3.3; 2026-11-30) | |
 | `power_box`, `set_clock` (§3.4; 2026-11-30) | |
+| `apply_update`, `roll_back_update` (§3.5; 2026-11-30) | |
 
 ### 3.2 Health and services (2026-11-30)
 
@@ -191,6 +192,57 @@ measured or needed measuring):
   back by), unless NTP is synchronised.
 - `timedatectl` and `date` are flags (`--timedatectl`, `--date`; power uses
   `--systemctl`) so the browser rig answers from stand-ins that only record.
+
+### 3.5 System updates (2026-11-30)
+
+`crates/deltos-shelld/src/updates.rs`, and `deltos-make-update`, the
+release process's tool that makes one (never installed on a box).
+
+**Decided 2026-11-30, under Commander's delegation.** Track E's update
+design (E2) is the appliance image's A/B deployments through rpm-ostree;
+that image (E1) is not built, and the box as built is the installable stack
+(Debian or Ubuntu with `system/install.sh`), for which Track E §3 leaves
+updates an open decision. The recommended option, taken:
+
+- **An update is DeltOS's own programs, signed.** A `.deltos-update` file
+  is a tar of `release.json` (`schema` 1, `version` MAJOR.MINOR.PATCH,
+  plain-words `notes`) and `bin/<program>` for **every** program
+  `install.sh` installs, nothing else (no links, no other paths, a program
+  left out refuses the whole update). Its `.minisig` is beside it, made
+  with the **update key**, separate from the add-on and pack keys (the
+  same reasoning as Track F §8: one stolen key opens one door). **No update
+  key exists yet, so a real box refuses every update**, as with add-ons
+  and packs; the listing then shows the file as not signed and reads
+  nothing inside it.
+- **Found on a drive**, like packs and add-ons: each drive's top folder
+  (opened in Storage, §3.3), and `--update-source` folders.
+- **Releases are folders.** `install.sh` puts the programs in
+  `/usr/lib/deltos/releases/<version>/bin` and makes `/usr/lib/deltos/bin`
+  a link to it, so every unit's `ExecStart` is unchanged. `apply_update`
+  copies the file to the box's own disk, checks the signature of that copy,
+  reads `release.json`, refuses a version not above the running one,
+  unpacks into a folder of its own (programs `0755`, root's, set-user-id
+  never kept), then swaps `bin` to it in one rename and links
+  `releases/previous` to the one it replaced. **Two releases are kept, never
+  more.** `roll_back_update` swaps the two links back. Both ask for the
+  password again (`system.update`); applying is a job.
+- **Nothing under `/var/lib/deltos` moves**: people, packs, notes and
+  settings are the same on either release (Track E §3's boundary). A newer
+  release that changed a store's schema and an older one that cannot read
+  it is the case this leaves open; schema changes so far only add.
+- **Restart:** three seconds after the action ends (so the admin's screen
+  reads its end; the WebOS polls a job at most every 2 s), shelld runs
+  `systemctl --no-block restart` on `deltos-identityd`, `deltos-deltd` and
+  `deltos-shelld`. The one-shot programs (`deltos-tls-provision`,
+  `deltos-capability`, `deltos-net-render`) run the new release at their
+  next run. Refused, like `power_box`, while any job runs (`busy`).
+- **Not built:** rolling back by itself when the new release fails its
+  health checks. That is contract §13's rollback trigger, whose window and
+  failure count are measured on real hardware, never guessed. Units,
+  manifests and `libexec` scripts are not carried by an update yet: a
+  release that changes them is installed with `install.sh`.
+- A box installed before releases were folders (`bin` a real folder) is
+  told to install again with `install.sh`, which turns `bin` into the link.
 
 Each family keeps its own type, checks and `Authorized` in the crate that
 owns what it changes: nothing in those crates changes the box except through
@@ -318,6 +370,9 @@ a drive on an admin's request.
   A mount point made under `/run/deltos/drives/` by root at the console is
   still listed and usable as before.
 - **Power and time** (`power_box`, `set_clock`): built 2026-11-30, §3.4.
+- **System updates** (`apply_update`, `roll_back_update`): built 2026-11-30
+  for the installable stack, §3.5; the appliance image's A/B (E2) waits for
+  E1.
 - **`set_language`** (the shell's default language): waits for a second
   translation. The WebOS has only English today (`strings-en.js`); a
   choice of one is not built. Each person already picks their own

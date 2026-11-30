@@ -671,6 +671,28 @@ await step("admin", async () => {
   await confirmIfAsked(".toast:has-text('The box is restarting')");
   check("restarting the box says what it does, asks for the password again, then restarts it", asked === askedPow + 1 && fs.readFileSync(path.join(DIR, "sh/power"), "utf8").trim() === "reboot");
 
+  // Updates: a signed update on the stick, applied beside the running release, and back
+  const binLink = () => fs.readlinkSync(path.join(DIR, "sh/root/usr/lib/deltos/bin"));
+  await page.locator(`${W} .side button`, { hasText: "Updates" }).click();
+  await page.waitForSelector(`${W} .row.item:has-text('DeltOS 0.2.0')`);
+  const updText = await page.textContent(`${W} .saved`);
+  check("Updates shows the release running, none kept yet, and the updates on the stick with their notes", updText.includes("DeltOS 0.1.0") && updText.includes("None yet") && updText.includes("Ready to install") && updText.includes("Not newer than this box's") && updText.includes("Search finds words with accents"), updText.slice(0, 600));
+  check("an older update offers no Install", (await page.locator(`${W} .row.item:has-text('DeltOS 0.0.9') button`).count()) === 0);
+  await shot(page, "31-admin-updates.png");
+  const askedUpd = asked;
+  await page.locator(`${W} .row.item:has-text('DeltOS 0.2.0') button`, { hasText: "Install" }).click();
+  await page.waitForSelector(".ask:has-text('Update to DeltOS 0.2.0?')");
+  await page.click(".ask button[type=submit]");
+  await confirmIfAsked(".toast:has-text('DeltOS 0.2.0 is installed')");
+  check("installing it asks for the password again, then the box runs the new release beside the old", asked === askedUpd + 1 && binLink() === "releases/0.2.0/bin", binLink());
+  await page.locator(`${W} .side button`, { hasText: "Updates" }).click();
+  await page.waitForSelector(`${W} button:has-text('Go back to DeltOS 0.1.0')`);
+  await page.locator(`${W} button`, { hasText: "Go back to DeltOS 0.1.0" }).click();
+  await page.waitForSelector(".ask:has-text('People, packs and everything saved stay')");
+  await page.click(".ask button[type=submit]");
+  await confirmIfAsked(".toast:has-text('going back to DeltOS 0.1.0')");
+  check("and goes back to the release it kept, the password asked again", asked === askedUpd + 2 && binLink() === "releases/0.1.0/bin", binLink());
+
   await page.locator(`${W} .side button`, { hasText: "Wi-Fi and network" }).click();
   await page.locator(`${W} .head button`, { hasText: "Change Wi-Fi" }).click();
   const sheet = page.locator(".formsheet");
@@ -689,7 +711,7 @@ await step("admin", async () => {
   await page.locator(`${W} .side button`, { hasText: "Activity" }).click();
   await page.waitForSelector(`${W} .table .tr:not(.th)`);
   const act = await page.textContent(`${W} .table`);
-  check("Activity lists every change: the backup, its review and the Wi-Fi, made by you", act.includes("Backed up the box") && act.includes("Opened a backup to review") && act.includes("Changed the Wi-Fi") && act.includes("You"), act.slice(0, 500));
+  check("Activity lists every change: the backup, its review, the Wi-Fi, the clock and the update, made by you", act.includes("Backed up the box") && act.includes("Opened a backup to review") && act.includes("Changed the Wi-Fi") && act.includes("Set the clock") && act.includes("Updated DeltOS") && act.includes("You"), act.slice(0, 500));
   await shot(page, "22-admin-activity.png");
 
   await page.locator(`${W} .side button`, { hasText: "Overview" }).click();

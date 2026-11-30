@@ -196,6 +196,9 @@ fn start_with(key: Key, arch: &str) -> Box_ {
         units: std::sync::Arc::new(deltos_shelld::services::Systemctl::default()),
             mounter: std::sync::Arc::new(deltos_shelld::storage::System::default()),
             host: std::sync::Arc::new(deltos_shelld::power::System::absent()),
+            updates: deltos_shelld::updates::Layout::under(std::path::Path::new("/nonexistent/deltos-test")),
+            update_trust: deltos_shelld::updates::Trust::none(),
+            update_folders: vec![],
         vitals_root: std::path::PathBuf::from("/"),
     };
     let shell = Shell::new(cfg, Box::new(deltos_backup::restore::NoServices));

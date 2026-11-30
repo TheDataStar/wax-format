@@ -65,6 +65,7 @@ The Classroom app shows for anyone in a class (the session's `class_or_group`) o
 | Health and services | Each base service with its health as a dot and a word ("Working", "Stopped after a problem"), memory now against its floor, restarts and since when; its last log lines; Restart for holders of `service.restart`, followed as a job; the box's processor load, memory, temperature and throttling (stage 11). |
 | Storage | The box's free space and what uses it (packs, packs' own data, add-ons, system and other); each drive plugged in with its name, format and size; Open (read-only), Open for a backup, Eject; a drive in a format the box does not open (NTFS) shown and refused by name (stage 15). |
 | Power and time | The box's time beside this device's, the time zone and where the box keeps time from; "Use this device's time" (not while the box keeps time from the internet) and "Change time zone" from the box's own list; Restart and Shut down, each said in plain words first and the password asked again, refused while a backup or install runs. The Overview says when the box's clock is wrong (stage 16). |
+| Updates | The DeltOS release running and the one kept; each update file on an open drive with its version, size and notes, Install when it is signed and newer (said first, password asked again), why not otherwise; Go back to the kept release (stage 17). |
 | Wi-Fi and network | Change the hotspot (name, password, country, channel; asks for the password again), devices connected now with name-it and keep-this-address, names on the network, and sharing an uplink. |
 | Backups | Drives, "Back up now" (drive, passphrase typed twice, 10 characters minimum), and restore as two steps: open the backup and review what it would bring back (people, admins, packs to reinstall, Wi-Fi, whether the certificate is the same), then restore. |
 | Activity | Every change from shelld's action log, in plain words, who made it and how it went. |
@@ -84,7 +85,9 @@ The Classroom app shows for anyone in a class (the session's `class_or_group`) o
 
 **Stage 16 (2026-11-30), Power and time:** shelld's `power_box` and `set_clock` and the `clock` listing (decisions in `docs/shelld.md` §3.4: power never mid-job, the clock only while NTP is not keeping it and never before the clock floor, time zones from the box's own list, certificates checked again after); the shell's default language waits for a second translation.
 
-Only what the box can carry out today is shown. The home screen, updates, other boxes and the first-run wizard (`base-addons-admin.md` §8) wait for their shelld actions (`docs/shelld.md` §6); About says they come later rather than showing controls that do nothing.
+**Stage 17 (2026-11-30), Updates:** `apply_update` / `roll_back_update` for the installable stack (decisions in `docs/shelld.md` §3.5: a signed bundle of DeltOS's own programs on a drive, applied beside the running release, two kept, services restarted onto it); `deltos-make-update` makes one.
+
+Only what the box can carry out today is shown. The home screen, other boxes and the first-run wizard (`base-addons-admin.md` §8) wait for their shelld actions (`docs/shelld.md` §6); About says they come later rather than showing controls that do nothing.
 
 **Stage 7 (2026-11-29):** reader view shows the page's pictures, each with its description under it, loaded through the box's API on the WebOS's own address (§7 #6). A picture that cannot load shows its description instead, as before.
 

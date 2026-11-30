@@ -326,6 +326,40 @@ if until_t 20 bash -c "G $J/admin https /packs >/dev/null; ! grep -q $ATLAS $J/a
 cp $VP/atlas.wax /run/deltos/drives/usb1/atlas.wax; cp $VP/atlas.wax.minisig /run/deltos/drives/usb1/atlas.wax.minisig
 j=$(JOB "$(ACT install_pack "{\"source\":\"drive-usb1/atlas.wax\",\"archive_uuid\":\"$ATLAS\"}" "$ADMIN_COOKIE" true)"); echo "# $j" >> "$OUT"
 check "the older edition cannot come back after the box had the newer one (failed_rollback)" bash -c "echo '$j' | grep -q failed_rollback"
+# System updates (docs/shelld.md section 3.5): the box's own ARM64 programs,
+# signed with a throwaway update key, applied beside the running release and
+# rolled back, the real services restarting onto each
+"$S/bin/deltos-make-update" --new-key /etc/deltos-vm-test/update.key /etc/deltos-vm-test/update.pub
+echo "same programs, new number" > /root/notes.txt
+"$S/bin/deltos-make-update" --bin-dir "$S/bin" --version 0.2.0 --notes-file /root/notes.txt --key /etc/deltos-vm-test/update.key -o /run/deltos/drives/usb1/deltos-0.2.0.deltos-update >> "$OUT"
+check "install.sh laid the programs out as release 0.1.0, bin a link to it" bash -c "[ \"\$(readlink /usr/lib/deltos/bin)\" = releases/0.1.0/bin ]"
+r=$(SA "{\"call\":\"list\",\"listing\":\"updates\",\"session\":\"$ADMIN_COOKIE\",\"over_https\":true}"); echo "# $r" >> "$OUT"
+check "a box with no update key lists the update as not signed and reads nothing in it" python3 -c "
+import json,sys; o=json.loads(sys.argv[1])['ok']; u=o['updates'][0]
+assert o['current']=='0.1.0' and not u['signed'] and 'version' not in u, o" "$r"
+echo "DELTOS_SHELLD_KEY_ARGS=--pack-key /etc/deltos-vm-test/pack.pub --update-key /etc/deltos-vm-test/update.pub" > /usr/lib/deltos/shelld.env
+systemctl restart deltos-shelld; until_t 20 test -S /run/deltos/shelld/shelld.sock >/dev/null || true; sleep 1
+r=$(SA "{\"call\":\"list\",\"listing\":\"updates\",\"session\":\"$ADMIN_COOKIE\",\"over_https\":true}")
+check "with the key, the update is signed, newer, with its notes" python3 -c "
+import json,sys; u=json.loads(sys.argv[1])['ok']['updates'][0]
+assert u['signed'] and u['newer'] and u['version']=='0.2.0' and u['notes']=='same programs, new number', u" "$r"
+ACTC() { local d t; d=$(SA "{\"call\":\"describe\",\"action\":\"$1\",\"args\":$2}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["ok"]["args_digest"])')
+  t=$(runuser -u deltos-deltd -- python3 $SC "{\"call\":\"issue_ticket\",\"ctx\":{\"https\":true},\"token\":\"$ADMIN_COOKIE\",\"password\":\"$ADMIN_PW\",\"action\":\"$1\",\"args_digest\":\"$d\"}" /run/deltos/identity/identityd.sock | python3 -c 'import json,sys; print(json.load(sys.stdin)["ok"])')
+  SA "{\"call\":\"act\",\"action\":\"$1\",\"args\":$2,\"session\":\"$ADMIN_COOKIE\",\"over_https\":true,\"ticket\":\"$t\"}"; }
+started() { [ "$(systemctl show -p ActiveEnterTimestamp --timestamp=unix --value "$1" | tr -d @)" -ge "$2" ] && systemctl is-active --quiet "$1"; }
+export -f started
+t0=$(date +%s)
+j=$(JOB "$(ACTC apply_update '{"source":"drive-usb1/deltos-0.2.0.deltos-update"}')"); echo "# $j" >> "$OUT"
+info "apply_update of $(du -h /run/deltos/drives/usb1/deltos-0.2.0.deltos-update | cut -f1) took $(( $(date +%s) - t0 )) s"
+check "the admin applies the update through shelld (a job, the password asked again)" bash -c "echo '$j' | grep -q '\"state\":\"done\"' && [ \"\$(readlink /usr/lib/deltos/bin)\" = releases/0.2.0/bin ] && [ \"\$(readlink /usr/lib/deltos/releases/previous)\" = 0.1.0 ]"
+check "the new release's programs are root's and not set-user-id" bash -c "[ \"\$(stat -c '%a %U' /usr/lib/deltos/releases/0.2.0/bin/deltd)\" = '755 root' ]"
+if until_t 60 bash -c "started deltos-identityd.service $t0 && started deltos-deltd.service $t0 && started deltos-shelld.service $t0 && test -S /run/deltos/shelld/shelld.sock"; then ok "identityd, deltd and shelld restart onto the new release"; else bad "identityd, deltd and shelld restart onto the new release"; fi
+if until_t 30 bash -c "[ \"\$(G $J/admin https /packs)\" = 200 ]"; then ok "the admin's secure sign-in still works after the update"; else bad "the admin's secure sign-in still works after the update"; fi
+sleep 1; t0=$(date +%s)
+r=$(ACTC roll_back_update '{}'); echo "# $r" >> "$OUT"
+check "rolling back puts the kept release back" bash -c "echo '$r' | grep -q '\"version\":\"0.1.0\"' && [ \"\$(readlink /usr/lib/deltos/bin)\" = releases/0.1.0/bin ]"
+if until_t 60 bash -c "started deltos-deltd.service $t0 && started deltos-shelld.service $t0 && test -S /run/deltos/shelld/shelld.sock"; then ok "and the services restart onto it"; else bad "and the services restart onto it"; fi
+sleep 1
 rm -f /usr/lib/deltos/shelld.env; systemctl restart deltos-shelld; sleep 1
 umount /run/deltos/drives/usb1
 L=/var/lib/deltos/shelld/actions.log

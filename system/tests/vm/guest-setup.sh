@@ -19,7 +19,7 @@ echo mac80211_hwsim > /etc/modules-load.d/deltos-vm-test.conf
 echo "options mac80211_hwsim radios=2" > /etc/modprobe.d/deltos-vm-test.conf
 modprobe mac80211_hwsim radios=2
 
-$S/system/install.sh --bin-dir $S/bin
+$S/system/install.sh --bin-dir $S/bin --version 0.1.0
 
 # The operating system's own memory, with no DeltOS service running: the
 # capability record's os_ram_bytes (docs/base-addons-admin.md section 6).

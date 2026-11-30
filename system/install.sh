@@ -1,7 +1,7 @@
 #!/bin/sh
 # Install the DeltOS box services (docs/box-radio-and-boot.md §5).
 #
-#   system/install.sh --bin-dir DIR [--destdir DIR] [--no-enable]
+#   system/install.sh --bin-dir DIR [--destdir DIR] [--no-enable] [--version X.Y.Z]
 #
 # --bin-dir   where the built deltd, deltos-capability, deltos-net-render, deltos-net-provision,
 #             deltos-identityd, deltos-identity-provision and
@@ -11,6 +11,10 @@
 #             appliance image build); nothing is enabled or started there
 #             beyond the target link
 # --no-enable install only; do not enable the boot target
+# --version   the release these programs are (default: deltos-shelld's crate
+#             version); they go in /usr/lib/deltos/releases/<version>/bin and
+#             /usr/lib/deltos/bin links there, so a system update can be
+#             applied beside them and rolled back (docs/shelld.md §3.5)
 #
 # It does not start anything and does not write network settings: a new box
 # gets those once, from deltos-net-provision, and the services start at the
@@ -18,17 +22,21 @@
 set -eu
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-BIN=""; DEST=""; ENABLE=1
+BIN=""; DEST=""; ENABLE=1; VERSION=""
 while [ $# -gt 0 ]; do
     case "$1" in
     --bin-dir) BIN=$2; shift 2 ;;
     --destdir) DEST=$2; shift 2 ;;
     --no-enable) ENABLE=0; shift ;;
+    --version) VERSION=$2; shift 2 ;;
     *) echo "install.sh: unknown argument $1" >&2; exit 2 ;;
     esac
 done
 die() { echo "install.sh: $*" >&2; exit 1; }
 [ -n "$BIN" ] || die "--bin-dir is required"
+[ -n "$VERSION" ] || [ -f "$HERE/../crates/deltos-shelld/Cargo.toml" ] || die "--version is required outside the repository"
+[ -n "$VERSION" ] || VERSION=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$HERE/../crates/deltos-shelld/Cargo.toml" | head -n 1)
+echo "$VERSION" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' || die "--version $VERSION is not MAJOR.MINOR.PATCH"
 BINS="deltd deltos-capability deltos-net-render deltos-net-provision deltos-identityd deltos-identity-provision deltos-tls-provision deltos-backup deltos-shelld deltos-pack-check"
 for b in $BINS; do
     [ -x "$BIN/$b" ] || die "$BIN/$b is missing; build with: cargo build --release -p deltlib -p deltos-net -p deltos-identity -p deltos-tls -p deltos-backup -p deltos-shelld"
@@ -50,10 +58,15 @@ if [ -z "$DEST" ]; then
 fi
 
 U=$DEST/usr/lib
-install -d "$U/deltos/bin" "$U/deltos/libexec" "$U/systemd/system" "$U/sysusers.d" "$U/tmpfiles.d"
+R=$U/deltos/releases/$VERSION
+install -d "$R/bin" "$U/deltos/libexec" "$U/systemd/system" "$U/sysusers.d" "$U/tmpfiles.d"
 for b in $BINS; do
-    install -m 0755 "$BIN/$b" "$U/deltos/bin/$b"
+    install -m 0755 "$BIN/$b" "$R/bin/$b"
 done
+# bin is a link to the release that runs; one installed before releases
+# were folders is replaced by the link
+if [ -d "$U/deltos/bin" ] && [ ! -L "$U/deltos/bin" ]; then rm -rf "$U/deltos/bin"; fi
+ln -sfn "releases/$VERSION/bin" "$U/deltos/bin.new" && mv -T "$U/deltos/bin.new" "$U/deltos/bin"
 for f in "$HERE"/libexec/*; do install -m 0755 "$f" "$U/deltos/libexec/"; done
 # The base services' manifests: the fit check counts them (docs/base-addons-admin.md §6)
 install -d "$U/deltos/apps"

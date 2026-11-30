@@ -98,6 +98,12 @@ fn route(method: &Method, segs: &[&str]) -> Option<Result<Route, &'static str>> 
         (["drives", _, "mount"], _) => return Some(Err("POST")),
         (["drives", id, "eject"], "POST") => Act("eject_removable", vec![("drive", s(id))]),
         (["drives", _, "eject"], _) => return Some(Err("POST")),
+        // system updates (docs/shelld.md §3.5)
+        (["updates"], "GET") => List("updates", "system.update"),
+        (["updates"], "POST") => Act("apply_update", vec![]),
+        (["updates"], _) => return Some(Err("GET, POST")),
+        (["updates", "rollback"], "POST") => Act("roll_back_update", vec![]),
+        (["updates", "rollback"], _) => return Some(Err("POST")),
         // power and time (docs/shelld.md §3.4)
         (["clock"], "GET") => List("clock", "admin.console"),
         (["clock"], "POST") => Act("set_clock", vec![]),

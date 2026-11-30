@@ -154,7 +154,7 @@ The first version of the closed list. Permission names are contract §4 names; `
 | `start_backup` | Write an encrypted backup to a mounted drive (F10) | drive id; passphrase | `backup.manage` | No |
 | `review_backup` | Open a backup with its passphrase, check it and stage it for Track F §9's review; changes nothing live (added 2026-11-21, `docs/box-backup.md` §5) | drive id, backup id; passphrase | `backup.manage` | No |
 | `restore_backup` | Put the reviewed backup in place (`docs/box-backup.md` §5) | review id and review digest from `review_backup` (amended 2026-11-21: the passphrase is given at review) | `backup.manage` | **Yes** |
-| `apply_update` / `roll_back_update` | Apply a system update, or go back to the previous one | update id from the update listing | `system.update` | **Yes** |
+| `apply_update` / `roll_back_update` | Apply a system update, or go back to the previous one (**built 2026-11-30** for the installable stack: a signed bundle of DeltOS's programs from a drive, two releases kept, `docs/shelld.md` §3.5) | update id from the update listing | `system.update` | **Yes** |
 | `install_addon` | **[Proposed 2026-11-22]** Install a signed add-on bundle, with the dependencies the fit check named (`docs/base-addons-admin.md` §6, §7) | source id from the store, drive or upload listing; expected id and version | `apps.manage` | Only for an add-on whose floor is open |
 | `update_addon` / `roll_back_addon` | **[Proposed 2026-11-22]** Move an add-on to a newer version, or back to the retained previous one | add-on id; version from the listing | `apps.manage` | No |
 | `remove_addon` | **[Proposed 2026-11-22]** Stop and remove an add-on | add-on id; keep or delete its data | `apps.manage` | **Yes** |

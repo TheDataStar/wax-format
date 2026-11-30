@@ -98,7 +98,7 @@ pub fn sign(archive: &Path, seckey: &Path) -> Result<PathBuf> {
 
 /// Read a minisign secret key: as is when it has no password, else by
 /// asking on the terminal.
-fn load_secret_key(path: &Path) -> Result<minisign::SecretKey> {
+pub fn load_secret_key(path: &Path) -> Result<minisign::SecretKey> {
     let text = std::fs::read_to_string(path).with_context(|| format!("reading secret key {}", path.display()))?;
     match minisign::SecretKey::from_box(text.clone().into(), Some(String::new())) {
         Ok(k) => Ok(k),
