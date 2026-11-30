@@ -733,7 +733,7 @@ async fn the_admin_ends_a_teachers_secure_session_from_box_settings() {
     assert!(v["lengths"]["secure_absolute_seconds"].as_i64().unwrap() > 0);
     let items = v["sessions"].as_array().unwrap();
     assert!(items.iter().any(|e| e["this_session"] == true), "{v}");
-    let theirs = items.iter().find(|e| e["this_session"] != true).expect("the teacher's")["session_id"].as_str().unwrap().to_string();
+    let theirs = items.iter().find(|e| e["display_name"] == "Ms Okafor").expect("the teacher's")["session_id"].as_str().unwrap().to_string();
     // a teacher may not see or end sessions
     let (s, _, _) = b.req(&mut t, LAPTOP, "GET", "/api/v1/security/sessions", None, &[]).await;
     assert_eq!(s, StatusCode::FORBIDDEN);
