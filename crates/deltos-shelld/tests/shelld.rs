@@ -804,6 +804,9 @@ fn a_signed_update_of_every_program_is_applied_beside_the_running_one_and_rolled
     assert_eq!(current(), "releases/0.2.0/bin");
     let deltd = lib.join("bin/deltd");
     assert_eq!(std::fs::metadata(&deltd).unwrap().permissions().mode() & 0o7777, 0o755, "never set-user-id");
+    for d in ["releases/0.2.0", "releases/0.2.0/bin"] {
+        assert_eq!(std::fs::metadata(lib.join(d)).unwrap().permissions().mode() & 0o7777, 0o755, "{d} open to every service's user");
+    }
     assert!(std::fs::read_to_string(&deltd).unwrap().contains("deltd 0.2.0"));
     let l = list();
     assert_eq!((l["current"].as_str(), l["previous"].as_str()), (Some("0.2.0"), Some("0.1.0")), "{l}");

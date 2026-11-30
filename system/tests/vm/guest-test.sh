@@ -352,7 +352,7 @@ t0=$(date +%s)
 j=$(JOB "$(ACTC apply_update '{"source":"drive-usb1/deltos-0.2.0.deltos-update"}')"); echo "# $j" >> "$OUT"
 info "apply_update of $(du -h /run/deltos/drives/usb1/deltos-0.2.0.deltos-update | cut -f1) took $(( $(date +%s) - t0 )) s"
 check "the admin applies the update through shelld (a job, the password asked again)" bash -c "echo '$j' | grep -q '\"state\":\"done\"' && [ \"\$(readlink /usr/lib/deltos/bin)\" = releases/0.2.0/bin ] && [ \"\$(readlink /usr/lib/deltos/releases/previous)\" = 0.1.0 ]"
-check "the new release's programs are root's and not set-user-id" bash -c "[ \"\$(stat -c '%a %U' /usr/lib/deltos/releases/0.2.0/bin/deltd)\" = '755 root' ]"
+check "the new release's programs and folders are root's, open to the services, not set-user-id" bash -c "[ \"\$(stat -c '%a %U' /usr/lib/deltos/releases/0.2.0 /usr/lib/deltos/releases/0.2.0/bin /usr/lib/deltos/releases/0.2.0/bin/deltd | sort -u)\" = '755 root' ]"
 if until_t 60 bash -c "started deltos-identityd.service $t0 && started deltos-deltd.service $t0 && started deltos-shelld.service $t0 && test -S /run/deltos/shelld/shelld.sock"; then ok "identityd, deltd and shelld restart onto the new release"; else bad "identityd, deltd and shelld restart onto the new release"; fi
 if until_t 30 bash -c "[ \"\$(G $J/admin https /packs)\" = 200 ]"; then ok "the admin's secure sign-in still works after the update"; else bad "the admin's secure sign-in still works after the update"; fi
 sleep 1; t0=$(date +%s)

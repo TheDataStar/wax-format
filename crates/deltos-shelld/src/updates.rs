@@ -409,6 +409,12 @@ pub fn authorize(action: Action, caller: &Caller, id: &dyn IdentityCheck) -> Res
 fn unpack(bundle: &Path, into: &Path) -> Result<(), Problem> {
     use std::os::unix::fs::PermissionsExt;
     fs::create_dir_all(into.join("bin")).map_err(io)?;
+    // every service's user runs these: the folders must be open to them
+    // whatever shelld's own umask (0027) made them (found on the emulated
+    // ARM64 box, 2026-11-30: deltd could not start from a 0750 folder)
+    for d in [into.to_path_buf(), into.join("bin")] {
+        fs::set_permissions(&d, fs::Permissions::from_mode(0o755)).map_err(io)?;
+    }
     let mut ar = tar::Archive::new(fs::File::open(bundle).map_err(io)?);
     let mut seen = std::collections::BTreeSet::new();
     for e in ar.entries().map_err(|e| bad(format!("the update is not a tar file: {e}")))? {
