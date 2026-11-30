@@ -126,7 +126,10 @@ listing hands out nothing that signs anyone in. An admin cannot end their
 own session here (signing out does that). Ending one also drops any
 re-confirm ticket it holds. The listing carries the session lengths from
 `policy` and the number of password admins, and the screen warns while that
-number is one. No device names are shown: the register keeps none (the
+number is one. The listing also says whether the asker still signs in with the password
+`deltos-identity-provision` printed (`setup_password`, a `meta` marker set at
+provisioning and cleared when that person changes it themselves; a reset by
+another admin leaves it), for Overview's "Finish setting up". No device names are shown: the register keeps none (the
 browser is a hash), and adding a device description would be a new record
 about people, so it is left out.
 

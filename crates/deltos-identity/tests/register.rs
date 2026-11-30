@@ -733,4 +733,10 @@ fn the_admin_sees_the_secure_sessions_open_now_and_ends_one() {
     let t2 = b.teacher("Lindqvist", "5b");
     assert_eq!(b.reg.list_secure_sessions(&https(), &t2).unwrap_err(), Error::PermissionDenied);
     assert_eq!(b.reg.end_session(&https(), &t2, &mine.session_id).unwrap_err(), Error::PermissionDenied);
+    // the admin still signs in with the password provisioning printed, until
+    // they change it themselves
+    assert!(b.reg.list_secure_sessions(&https(), &a).unwrap().setup_password);
+    b.reg.change_password(&https(), &a, &b.admin_pw, "a password of my own").unwrap();
+    let a = b.reg.sign_in_password(&https(), "admin", "a password of my own").unwrap().session_token;
+    assert!(!b.reg.list_secure_sessions(&https(), &a).unwrap().setup_password);
 }

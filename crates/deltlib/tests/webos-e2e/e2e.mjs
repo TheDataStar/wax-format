@@ -458,6 +458,7 @@ await step("admin", async () => {
   await page.waitForTimeout(300);
   const ov = await page.textContent(`${W} .saved`);
   check("Box settings opens on an overview: working, packs, last backup never, and what needs the admin", ov.includes("Everything is working") && ov.includes("Never") && ov.includes("This box has never been backed up"), ov.slice(0, 400));
+  check("a new box's overview counts what is left to set up: the given password, Wi-Fi, a second admin and a backup still to do", ov.includes("Finish setting up, 2 of 6 done") && (await page.locator(`${W} .row.setup b`).count()) === 4, ov.slice(0, 400));
   await shot(page, "17-admin-overview.png");
 
   // a change the box wants the password for: answer the prompt if it comes
@@ -654,7 +655,9 @@ await step("admin", async () => {
 
   await page.locator(`${W} .side button`, { hasText: "Overview" }).click();
   await page.waitForSelector(`${W} .stats`);
-  check("the overview now shows the last backup and nothing needing the admin", !(await page.textContent(`${W} .saved`)).includes("never been backed up"));
+  const ov2 = await page.textContent(`${W} .saved`);
+  check("the overview now shows the last backup and nothing needing the admin", !ov2.includes("never been backed up"));
+  check("Wi-Fi and the backup count as set up now: 4 of 6", ov2.includes("Finish setting up, 4 of 6 done"), ov2.slice(0, 300));
   done();
   await ctx.close();
 });

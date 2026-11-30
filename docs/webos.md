@@ -76,6 +76,8 @@ The Classroom app shows for anyone in a class (the session's `class_or_group`) o
 
 **Stage 13 (2026-11-30):** `GET /status` now carries the capability record, as API §6.8 always said it would, and About in Box settings shows it in plain words; `benchmark.view` joins the base permission catalogue (contract §4.2 lists it).
 
+**Stage 14 (2026-11-30), "Finish setting up":** Overview shows "Finish setting up, n of 6 done" with a bar and the six steps the box can check, each opening the place to do it, until all are done (`base-addons-admin.md` §8; identityd marks the first admin's printed password until they change it themselves, `identityd.md` §5.4).
+
 Only what the box can carry out today is shown. Storage, power and time, the home screen, updates, other boxes and the first-run wizard (`base-addons-admin.md` §8) wait for their shelld actions (`docs/shelld.md` §6); About says they come later rather than showing controls that do nothing.
 
 **Stage 7 (2026-11-29):** reader view shows the page's pictures, each with its description under it, loaded through the box's API on the WebOS's own address (§7 #6). A picture that cannot load shows its description instead, as before.

@@ -288,6 +288,9 @@ impl SessionLengths {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SecureSessions {
     pub sessions: Vec<OpenSession>,
+    /// The asker still signs in with the password provisioning printed
+    /// (base-addons-admin §8, "Finish setting up").
+    pub setup_password: bool,
     /// People who sign in with a password and may use Box settings; the
     /// screen warns while there is only one.
     pub password_admins: usize,
@@ -1332,7 +1335,7 @@ impl Register {
     /// signs nobody in.
     pub fn list_secure_sessions(&self, ctx: &Ctx, token: &str) -> Result<SecureSessions> {
         let me = secret::token_hash(token);
-        self.admin_session(ctx, token)?;
+        let asker = self.admin_session(ctx, token)?.profile_id;
         let c = self.db();
         let now = self.now();
         let mut st = c.prepare(
@@ -1357,8 +1360,13 @@ impl Register {
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
+        let setup_password = c
+            .query_row("SELECT 1 FROM meta WHERE key = ?1", [setup_password_key(&asker)], |_| Ok(()))
+            .optional()?
+            .is_some();
         Ok(SecureSessions {
             sessions,
+            setup_password,
             password_admins: password_admins(&c)? as usize,
             lengths: SessionLengths::current(),
         })
@@ -1595,7 +1603,11 @@ impl Register {
         let s = self.secure_session(ctx, token)?;
         valid_password(new)?;
         self.check_password(ctx, &s.profile_id, current)?;
-        self.set_password_hash(&s.profile_id, new)
+        self.set_password_hash(&s.profile_id, new)?;
+        // no longer the password the provisioning printed (Box settings'
+        // "Finish setting up"); a reset by another admin does not count
+        self.db().execute("DELETE FROM meta WHERE key = ?1", [setup_password_key(&s.profile_id)])?;
+        Ok(())
     }
 
     /// An admin sets another person's password (a reset).
@@ -1720,6 +1732,7 @@ impl Register {
             class_or_group: None,
             roles: vec![Grant { role: "admin".into(), scope: None }],
         })?;
+        self.db().execute("INSERT OR REPLACE INTO meta VALUES (?1, '1')", [setup_password_key(&id)])?;
         Ok((id, pw))
     }
 
@@ -1760,6 +1773,11 @@ fn keeps_an_admin(c: &Connection) -> Result<()> {
         return Err(Error::Invalid("the box must keep at least one admin who signs in with a password".into()));
     }
     Ok(())
+}
+
+/// The meta key marking a person still on the password provisioning printed.
+fn setup_password_key(pid: &str) -> String {
+    format!("setup_password:{pid}")
 }
 
 /// How many people sign in with a password and hold `admin.console` box-wide.
