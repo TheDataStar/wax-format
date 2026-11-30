@@ -89,7 +89,9 @@ The Classroom app shows for anyone in a class (the session's `class_or_group`) o
 
 **Stage 18 (2026-11-30), Other boxes:** pair with another box on the same network by its address and a six-digit code it shows, see how each paired box is (working, DeltOS version, packs, free space, profile, clock), and unpair; both boxes list the pairing. `deltd`'s own, no shelld (decisions in `docs/fleet.md`). The browser check runs a second `deltd` with its own CA on port 8443.
 
-Only what the box can carry out today is shown. The home screen and the first-run wizard (`base-addons-admin.md` §8) wait for their shelld actions (`docs/shelld.md` §6); About says they come later rather than showing controls that do nothing.
+**Stage 19 (2026-11-30), Home screen and notices:** Box settings' "Home screen" (`content.install`) sets one notice (up to 200 characters, to everyone or to signed-in people only, for a day, a week, a month or until removed) and up to six packs put first, in the admin's order; everyone's home screen shows them, and Guest only the packs Guest may read. Decided under delegation: kept by `deltd` in its catalog (schema 3), beside the Guest choice per pack, since it changes what the box offers and nothing of its system, so no shelld action; a notice per class waits for classes as records. `GET /home` / `PUT /home` (API §6.8).
+
+Only what the box can carry out today is shown. The first-run wizard (`base-addons-admin.md` §8) wait for their shelld actions (`docs/shelld.md` §6); About says they come later rather than showing controls that do nothing.
 
 **Stage 7 (2026-11-29):** reader view shows the page's pictures, each with its description under it, loaded through the box's API on the WebOS's own address (§7 #6). A picture that cannot load shows its description instead, as before.
 

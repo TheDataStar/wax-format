@@ -21,6 +21,7 @@ const SECTIONS = [
   { id: "overview", icon: "home", needs: "admin.console" },
   { id: "library", icon: "book", needs: "content.install", group: "content" },
   { id: "addons", icon: "grid", needs: "apps.manage", group: "content" },
+  { id: "home", icon: "star", needs: "content.install", group: "content" },
   { id: "people", icon: "people", needs: "admin.console", group: "box" },
   { id: "roles", icon: "key", needs: "admin.console", group: "box" },
   { id: "security", icon: "lock", needs: "admin.console", group: "box" },
@@ -668,6 +669,60 @@ const PAGES = {
           h("div.open", h("span.lico", icon("eye")), h("div.tx", h("b", p.name), h("small", t("admin.fleet.pairedAt", { when: when(p.paired_at) }) + (p.last_seen ? " · " + t("admin.fleet.askedAt", { when: when(p.last_seen) }) : "")))),
           h("div.acts", btn(t("admin.fleet.unpair"), "x", unpair(p))))))) : null,
       card(t("admin.fleet.only"), h("p.muted", t("admin.fleet.only.more"))),
+    ];
+  },
+
+  // what everyone sees first: packs featured in the admin's order, and one notice
+  async home({ redraw }) {
+    const [r, packs] = await Promise.all([get("/home"), loadPacks()]);
+    const s = r.settings || { featured: [], notice: null };
+    const byUuid = new Map((packs || []).map((p) => [p.archive_uuid, p]));
+    const featured = (s.featured || []).filter((id) => byUuid.has(id));
+    const keepNotice = (n) => (n ? { text: n.text, audience: n.audience, until: n.until && n.until > Date.now() / 1000 ? n.until : null } : null);
+    const save = async (next, okKey) => {
+      try { await change("PUT", "/home", next); toast(t(okKey)); redraw(); } catch (e) { failed(e); }
+    };
+    const putFeatured = (list) => save({ featured: list, notice: keepNotice(s.notice) }, "admin.home.saved");
+    const move = (i, d) => () => { const l = featured.slice(); [l[i], l[i + d]] = [l[i + d], l[i]]; putFeatured(l); };
+    const add = async () => {
+      const left = (packs || []).filter((p) => !featured.includes(p.archive_uuid));
+      const v = await form({ title: t("admin.home.add"), ok: t("admin.home.add.ok"),
+        fields: [{ key: "pack", type: "select", label: t("admin.home.pack"), options: left.map((p) => [p.archive_uuid, p.name]), value: left[0]?.archive_uuid }] });
+      if (v?.pack) putFeatured([...featured, v.pack]);
+    };
+    const DAYS = [["0", t("admin.home.until.none")], ["1", t("admin.home.until.day")], ["7", t("admin.home.until.week")], ["30", t("admin.home.until.month")]];
+    const editNotice = async () => {
+      const v = await form({ title: t("admin.home.notice"), more: t("admin.home.notice.more"), ok: t("save"),
+        fields: [{ key: "text", label: t("admin.home.notice.text"), value: s.notice?.text || "", help: t("admin.home.notice.help") },
+          { key: "audience", type: "select", label: t("admin.home.audience"), options: [["everyone", t("admin.home.audience.everyone")], ["signed_in", t("admin.home.audience.signed_in")]], value: s.notice?.audience || "everyone" },
+          { key: "days", type: "select", label: t("admin.home.until"), options: DAYS, value: "0" }],
+        check: (x) => (!x.text.trim() ? t("admin.home.notice.none") : x.text.trim().length > 200 ? t("admin.home.notice.long") : "") });
+      if (!v) return;
+      const until = v.days === "0" ? null : Math.round(Date.now() / 1000) + Number(v.days) * 86400;
+      save({ featured, notice: { text: v.text.trim(), audience: v.audience, until } }, "admin.home.noticeSaved");
+    };
+    const removeNotice = () => save({ featured, notice: null }, "admin.home.noticeRemoved");
+    const n = s.notice;
+    return [
+      head(t("admin.home")),
+      h("p.muted", t("admin.home.more")),
+      card(t("admin.home.notice"),
+        n ? h("div.notice.preview", icon("note"), h("div.sp", h("p", n.text),
+          h("small.muted", [t("admin.home.audience." + n.audience), n.until ? t("admin.home.untilWhen", { when: new Date(n.until * 1000).toLocaleString() }) : t("admin.home.until.none")].join(" · ")))) : h("p.muted", t("admin.home.notice.empty")),
+        h("div.acts", btn(t(n ? "admin.home.notice.change" : "admin.home.notice.add"), "note", editNotice, n ? "" : ".primary"),
+          n ? btn(t("admin.home.notice.remove"), "trash", removeNotice) : null)),
+      card(t("admin.home.featured", { n: featured.length, max: 6 }),
+        h("p.muted", t("admin.home.featured.more")),
+        featured.length ? h("div.rows", featured.map((id, i) => {
+          const p = byUuid.get(id);
+          return h("div.row.item",
+            h("div.open", h("span.lico", icon("book")), h("div.tx", h("b", p.name), h("small", p.guest_accessible ? t("admin.home.guestToo") : t("admin.home.signedInOnly")))),
+            h("div.acts",
+              i > 0 ? h("button.btn", { type: "button", onclick: move(i, -1), "aria-label": t("admin.home.up", { name: p.name }), title: t("admin.home.up", { name: p.name }) }, icon("up")) : null,
+              i < featured.length - 1 ? h("button.btn", { type: "button", onclick: move(i, 1), "aria-label": t("admin.home.down", { name: p.name }), title: t("admin.home.down", { name: p.name }) }, icon("down")) : null,
+              btn(t("admin.home.unfeature"), "x", () => putFeatured(featured.filter((x) => x !== id)))));
+        })) : h("p.muted", t("admin.home.featured.none")),
+        featured.length < 6 && (packs || []).length > featured.length ? h("div.acts", btn(t("admin.home.add"), "plus", add)) : null),
     ];
   },
 

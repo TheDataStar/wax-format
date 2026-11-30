@@ -721,6 +721,34 @@ await step("admin", async () => {
   await confirmIfAsked(".toast:has-text('going back to DeltOS 0.1.0')");
   check("and goes back to the release it kept, the password asked again", asked === askedUpd + 2 && binLink() === "releases/0.1.0/bin", binLink());
 
+  // Home screen: a notice to everyone and a pack put first, seen on the home screen
+  await page.locator(`${W} .side button`, { hasText: "Home screen" }).click();
+  await page.waitForSelector(`${W} .card2:has-text('Notice to everyone')`);
+  await page.locator(`${W} button`, { hasText: "Add a notice" }).click();
+  await page.locator(".formsheet input").nth(0).fill("The library closes at 4 today.");
+  await page.click(".formsheet button[type=submit]");
+  await page.waitForSelector(".toast:has-text('notice is on everyone')");
+  await page.locator(`${W} button`, { hasText: "Put a pack first" }).click();
+  await page.selectOption(".formsheet select", { label: "Rivers of the World" });
+  await page.click(".formsheet button[type=submit]");
+  await page.waitForSelector(`${W} .row.item:has-text('Rivers of the World')`);
+  await page.locator(`${W} button`, { hasText: "Put a pack first" }).click();
+  await page.selectOption(".formsheet select", { label: "The Solar System" });
+  await page.click(".formsheet button[type=submit]");
+  await page.waitForSelector(`${W} .row.item:has-text('The Solar System')`);
+  await page.locator(`${W} button[aria-label='Move The Solar System up']`).click();
+  await page.waitForFunction((sel) => document.querySelector(sel)?.textContent.includes("The Solar System"), `${W} .row.item:first-child`);
+  const homeText = await page.textContent(`${W} .saved`);
+  check("Home screen keeps a notice and packs put first, in the admin's order, saying which guests see", homeText.includes("The library closes at 4 today.") && homeText.includes("Start here (2 of 6)") && homeText.includes("Guests see it too") && homeText.includes("Only people who sign in see it"), homeText.slice(0, 400));
+  await shot(page, "33-admin-home.png");
+  const home2 = await ctx.newPage();
+  await home2.goto("https://home.deltos.lan/");
+  await home2.waitForSelector("#homein .widget.featured", { timeout: 15000 });
+  const firstFeatured = (await home2.locator("#homein .widget.featured .row b").first().textContent()).trim();
+  check("everyone's home screen shows the notice and the packs put first, Solar System first", (await home2.textContent("#homein .widget.notice")).includes("closes at 4") && firstFeatured === "The Solar System", firstFeatured);
+  await shot(home2, "34-home-featured.png");
+  await home2.close();
+
   // Other boxes: the second box shows a code, this one pairs with it and sees how it is
   const si = await box2("POST", "/session", { sign_in_name: state.admin.name, password: state.admin.password });
   BOX2.csrf = si.json?.csrf_token || "";

@@ -522,9 +522,26 @@ export async function renderHome() {
   if (s.guest) kids.push(h("div.widget.glass", h("h2", t("home.guest")), h("p", { style: { margin: "0" } }, t("home.guest.more"))));
   const cont = s.guest ? null : h("div.widget.glass", h("h2", t("home.continue")), h("div.rows", h("div.skel", { style: { "min-height": "56px" } })));
   if (cont) kids.push(cont);
+  // what the admin put first for everyone (Box settings, Home screen)
+  // added only once there is something to show, so the screen never holds an empty card
+  const notice = h("div.widget.glass.notice", { role: "status" });
+  const featured = h("div.widget.glass.featured");
   kids.push(lib, pins);
   fill(homein, kids);
   tick();
+  get("/home").then((r) => {
+    if (r.notice?.text) {
+      fill(notice, icon("note"), h("p", r.notice.text));
+      hello.after(notice);
+    }
+    const packs = (r.featured || []).map((id) => ctx.packs.find((p) => p.archive_uuid === id)).filter(Boolean);
+    if (packs.length) {
+      fill(featured, h("h2", t("home.featured")), h("div.rows", packs.map((p) => h("button.row", { type: "button", onclick: (e) => openPage(p.archive_uuid, null, e.currentTarget) },
+        wm.appIcon(byId.reader, { label: initials(p.name), colour: packColour(p.archive_uuid) }),
+        h("span.tx", h("b", p.name), h("small", t("pack.pages", { n: p.live_entry_count || 0 })))))));
+      lib.before(featured);
+    }
+  }, () => {});
   if (cont) {
     try {
       const r = await get("/me/history?limit=3");

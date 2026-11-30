@@ -377,9 +377,12 @@ a drive on an admin's request.
   translation. The WebOS has only English today (`strings-en.js`); a
   choice of one is not built. Each person already picks their own
   language in Settings, from the translations the box has.
-- **`set_home_screen`, `save_support_file`, `export_activity`**: wait for
-  the home-screen editor, the support file's contents and F14's aggregate
-  export to be designed.
+- **`set_home_screen`**: carried out by `deltd` itself (2026-11-30, WebOS
+  stage 19): the home screen is what the box offers, kept in `deltd`'s
+  catalog like the Guest choice per pack, and changes nothing of the
+  box's system. The name stays as the permission it is held to.
+- **`save_support_file`, `export_activity`**: wait for the support file's
+  contents and F14's aggregate export to be designed.
 - **`convert_zim_from_drive`, `stage_upload`**: how a box-converted or
   uploaded pack is trusted is open (privilege boundary §14).
 - **`join_network`**: needs the Wi-Fi scan listing (E3 client mode).

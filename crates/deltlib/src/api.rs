@@ -313,6 +313,9 @@ impl Api {
             if let Some(r) = self.fleet(method, &segs, headers, body, conn).await {
                 return r;
             }
+            if segs == ["home"] {
+                return self.home(method, headers, body, conn).await;
+            }
             if let Some(r) = self.people(method, &segs, &q, headers, body, conn).await {
                 return r;
             }
