@@ -744,7 +744,7 @@ await step("admin", async () => {
 
   // Home screen: a notice to everyone and a pack put first, seen on the home screen
   await page.locator(`${W} .side button`, { hasText: "Home screen" }).click();
-  await page.waitForSelector(`${W} .card2:has-text('Notice to everyone')`);
+  await page.waitForSelector(`${W} .card2:has-text('Home screen notice')`);
   await page.locator(`${W} button`, { hasText: "Add a notice" }).click();
   await page.locator(".formsheet input").nth(0).fill("The library closes at 4 today.");
   await page.click(".formsheet button[type=submit]");
@@ -769,6 +769,37 @@ await step("admin", async () => {
   check("everyone's home screen shows the notice and the packs put first, Solar System first", (await home2.textContent("#homein .widget.notice")).includes("closes at 4") && firstFeatured === "The Solar System", firstFeatured);
   await shot(home2, "34-home-featured.png");
   await home2.close();
+
+  // Classes: the box's classes as records; add, rename, a notice for one class, remove an empty one
+  await page.locator(`${W} .side button`, { hasText: "Classes" }).click();
+  await page.waitForSelector(`${W} .row.item:has(b:text-is('5a'))`);
+  check("Classes lists 5a with its teacher", (await page.textContent(`${W} .row.item:has(b:text-is('5a'))`)).includes("taught by"), await page.textContent(`${W} .saved`));
+  await page.locator(`${W} .head button`, { hasText: "Add a class" }).click();
+  await page.locator(".formsheet input").nth(0).fill("6b");
+  await page.click(".formsheet button[type=submit]");
+  await page.waitForSelector(`${W} .row.item:has(b:text-is('6b'))`);
+  await page.locator(`${W} .row.item:has(b:text-is('6b')) button`, { hasText: "Rename" }).click();
+  await page.locator(".formsheet input").nth(0).fill("Year 6 Baobab");
+  await page.click(".formsheet button[type=submit]");
+  await page.waitForSelector(`${W} .row.item:has(b:text-is('Year 6 Baobab'))`);
+  check("the admin adds a class and renames it", (await page.textContent(`${W} .row.item:has(b:text-is('Year 6 Baobab'))`)).includes("0 people"));
+  await page.locator(`${W} .row.item:has(b:text-is('5a')) button`, { hasText: "Remove" }).click();
+  await page.waitForSelector(".toast:has-text('5a still has people in it')");
+  check("a class with people in it is not removed", (await page.locator(`${W} .row.item:has(b:text-is('5a'))`).count()) === 1);
+  await shot(page, "36-admin-classes.png");
+  await page.locator(`${W} .side button`, { hasText: "Home screen" }).click();
+  await page.locator(`${W} button`, { hasText: "Change notice" }).click();
+  await page.selectOption(".formsheet select >> nth=0", { label: "Class Year 6 Baobab only" });
+  await page.click(".formsheet button[type=submit]");
+  await page.waitForSelector(`${W} .card2:has-text('Class Year 6 Baobab only')`);
+  check("a notice can be for one class", true);
+  await page.locator(`${W} .side button`, { hasText: "Classes" }).click();
+  await page.locator(`${W} .row.item:has(b:text-is('Year 6 Baobab')) button`, { hasText: "Remove" }).click();
+  await page.click(".ask button[type=submit]");
+  await page.waitForSelector(".toast:has-text('Class Year 6 Baobab was removed')");
+  await page.locator(`${W} .side button`, { hasText: "Home screen" }).click();
+  await page.waitForSelector(`${W} .card2:has-text('No notice')`).catch(() => {});
+  check("removing an empty class takes its notice too", !(await page.textContent(`${W} .saved`)).includes("Baobab"), (await page.textContent(`${W} .saved`)).slice(0, 300));
 
   // Other boxes: the second box shows a code, this one pairs with it and sees how it is
   const si = await box2("POST", "/session", { sign_in_name: state.admin.name, password: state.admin.password });

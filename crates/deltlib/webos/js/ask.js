@@ -45,7 +45,8 @@ export function ask({ title, more = "", value = "", placeholder = "", ok = t("ok
 /**
  * A short form in front of the screen. fields: [{key, label, type ("text",
  * "password", "number", "select", "switch"), value, options: [[value, label]],
- * help, min, max, minLength}]. `check(values)` returns a message to show, or
+ * suggest: [text] (offered while typing, any text still allowed), help, min,
+ * max, minLength}]. `check(values)` returns a message to show, or
  * nothing when the values may be sent. Resolves to the values, or null.
  */
 export function form({ title, more = "", fields, ok = t("ok"), danger = false, check = () => "" }) {
@@ -57,9 +58,10 @@ export function form({ title, more = "", fields, ok = t("ok"), danger = false, c
       let el;
       if (f.type === "select") el = h("select.field", { id }, (f.options || []).map(([v, l]) => h("option", { value: v, selected: v === f.value }, l)));
       else if (f.type === "switch") el = h("input", { id, type: "checkbox", checked: !!f.value });
-      else el = h("input.field", { id, type: f.type || "text", value: f.value ?? "", min: f.min, max: f.max, minlength: f.minLength, placeholder: f.placeholder, inputmode: f.inputmode, autocomplete: f.autocomplete || (f.type === "password" ? "new-password" : "off") });
+      else el = h("input.field", { id, type: f.type || "text", value: f.value ?? "", min: f.min, max: f.max, minlength: f.minLength, placeholder: f.placeholder, inputmode: f.inputmode, autocomplete: f.autocomplete || (f.type === "password" ? "new-password" : "off"), list: f.suggest?.length ? id + "-s" : null });
       inputs[f.key] = el;
-      return h("label.frow" + (f.type === "switch" ? ".sw" : ""), { for: id }, h("span.fl", f.label), el, f.help ? h("small.muted", f.help) : null);
+      const sug = f.suggest?.length ? h("datalist", { id: id + "-s" }, f.suggest.map((v) => h("option", { value: v }))) : null;
+      return h("label.frow" + (f.type === "switch" ? ".sw" : ""), { for: id }, h("span.fl", f.label), el, sug, f.help ? h("small.muted", f.help) : null);
     };
     const err = h("p.err", { role: "alert", hidden: true });
     const values = () => Object.fromEntries(fields.map((f) => {
