@@ -722,3 +722,23 @@ async fn guest_access_is_the_admins_and_so_is_which_packs_guest_reads() {
     let (s, _, _) = b.req(&mut a, LAPTOP, "PUT", "/api/v1/packs/nope/guest-access", Some(json!({ "guest_accessible": true })), &[]).await;
     assert_eq!(s, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_admin_ends_a_teachers_secure_session_from_box_settings() {
+    let b = boot();
+    let mut a = b.admin().await;
+    let mut t = b.teacher().await;
+    let (s, v, _) = b.req(&mut a, LAPTOP, "GET", "/api/v1/security/sessions", None, &[]).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert!(v["lengths"]["secure_absolute_seconds"].as_i64().unwrap() > 0);
+    let items = v["sessions"].as_array().unwrap();
+    assert!(items.iter().any(|e| e["this_session"] == true), "{v}");
+    let theirs = items.iter().find(|e| e["this_session"] != true).expect("the teacher's")["session_id"].as_str().unwrap().to_string();
+    // a teacher may not see or end sessions
+    let (s, _, _) = b.req(&mut t, LAPTOP, "GET", "/api/v1/security/sessions", None, &[]).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, v, _) = b.req(&mut a, LAPTOP, "DELETE", &format!("/api/v1/security/sessions/{theirs}"), None, &[]).await;
+    assert_eq!((s, v["ended"].as_bool()), (StatusCode::OK, Some(true)), "{v}");
+    let (s, _, _) = b.req(&mut t, LAPTOP, "GET", "/api/v1/session", None, &[]).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED, "the teacher is signed out there");
+}

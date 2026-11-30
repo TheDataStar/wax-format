@@ -121,6 +121,8 @@ button.row:hover { border-color: var(--line-strong); }
 .note { padding: 12px 14px; border-radius: var(--r-md); background: var(--raised); border: 1px solid var(--line); display: flex; gap: 10px; align-items: flex-start; }
 .note svg { width: 18px; height: 18px; margin-top: 2px; color: var(--ink-2); }
 .note.warn { border-color: color-mix(in srgb, var(--warn) 55%, var(--line)); }
+.note .sp { flex: 1; }
+.tag { display: inline-block; margin-left: 8px; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 500; vertical-align: 1px; color: var(--ink-2); border: 1px solid var(--line); }
 
 /* top bar: "DeltOS" top-left (Commander, 2026-11-22) */
 .top { position: fixed; top: 0; left: 0; right: 0; height: var(--top); z-index: 1000; display: flex; align-items: center; gap: 4px; padding: 0 8px; border-width: 0 0 1px; border-radius: 0; font-size: 13px; }

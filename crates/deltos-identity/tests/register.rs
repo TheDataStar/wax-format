@@ -705,3 +705,32 @@ fn guest_access_is_off_by_default_and_the_admin_turns_it_on_and_off() {
     let t = b.teacher("Okafor", "5a");
     assert_eq!(b.reg.set_guest_access(&https(), &t, true).unwrap_err(), Error::PermissionDenied);
 }
+
+#[test]
+fn the_admin_sees_the_secure_sessions_open_now_and_ends_one() {
+    let b = Box_::new();
+    let a = b.admin();
+    let t = b.teacher("Okafor", "5a");
+    let list = b.reg.list_secure_sessions(&https(), &a).unwrap();
+    assert_eq!(list.password_admins, 1, "one admin: the screen warns");
+    assert_eq!(list.lengths.secure_idle_seconds, 30 * 60);
+    let names: Vec<_> = list.sessions.iter().map(|s| s.display_name.as_str()).collect();
+    assert!(names.contains(&"Okafor"), "{names:?}");
+    let mine = list.sessions.iter().find(|s| s.this_session).expect("the admin's own, marked");
+    assert_eq!(mine.session_id.len(), 32);
+    let theirs = list.sessions.iter().find(|s| s.display_name == "Okafor").unwrap();
+    assert!(!theirs.this_session && theirs.ends_at > theirs.last_active);
+    // not one's own (that is signing out), not a made-up id
+    assert!(matches!(b.reg.end_session(&https(), &a, &mine.session_id).unwrap_err(), Error::Invalid(_)));
+    assert!(matches!(b.reg.end_session(&https(), &a, &"0".repeat(32)).unwrap_err(), Error::Invalid(_)));
+    assert!(matches!(b.reg.end_session(&https(), &a, "' OR 1=1 --").unwrap_err(), Error::Invalid(_)));
+    // ending the teacher's signs them out there at once
+    b.reg.end_session(&https(), &a, &theirs.session_id).unwrap();
+    assert!(b.reg.session(&t).unwrap().is_none());
+    assert!(b.reg.list_secure_sessions(&https(), &a).unwrap().sessions.iter().all(|s| s.display_name != "Okafor"));
+    // only an admin, only over HTTPS
+    assert_eq!(b.reg.list_secure_sessions(&http(), &a).unwrap_err(), Error::SecureRequired);
+    let t2 = b.teacher("Lindqvist", "5b");
+    assert_eq!(b.reg.list_secure_sessions(&https(), &t2).unwrap_err(), Error::PermissionDenied);
+    assert_eq!(b.reg.end_session(&https(), &t2, &mine.session_id).unwrap_err(), Error::PermissionDenied);
+}

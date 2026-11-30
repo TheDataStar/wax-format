@@ -115,6 +115,21 @@ Contract §4.2 says roles are data an admin composes; privilege boundary §174 s
 
 Track F §22: one shared Guest, admin-toggled, **off by default**. Kept as `guest_access` in the register's `meta` table, so no schema change. A box that had already made Guest through `POST /profiles` (the only way before) keeps it on; a new box starts off. While off, Guest is missing from the tap-your-name list and every way in (tap, card, remembered device) refuses Guest with `sign_in_failed`, checked once where every session starts. Turning it off ends Guest's sessions and deletes Guest's card and remembered devices at once (a Guest card printed for a library's visitors stops working), and keeps the profile row, as track F §22 says, since nothing about Guest is kept in it. Turning it on again brings back the same one Guest.
 
+### 5.4 Sign-in and security (2026-11-30)
+
+Box settings' "Sign-in and security" (base-addons-admin §8) lists the
+**secure** sessions open now and lets an admin end one; plain sessions
+(students and the kiosk's plain ones) are not listed, since ending them buys
+no safety and listing them would show who reads when. A session is named in
+the listing by the first 32 hex digits of its stored hash (128 bits), so the
+listing hands out nothing that signs anyone in. An admin cannot end their
+own session here (signing out does that). Ending one also drops any
+re-confirm ticket it holds. The listing carries the session lengths from
+`policy` and the number of password admins, and the screen warns while that
+number is one. No device names are shown: the register keeps none (the
+browser is a hash), and adding a device description would be a new record
+about people, so it is left out.
+
 ### 5.1 A class signing in at once (measured 2026-11-22)
 
 `examples/signin_burst.rs` signs in N people at the same moment while
