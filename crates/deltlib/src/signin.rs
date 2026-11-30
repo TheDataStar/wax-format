@@ -238,6 +238,8 @@ impl Api {
                 | ["roles"]
                 | ["roles", _]
                 | ["guest-access"]
+                | ["security", "sessions"]
+                | ["security", "sessions", _]
                 | ["classes", _, "members"]
                 | ["classes", _, "members", _, "sign-in-card"]
                 | ["classes", _, "members", _, "devices"]
@@ -399,6 +401,16 @@ impl Api {
                     .forward_blocking(json!({ "call": "set_guest_access", "ctx": ctx, "token": need_token()?, "allow": allow }))
                     .await?;
                 Ok(ok(json!({ "allowed": v })))
+            }
+            (Method::GET | Method::HEAD, ["security", "sessions"]) => {
+                let v = self.forward(json!({ "call": "list_secure_sessions", "ctx": ctx, "token": need_token()? }))?;
+                Ok(ok(v))
+            }
+            (Method::DELETE, ["security", "sessions", id]) => {
+                write_allowed(headers, conn, &self.webos_host, session.as_ref())?;
+                self.forward_blocking(json!({ "call": "end_session", "ctx": ctx, "token": need_token()?, "session_id": id }))
+                    .await?;
+                Ok(ok(json!({ "ended": true })))
             }
             (Method::GET | Method::HEAD, ["roles"]) => {
                 let token = need_token()?;

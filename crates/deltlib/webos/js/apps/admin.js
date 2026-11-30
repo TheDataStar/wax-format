@@ -23,6 +23,7 @@ const SECTIONS = [
   { id: "addons", icon: "grid", needs: "apps.manage", group: "content" },
   { id: "people", icon: "people", needs: "admin.console", group: "box" },
   { id: "roles", icon: "key", needs: "admin.console", group: "box" },
+  { id: "security", icon: "lock", needs: "admin.console", group: "box" },
   { id: "network", icon: "wifi", needs: "network.configure", group: "box" },
   { id: "services", icon: "sliders", needs: "admin.console", group: "box" },
   { id: "backups", icon: "shield", needs: "backup.manage", group: "care" },
@@ -35,7 +36,7 @@ let lastMade = null;
 const ROLES = ["admin", "teacher", "student", "guest"];
 // base DeltOS's permissions, said in plain words; one an app adds shows by its name
 const PERMS = ["admin.console", "apps.manage", "backup.manage", "content.install", "fleet.manage", "lists.assign",
-  "network.configure", "profile.manage", "progress.view", "progress.view.self", "system.update", "vault.access"];
+  "network.configure", "profile.manage", "progress.view", "progress.view.self", "service.restart", "system.update", "vault.access"];
 const permText = (p) => (PERMS.includes(p) ? t("perm." + p) : p);
 const roleName = (r) => (ROLES.includes(r) ? t("admin.role." + r) : r);
 /** `YYYYMMDDTHHMMSSZ`, from a backup's file name, as a date and time here. */
@@ -549,6 +550,45 @@ const PAGES = {
     ];
   },
 
+  // the secure sessions open now, the certificate, and how long sign-ins last
+  async security({ redraw, go }) {
+    const [r, c] = await Promise.all([get("/security/sessions"), get("/certificate").catch(() => null)]);
+    const L = r.lengths || {};
+    const dur = (secs) => {
+      const [n, u] = secs % 86400 === 0 ? [secs / 86400, "day"] : secs % 3600 === 0 ? [secs / 3600, "hour"] : [Math.round(secs / 60), "minute"];
+      return t("admin.sec.dur." + u, { n });
+    };
+    const sessionRow = (x) => h("div.row.item",
+      h("div.open", h("span.lico", icon(x.kiosk ? "home" : "user")),
+        h("div.tx", h("b", x.display_name, x.this_session ? h("span.tag", t("admin.sec.thisDevice")) : null),
+          h("small", [
+            t(x.kiosk ? "admin.sec.onScreen" : "admin.sec.onDevice"),
+            " · ", t("admin.sec.started", { when: when(x.started_at) }),
+            " · ", t("admin.sec.active", { when: when(x.last_active) }),
+          ]))),
+      x.this_session ? null : h("div.acts", btn(t("admin.sec.end"), "out", async () => {
+        if (!(await ask({ title: t("admin.sec.end.ask", { name: x.display_name }), more: t("admin.sec.end.more"), ok: t("admin.sec.end") }))) return;
+        try { await change("DELETE", `/security/sessions/${enc(x.session_id)}`); toast(t("admin.sec.ended", { name: x.display_name })); redraw(); } catch (err) { failed(err); }
+      })));
+    return [
+      head(t("admin.security")),
+      h("p.muted", t("admin.sec.more")),
+      r.password_admins < 2 ? h("div.note.warn", icon("warn"), h("div.sp", h("b", t("admin.sec.oneAdmin")), h("div.muted", t("admin.sec.oneAdmin.more"))),
+        btn(t("admin.sec.addAdmin"), "people", () => go("people"))) : null,
+      card(t("admin.sec.sessions", { n: r.sessions.length }), r.sessions.length ? h("div.rows", r.sessions.map(sessionRow)) : h("p.muted", t("admin.sec.none"))),
+      card(t("trust.title"), h("p.muted", t("admin.sec.cert.more")),
+        c ? h("dl.kv", h("dt", t("trust.fingerprint")), h("dd.mono.fp", c.fingerprint_sha256)) : h("p.muted", t("trust.none")),
+        c ? h("p", h("a.btn", { href: c.download, download: "deltos-box-ca.crt" }, icon("download"), t("trust.download"))) : null),
+      card(t("admin.sec.lengths"), h("dl.kv",
+        h("dt", t("admin.sec.len.secure")), h("dd", t("admin.sec.len.value", { idle: dur(L.secure_idle_seconds), most: dur(L.secure_absolute_seconds) })),
+        h("dt", t("admin.sec.len.plain")), h("dd", t("admin.sec.len.value", { idle: dur(L.plain_idle_seconds), most: dur(L.plain_absolute_seconds) })),
+        h("dt", t("admin.sec.len.kiosk")), h("dd", t("admin.sec.len.value", { idle: dur(L.kiosk_idle_seconds), most: dur(L.kiosk_absolute_seconds) })),
+        h("dt", t("admin.sec.len.device")), h("dd", t("admin.sec.len.device.value", { unused: dur(L.device_unused_seconds), most: dur(L.device_absolute_seconds) })),
+        h("dt", t("admin.sec.len.card")), h("dd", dur(L.card_valid_seconds))),
+        h("p.muted", t("admin.sec.lengths.more"))),
+    ];
+  },
+
   async activity() {
     const log = ((await get("/audit")).entries || []).slice().reverse();
     return [head(t("admin.activity")), h("p.muted", t("admin.activity.more")), log.length ? activityRows(log) : empty("clock", t("admin.noActivity"))];
@@ -571,7 +611,7 @@ const PAGES = {
 // shelld's closed action list (privilege boundary §8), in plain words
 const ACTIONS = ["approve_name", "remove_name", "set_address_reservation", "remove_address_reservation", "set_uplink_sharing", "configure_ap",
   "start_backup", "review_backup", "restore_backup", "install_addon", "update_addon", "roll_back_addon", "remove_addon", "set_addon_running",
-  "install_pack", "remove_pack", "roll_back_pack"];
+  "install_pack", "remove_pack", "roll_back_pack", "restart_service"];
 
 function activityRows(entries) {
   const you = ctx.session.profile_id;

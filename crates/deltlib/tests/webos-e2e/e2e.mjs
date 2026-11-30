@@ -609,6 +609,21 @@ await step("admin", async () => {
   check("restarting it asks first, runs as a job, and it is working again", (await page.textContent(`${W} .saved`)).includes("restarted once"));
   await shot(page, "26-admin-services.png");
 
+  // Sign-in and security: secure sign-ins open now, one admin warned, sign one out
+  await page.locator(`${W} .side button`, { hasText: "Sign-in and security" }).click();
+  await page.waitForSelector(`${W} .card2:has-text('secure sign-in')`);
+  const secText = await page.textContent(`${W} .saved`);
+  check("Sign-in and security warns while the box has one admin, and shows how long sign-ins last", secText.includes("only one admin") && secText.includes("30 minutes unused, 12 hours at most") && secText.includes("fingerprint"), secText.slice(0, 600));
+  check("the admin's own sign-in is marked and cannot be signed out from here", (await page.locator(`${W} .row.item:has(.tag:text-is('This device')) button`, { hasText: "Sign out" }).count()) === 0);
+  const tRows = page.locator(`${W} .row.item:has(b:has-text('${state.teacher.name}'))`);
+  const tBefore = await tRows.count();
+  await tRows.first().locator("button", { hasText: "Sign out" }).click();
+  await page.click(".ask button[type=submit]");
+  await page.waitForSelector(`.toast:has-text('${state.teacher.name} is signed out')`);
+  await page.waitForFunction(([sel, name, n]) => [...document.querySelectorAll(sel)].filter((b) => b.textContent.toLowerCase().includes(name.toLowerCase())).length === n, [`${W} .row.item b`, state.teacher.name, tBefore - 1]);
+  check("the admin signs a teacher out on one device", tBefore >= 1 && (await tRows.count()) === tBefore - 1, `${tBefore}`);
+  await shot(page, "27-admin-security.png");
+
   await page.locator(`${W} .side button`, { hasText: "Wi-Fi and network" }).click();
   await page.locator(`${W} .head button`, { hasText: "Change Wi-Fi" }).click();
   const sheet = page.locator(".formsheet");

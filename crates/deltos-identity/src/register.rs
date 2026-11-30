@@ -235,6 +235,64 @@ pub struct RoleView {
     pub holders: usize,
 }
 
+/// Hex digits of a session's stored hash that name it in a listing.
+pub const SESSION_ID_LEN: usize = 32;
+
+/// One live secure session, for the admin's listing.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OpenSession {
+    pub session_id: String,
+    pub profile_id: String,
+    pub display_name: String,
+    /// On the box's own screen rather than a person's device.
+    pub kiosk: bool,
+    /// The admin's own session, the one asking.
+    pub this_session: bool,
+    pub started_at: i64,
+    pub last_active: i64,
+    /// When it ends if nothing more happens on it.
+    pub ends_at: i64,
+}
+
+/// How long sessions and sign-in tokens run (`policy`, identityd.md §5).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SessionLengths {
+    pub secure_idle_seconds: i64,
+    pub secure_absolute_seconds: i64,
+    pub plain_idle_seconds: i64,
+    pub plain_absolute_seconds: i64,
+    pub kiosk_idle_seconds: i64,
+    pub kiosk_absolute_seconds: i64,
+    pub device_unused_seconds: i64,
+    pub device_absolute_seconds: i64,
+    pub card_valid_seconds: i64,
+}
+
+impl SessionLengths {
+    pub fn current() -> Self {
+        SessionLengths {
+            secure_idle_seconds: policy::PERSONAL_SECURE_IDLE,
+            secure_absolute_seconds: policy::PERSONAL_SECURE_ABSOLUTE,
+            plain_idle_seconds: policy::PERSONAL_PLAIN_IDLE,
+            plain_absolute_seconds: policy::PERSONAL_PLAIN_ABSOLUTE,
+            kiosk_idle_seconds: policy::KIOSK_IDLE,
+            kiosk_absolute_seconds: policy::KIOSK_ABSOLUTE,
+            device_unused_seconds: policy::DEVICE_UNUSED,
+            device_absolute_seconds: policy::DEVICE_ABSOLUTE,
+            card_valid_seconds: policy::CARD_VALID,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SecureSessions {
+    pub sessions: Vec<OpenSession>,
+    /// People who sign in with a password and may use Box settings; the
+    /// screen warns while there is only one.
+    pub password_admins: usize,
+    pub lengths: SessionLengths,
+}
+
 /// A change to a person (each field left out stays as it is).
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct ProfileChange {
@@ -1262,6 +1320,76 @@ impl Register {
         Ok(allow)
     }
 
+    // ------------------------------------------------- sign-in and security
+    // Box settings' "Sign-in and security" (base-addons-admin §8): the secure
+    // sessions open now, and ending one.
+
+    /// Every live secure session (teachers' and admins' over HTTPS), newest
+    /// activity first, with the lengths sessions run to and how many
+    /// password admins the box has. A session is named by `session_id`, the
+    /// first 32 hex digits of its stored hash: it identifies the row and
+    /// signs nobody in.
+    pub fn list_secure_sessions(&self, ctx: &Ctx, token: &str) -> Result<SecureSessions> {
+        let me = secret::token_hash(token);
+        self.admin_session(ctx, token)?;
+        let c = self.db();
+        let now = self.now();
+        let mut st = c.prepare(
+            "SELECT s.session_hash, s.profile_id, p.display_name, s.kiosk, s.created_at, s.last_active,
+                    min(s.expires_at, s.last_active + s.idle_limit)
+             FROM sessions s JOIN profiles p USING (profile_id)
+             WHERE s.secure = 1 AND s.expires_at > ?1 AND s.last_active + s.idle_limit > ?1
+             ORDER BY s.last_active DESC, p.display_name",
+        )?;
+        let sessions = st
+            .query_map([now], |r| {
+                let hash: String = r.get(0)?;
+                Ok(OpenSession {
+                    session_id: hash[..SESSION_ID_LEN].to_string(),
+                    this_session: hash == me,
+                    profile_id: r.get(1)?,
+                    display_name: r.get(2)?,
+                    kiosk: r.get::<_, i64>(3)? != 0,
+                    started_at: r.get(4)?,
+                    last_active: r.get(5)?,
+                    ends_at: r.get(6)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(SecureSessions {
+            sessions,
+            password_admins: password_admins(&c)? as usize,
+            lengths: SessionLengths::current(),
+        })
+    }
+
+    /// End one secure session (the person is signed out on that device at
+    /// their next request). Not this one: signing out is for that.
+    pub fn end_session(&self, ctx: &Ctx, token: &str, session_id: &str) -> Result<()> {
+        let me = secret::token_hash(token);
+        self.admin_session(ctx, token)?;
+        if session_id.len() != SESSION_ID_LEN || !session_id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+            return Err(Error::Invalid("not a session id".into()));
+        }
+        if me.starts_with(session_id) {
+            return Err(Error::Invalid("this is your own session; sign out instead".into()));
+        }
+        let mut c = self.db();
+        let tx = c.transaction()?;
+        let hash: Option<String> = tx
+            .query_row(
+                "SELECT session_hash FROM sessions WHERE secure = 1 AND substr(session_hash, 1, ?2) = ?1",
+                params![session_id, SESSION_ID_LEN as i64],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(hash) = hash else { return Err(Error::Invalid("no such session open now".into())) };
+        tx.execute("DELETE FROM tickets WHERE session_hash = ?1", [&hash])?;
+        tx.execute("DELETE FROM sessions WHERE session_hash = ?1", [&hash])?;
+        tx.commit()?;
+        Ok(())
+    }
+
     // ------------------------------------------------------ the role editor
     // Contract §4.2: roles are data an admin composes; privilege boundary
     // §174: role editing is `admin.console`, secure only.
@@ -1627,7 +1755,15 @@ fn guest_may_sign_in(c: &Connection, pid: &str) -> Result<bool> {
 /// with every permission, or `admin.console`: otherwise no one could run
 /// the box again.
 fn keeps_an_admin(c: &Connection) -> Result<()> {
-    let n: i64 = c.query_row(
+    if password_admins(c)? == 0 {
+        return Err(Error::Invalid("the box must keep at least one admin who signs in with a password".into()));
+    }
+    Ok(())
+}
+
+/// How many people sign in with a password and hold `admin.console` box-wide.
+fn password_admins(c: &Connection) -> Result<i64> {
+    Ok(c.query_row(
         "SELECT count(DISTINCT p.profile_id) FROM profiles p
          JOIN profile_roles pr ON pr.profile_id = p.profile_id AND pr.scope = ''
          JOIN roles r ON r.name = pr.role
@@ -1635,11 +1771,7 @@ fn keeps_an_admin(c: &Connection) -> Result<()> {
            AND (r.all_permissions = 1 OR EXISTS (SELECT 1 FROM role_permissions rp WHERE rp.role = r.name AND rp.permission = 'admin.console'))",
         [],
         |r| r.get(0),
-    )?;
-    if n == 0 {
-        return Err(Error::Invalid("the box must keep at least one admin who signs in with a password".into()));
-    }
-    Ok(())
+    )?)
 }
 
 fn grants(c: &Connection, pid: &str) -> Result<Vec<Grant>> {
