@@ -623,6 +623,13 @@ await step("admin", async () => {
   await page.waitForSelector(".toast:has-text('Guest access is on')");
   await page.waitForSelector(`${W} .card2:has-text('Guest access') button:has-text('Stop Guest access')`);
   check("the admin allows Guest access", (await page.textContent(`${W} .card2:has-text('Guest access')`)).includes("On."));
+  await page.locator(`${W} .card2:has-text('Guest access') button`, { hasText: "Make a Guest card" }).click();
+  await page.click(".ask button[type=submit]");
+  await page.waitForSelector(".printcard .pc-code");
+  const gcode = (await page.textContent(".printcard .pc-code")).trim();
+  check("the admin makes a Guest card for visitors' phones, with no class on it", (await page.textContent(".printcard .pc-name")) === "Guest" && (await page.locator(".printcard .pc-class").count()) === 0 && (await page.textContent(".cardsheet")).includes("reads as Guest") && /^[A-Z0-9]{5}-[A-Z0-9]{5}$/.test(gcode), gcode);
+  await shot(page, "40-admin-guest-card.png");
+  await page.locator(".cardsheet .acts .primary").click();
   await page.locator(`${W} .side button`, { hasText: "Packs" }).click();
   const first = page.locator(`${W} .row.item:has(button:has-text('guests'))`).first();
   await first.waitFor();

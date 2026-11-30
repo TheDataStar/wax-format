@@ -1363,6 +1363,22 @@ impl Register {
         guest_access_on(&self.db())
     }
 
+    /// A new card for the one Guest, for walk-in visitors' own phones
+    /// (docs/identityd.md §5 "A card for Guest"): only while Guest access is
+    /// on, by someone holding `profile.manage` box-wide. A new card replaces
+    /// the last one at once.
+    pub fn issue_guest_card(&self, ctx: &Ctx, token: &str) -> Result<Card> {
+        let guest: Option<String> = {
+            let c = self.db();
+            if !guest_access_on(&c)? {
+                return Err(Error::Invalid("Guest access is off; allow it first".into()));
+            }
+            c.query_row("SELECT profile_id FROM profiles WHERE kind = 'guest'", [], |r| r.get(0)).optional()?
+        };
+        let g = guest.ok_or_else(|| Error::Invalid("Guest access is off; allow it first".into()))?;
+        self.issue_card(ctx, token, &g, None)
+    }
+
     /// Allow or stop Guest access. Allowing makes the one Guest profile if
     /// there is none (role `guest`, box-wide). Stopping ends every Guest
     /// session and takes back Guest's card and remembered devices at once;

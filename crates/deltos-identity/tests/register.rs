@@ -689,7 +689,8 @@ fn guest_access_is_off_by_default_and_the_admin_turns_it_on_and_off() {
     let s = b.reg.sign_in_tap(&kiosk(), &g.profile_id).unwrap();
     assert!(s.session.guest);
     // a Guest card for walk-in visitors' own phones
-    let card = b.reg.issue_card(&https(), &a, &g.profile_id, None).unwrap();
+    let card = b.reg.issue_guest_card(&https(), &a).unwrap();
+    assert_eq!(card.profile_id, g.profile_id);
     let code = card.code.clone();
     let phone = b.reg.sign_in_card(&http(), &code).unwrap();
     // turning it off ends Guest at once, everywhere
@@ -699,6 +700,7 @@ fn guest_access_is_off_by_default_and_the_admin_turns_it_on_and_off() {
     assert_eq!(b.reg.sign_in_tap(&kiosk(), &g.profile_id).unwrap_err(), Error::SignInFailed);
     assert_eq!(b.reg.sign_in_card(&http(), &code).unwrap_err(), Error::SignInFailed);
     assert!(b.reg.tap_list(&kiosk()).unwrap().iter().all(|e| !e.guest));
+    assert!(b.reg.issue_guest_card(&https(), &a).is_err(), "no Guest card while Guest access is off");
     // on again: the same one Guest, not a second
     b.reg.set_guest_access(&https(), &a, true).unwrap();
     let again = b.reg.tap_list(&kiosk()).unwrap().into_iter().find(|e| e.guest).unwrap();
@@ -707,6 +709,7 @@ fn guest_access_is_off_by_default_and_the_admin_turns_it_on_and_off() {
     assert_eq!(b.reg.guest_access(&http(), &a).unwrap_err(), Error::SecureRequired);
     let t = b.teacher("Okafor", "5a");
     assert_eq!(b.reg.set_guest_access(&https(), &t, true).unwrap_err(), Error::PermissionDenied);
+    assert_eq!(b.reg.issue_guest_card(&https(), &t).unwrap_err(), Error::PermissionDenied, "a class's teacher cannot");
 }
 
 #[test]
