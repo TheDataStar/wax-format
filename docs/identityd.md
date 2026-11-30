@@ -60,7 +60,7 @@ One JSON object per line each way. A request is `{"call": "<name>", ...}`; the a
 
 | Caller | Calls |
 |---|---|
-| `deltd` (user `deltos-deltd`) | `session`, `session_for_partition`, `tap_list`, `password_allowed`, `sign_in_password`, `sign_in_card`, `sign_in_device`, `sign_in_tap`, `sign_out`, `sign_out_everywhere`, `issue_card`, `list_devices`, `remove_device`, `create_profile`, `list_members`, `list_profiles` (everyone but the guest, for an admin over a secure session; added 2026-11-29), the role editor's `catalogue`, `list_roles`, `put_role`, `delete_role`, `update_profile` and `remove_profile` (all `admin.console` over a secure session; added 2026-11-29, §5.2), `change_password`, `set_password`, `issue_ticket`, `record_progress`, `holds` (does this session's person hold a permission at a scope), `class_progress` (deltd API §6.6: for a class's teacher over a secure session, which of the class's students opened or completed each page asked about, and nothing else) |
+| `deltd` (user `deltos-deltd`) | `session`, `session_for_partition`, `tap_list`, `password_allowed`, `sign_in_password`, `sign_in_card`, `sign_in_device`, `sign_in_tap`, `sign_out`, `sign_out_everywhere`, `issue_card`, `list_devices`, `remove_device`, `create_profile`, `list_members`, `list_profiles` (everyone but the guest, for an admin over a secure session; added 2026-11-29), the role editor's `catalogue`, `list_roles`, `put_role`, `delete_role`, `update_profile` and `remove_profile` (all `admin.console` over a secure session; added 2026-11-29, §5.2), `guest_access` and `set_guest_access` (`admin.console`, secure; added 2026-11-30, §5.3), `change_password`, `set_password`, `issue_ticket`, `record_progress`, `holds` (does this session's person hold a permission at a scope), `class_progress` (deltd API §6.6: for a class's teacher over a secure session, which of the class's students opened or completed each page asked about, and nothing else) |
 | `deltos-shelld` (user `deltos-shelld`, once it exists) | `session`, `has_permission`, `redeem_ticket` only: its second check (privilege boundary §5 step 6) and ticket redemption. It can write nothing. |
 | anyone else | disconnected before a byte is read |
 
@@ -110,6 +110,10 @@ Contract §4.2 says roles are data an admin composes; privilege boundary §174 s
 | Keeping the box runnable | every change to a role or a person is refused if afterwards no one who signs in with a password holds a role with every permission or `admin.console`, box-wide | Otherwise the box could be left with no one able to open Box settings, and the only way back would be the console. |
 | Removing a person | asks the admin's password again; never oneself; deletes the profile and, through the register's foreign keys, their sessions, devices, card, partitions and progress events; `deltd` then deletes their bookmarks, highlights, notes, lists, history and export files | Removing someone cannot be undone (contract §4.4's re-confirm for irreversible actions). Lists a teacher gave a class stay with the class, which still reads them. |
 | Changes and live sessions | take effect at the session's next check | A session's permissions are read from the register each time, so nobody has to sign out. |
+
+### 5.3 "Allow Guest access" (2026-11-30)
+
+Track F §22: one shared Guest, admin-toggled, **off by default**. Kept as `guest_access` in the register's `meta` table, so no schema change. A box that had already made Guest through `POST /profiles` (the only way before) keeps it on; a new box starts off. While off, Guest is missing from the tap-your-name list and every way in (tap, card, remembered device) refuses Guest with `sign_in_failed`, checked once where every session starts. Turning it off ends Guest's sessions and deletes Guest's card and remembered devices at once (a Guest card printed for a library's visitors stops working), and keeps the profile row, as track F §22 says, since nothing about Guest is kept in it. Turning it on again brings back the same one Guest.
 
 ### 5.1 A class signing in at once (measured 2026-11-22)
 
@@ -171,7 +175,7 @@ Once per box, after the network settings (`docs/box-radio-and-boot.md` §4):
 | `deltos-shelld`, which redeems tickets and makes the second check | Track C (C1) |
 | Re-confirm on the admin endpoints (`confirm_password`), using `issue_ticket` | `deltd`, with each admin endpoint |
 | F2's full-screen first-boot password display on the kiosk | Track F (F2) with C10 |
-| The "Allow Guest access" setting that creates and removes Guest (F1) | Track F (F1) |
+| ~~The "Allow Guest access" setting that creates and removes Guest (F1)~~ Built 2026-11-30 (§5.3) | |
 | ~~Editing roles and bundles, removing profiles, moving a pupil between classes~~ Built 2026-11-29 (§5.2) | |
 | `entry_viewed` and progress events through the session (contract §5.2) | `deltd` (deltd API step 3) |
 | Clearing a person's pack storage on the kiosk at sign-out (`clear_kiosk_partition`) | `deltos-shelld` (privilege boundary §9) |

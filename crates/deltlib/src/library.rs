@@ -80,6 +80,8 @@ pub struct Pack {
     /// so long transfers never hold a reader.
     raw: File,
     header: [u8; HEADER_LEN],
+    /// The admin's Guest choice from the catalog: 0 none, 1 allowed, 2 not.
+    guest_override: std::sync::atomic::AtomicU8,
 }
 
 impl Pack {
@@ -112,6 +114,7 @@ impl Pack {
             readers: ReaderPool { readers, next: AtomicUsize::new(0) },
             raw: File::open(path).map_err(|e| e.to_string())?,
             header,
+            guest_override: std::sync::atomic::AtomicU8::new(0),
         })
     }
 
@@ -119,10 +122,34 @@ impl Pack {
         self.manifest.get("name").map(String::as_str).unwrap_or("")
     }
 
-    /// The manifest's `guest_accessible` (contract §11; default false). The
-    /// admin override belongs to the catalog and is not built yet.
+    /// Whether Guest may read this pack: the admin's choice where they made
+    /// one (kept in the catalog, contract §11), else the manifest's
+    /// `guest_accessible` (default false).
     pub fn guest_accessible(&self) -> bool {
+        self.guest_override().unwrap_or_else(|| self.guest_by_author())
+    }
+
+    /// The manifest's `guest_accessible`: the author's default only.
+    pub fn guest_by_author(&self) -> bool {
         self.manifest.get("guest_accessible").map(String::as_str) == Some("true")
+    }
+
+    /// The admin's choice, if any.
+    pub fn guest_override(&self) -> Option<bool> {
+        match self.guest_override.load(std::sync::atomic::Ordering::Relaxed) {
+            1 => Some(true),
+            2 => Some(false),
+            _ => None,
+        }
+    }
+
+    fn set_guest_override_flag(&self, v: Option<bool>) {
+        let n = match v {
+            None => 0,
+            Some(true) => 1,
+            Some(false) => 2,
+        };
+        self.guest_override.store(n, std::sync::atomic::Ordering::Relaxed);
     }
 
     pub fn languages(&self) -> Vec<String> {
@@ -236,6 +263,16 @@ impl Library {
         self.current.read().unwrap_or_else(|p| p.into_inner()).clone()
     }
 
+    /// Record the admin's Guest choice for an installed pack (`None` goes
+    /// back to the manifest's). Takes effect on the next request.
+    pub fn set_guest_override(&self, archive_uuid: &str, allowed: Option<bool>) -> Result<bool, CatalogError> {
+        let snap = self.snapshot();
+        let Some(p) = snap.by_uuid.get(archive_uuid) else { return Ok(false) };
+        self.catalog.lock().unwrap_or_else(|p| p.into_inner()).set_guest_override(archive_uuid, allowed)?;
+        p.set_guest_override_flag(allowed);
+        Ok(true)
+    }
+
     /// Rescan the packs directory. Unchanged packs are kept as they are;
     /// changed ones are reopened; vanished ones are retired.
     pub fn refresh(&self) -> std::io::Result<RefreshReport> {
@@ -304,6 +341,12 @@ impl Library {
                     let _ = catalog.retire(&uuid);
                     report.removed.push(uuid);
                 }
+            }
+        }
+        for p in next.by_uuid.values() {
+            match catalog.guest_override(&p.archive_uuid) {
+                Ok(v) => p.set_guest_override_flag(v),
+                Err(e) => self.health.record(&format!("guest choice for {}: {e}", p.archive_uuid)),
             }
         }
         drop(catalog);

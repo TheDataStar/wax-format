@@ -637,6 +637,13 @@ impl Register {
                 )?;
             }
         }
+        // "Allow Guest access" (track F §22): off on a new box; a box that
+        // already made Guest the old way keeps it on
+        c.execute(
+            "INSERT OR IGNORE INTO meta
+                 SELECT 'guest_access', CASE WHEN EXISTS (SELECT 1 FROM profiles WHERE kind = 'guest') THEN '1' ELSE '0' END",
+            [],
+        )?;
         Ok(Register {
             db: Mutex::new(c),
             limiter: Mutex::new(Limiter::default()),
@@ -785,7 +792,8 @@ impl Register {
         let c = self.db();
         let mut st = c.prepare(
             "SELECT profile_id, display_name, class_or_group, kind FROM profiles
-             WHERE kind IN ('passwordless','guest') ORDER BY kind = 'guest', class_or_group, display_name",
+             WHERE kind = 'passwordless' OR (kind = 'guest' AND (SELECT value FROM meta WHERE key = 'guest_access') = '1')
+             ORDER BY kind = 'guest', class_or_group, display_name",
         )?;
         let v = st
             .query_map([], |r| {
@@ -941,6 +949,11 @@ impl Register {
     fn start_session(&self, ctx: &Ctx, pid: &str, secure: bool, device_token: Option<String>) -> Result<SignedIn> {
         let now = self.now();
         let c = self.db();
+        // every way in (tap, card, remembered device) passes here: Guest only
+        // while the admin allows Guest access
+        if !guest_may_sign_in(&c, pid)? {
+            return Err(Error::SignInFailed);
+        }
         // Any session this browser presented ends first: switching person
         // never overlaps (rule 11), and no planted id survives (§4.2).
         if let Some(old) = ctx.session.as_deref().filter(|t| secret::is_token(t)) {
@@ -1177,6 +1190,9 @@ impl Register {
             }
         }
         r?;
+        if p.kind == Kind::Guest {
+            tx.execute("INSERT OR REPLACE INTO meta VALUES ('guest_access', '1')", [])?;
+        }
         for g in &p.roles {
             tx.execute(
                 "INSERT OR IGNORE INTO profile_roles VALUES (?1, ?2, ?3)",
@@ -1204,6 +1220,45 @@ impl Register {
             return Err(Error::PermissionDenied);
         }
         self.members(None)
+    }
+
+    // ------------------------------------------------- "Allow Guest access"
+    // Track F §22: one shared Guest, off by default, admin-toggled.
+
+    /// Whether Guest access is allowed now.
+    pub fn guest_access(&self, ctx: &Ctx, token: &str) -> Result<bool> {
+        self.admin_session(ctx, token)?;
+        guest_access_on(&self.db())
+    }
+
+    /// Allow or stop Guest access. Allowing makes the one Guest profile if
+    /// there is none (role `guest`, box-wide). Stopping ends every Guest
+    /// session and takes back Guest's card and remembered devices at once;
+    /// the profile row stays, since nothing about Guest is kept in it.
+    pub fn set_guest_access(&self, ctx: &Ctx, token: &str, allow: bool) -> Result<bool> {
+        self.admin_session(ctx, token)?;
+        let mut c = self.db();
+        let tx = c.transaction()?;
+        let guest: Option<String> =
+            tx.query_row("SELECT profile_id FROM profiles WHERE kind = 'guest'", [], |r| r.get(0)).optional()?;
+        if allow && guest.is_none() {
+            let id = new_profile_id();
+            tx.execute(
+                "INSERT INTO profiles VALUES (?1, 'Guest', 'guest', NULL, NULL, NULL, ?2)",
+                params![id, self.now()],
+            )?;
+            tx.execute("INSERT INTO profile_roles VALUES (?1, 'guest', '')", [&id])?;
+        }
+        if !allow {
+            if let Some(g) = &guest {
+                for table in ["sessions", "devices", "cards"] {
+                    tx.execute(&format!("DELETE FROM {table} WHERE profile_id = ?1"), [g])?;
+                }
+            }
+        }
+        tx.execute("INSERT OR REPLACE INTO meta VALUES ('guest_access', ?1)", [if allow { "1" } else { "0" }])?;
+        tx.commit()?;
+        Ok(allow)
     }
 
     // ------------------------------------------------------ the role editor
@@ -1554,6 +1609,17 @@ impl Register {
         n += c.execute("DELETE FROM tickets WHERE expires_at <= ?1", [now])?;
         Ok(n)
     }
+}
+
+fn guest_access_on(c: &Connection) -> Result<bool> {
+    let v: Option<String> = c.query_row("SELECT value FROM meta WHERE key = 'guest_access'", [], |r| r.get(0)).optional()?;
+    Ok(v.as_deref() == Some("1"))
+}
+
+/// Anyone but Guest; Guest only while Guest access is allowed.
+fn guest_may_sign_in(c: &Connection, pid: &str) -> Result<bool> {
+    let kind: Option<String> = c.query_row("SELECT kind FROM profiles WHERE profile_id = ?1", [pid], |r| r.get(0)).optional()?;
+    Ok(kind.as_deref() != Some("guest") || guest_access_on(c)?)
 }
 
 /// At least one person who signs in with a password holds a box-wide role

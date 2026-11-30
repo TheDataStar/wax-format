@@ -676,3 +676,49 @@ async fn an_admin_edits_roles_and_removes_a_person_and_their_reading() {
     let (_, v, _) = b.req(&mut a, LAPTOP, "GET", "/api/v1/profiles", None, &[]).await;
     assert!(v["items"].as_array().unwrap().iter().all(|m| m["profile_id"] != amara.as_str()));
 }
+
+/// "Allow Guest access" and the admin's per-pack Guest choice (contract
+/// §11; track F §22): off by default; on, the one Guest reads only packs
+/// open to Guest; the admin opens or closes a pack to Guest over its manifest.
+#[tokio::test]
+async fn guest_access_is_the_admins_and_so_is_which_packs_guest_reads() {
+    let b = boot();
+    let mut a = b.admin().await;
+    let (s, v, _) = b.req(&mut a, LAPTOP, "GET", "/api/v1/guest-access", None, &[]).await;
+    assert_eq!((s, v["allowed"].as_bool()), (StatusCode::OK, Some(false)), "{v}");
+    let mut kiosk = Browser::default();
+    let (_, v, _) = b.req(&mut kiosk, KIOSK, "GET", "/api/v1/sign-in/profiles", None, &[]).await;
+    assert!(v["items"].as_array().unwrap().iter().all(|e| e["guest"] != true), "no Guest tile while off");
+    let (s, v, _) = b.req(&mut a, LAPTOP, "PUT", "/api/v1/guest-access", Some(json!({ "allowed": true })), &[]).await;
+    assert_eq!((s, v["allowed"].as_bool()), (StatusCode::OK, Some(true)), "{v}");
+    let (_, v, _) = b.req(&mut kiosk, KIOSK, "GET", "/api/v1/sign-in/profiles", None, &[]).await;
+    let guest = v["items"].as_array().unwrap().iter().find(|e| e["guest"] == true).expect("the Guest tile")["profile_id"].as_str().unwrap().to_string();
+    let (s, _, _) = b.req(&mut kiosk, KIOSK, "POST", "/api/v1/session", Some(json!({ "profile_id": guest })), &[]).await;
+    assert_eq!(s, StatusCode::OK);
+    // the pack's manifest says nothing, so Guest does not see it
+    let (_, v, _) = b.req(&mut kiosk, KIOSK, "GET", "/api/v1/packs", None, &[]).await;
+    assert!(v["items"].as_array().unwrap().is_empty(), "{v}");
+    let path = format!("/api/v1/packs/{PACK_ID}/guest-access");
+    // a teacher may not choose; over plain HTTP no one may
+    let mut t = b.teacher().await;
+    let (s, _, _) = b.req(&mut t, LAPTOP, "PUT", &path, Some(json!({ "guest_accessible": true })), &[]).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, v, _) = b.req(&mut a, LAPTOP, "PUT", &path, Some(json!({ "guest_accessible": true })), &[]).await;
+    assert_eq!((s, v["guest_accessible"].as_bool(), v["guest_by_author"].as_bool()), (StatusCode::OK, Some(true), Some(false)), "{v}");
+    let (_, v, _) = b.req(&mut kiosk, KIOSK, "GET", "/api/v1/packs", None, &[]).await;
+    assert_eq!(v["items"].as_array().unwrap().len(), 1, "Guest sees it now: {v}");
+    assert_eq!(b.lib.snapshot().by_uuid[PACK_ID].guest_override(), Some(true));
+    b.lib.refresh().unwrap();
+    assert_eq!(b.lib.snapshot().by_uuid[PACK_ID].guest_override(), Some(true), "kept across a rescan");
+    let (s, v, _) = b.req(&mut a, LAPTOP, "PUT", &path, Some(json!({ "guest_accessible": null })), &[]).await;
+    assert_eq!((s, v["guest_override"].clone()), (StatusCode::OK, Value::Null));
+    let (_, v, _) = b.req(&mut kiosk, KIOSK, "GET", "/api/v1/packs", None, &[]).await;
+    assert!(v["items"].as_array().unwrap().is_empty(), "back to the pack's own choice");
+    // off again: Guest's session ends at once
+    let (s, _, _) = b.req(&mut a, LAPTOP, "PUT", "/api/v1/guest-access", Some(json!({ "allowed": false })), &[]).await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, _, _) = b.req(&mut kiosk, KIOSK, "GET", "/api/v1/packs", None, &[]).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    let (s, _, _) = b.req(&mut a, LAPTOP, "PUT", "/api/v1/packs/nope/guest-access", Some(json!({ "guest_accessible": true })), &[]).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}

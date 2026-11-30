@@ -565,6 +565,34 @@ await step("admin", async () => {
   await page.waitForSelector(".toast:has-text('librarian was deleted')");
   check("once no one has it, the role is deleted", (await page.locator(`${W} .row.item:has-text('librarian')`).count()) === 0);
 
+  // Guest access: off by default; on, the admin chooses which packs guests read
+  await page.locator(`${W} .side button`, { hasText: "People" }).click();
+  await page.waitForSelector(`${W} .card2:has-text('Guest access')`);
+  check("Guest access is off on a new box", (await page.textContent(`${W} .card2:has-text('Guest access')`)).includes("Off."));
+  await page.locator(`${W} .card2:has-text('Guest access') button`, { hasText: "Allow Guest access" }).click();
+  await page.waitForSelector(".toast:has-text('Guest access is on')");
+  await page.waitForSelector(`${W} .card2:has-text('Guest access') button:has-text('Stop Guest access')`);
+  check("the admin allows Guest access", (await page.textContent(`${W} .card2:has-text('Guest access')`)).includes("On."));
+  await page.locator(`${W} .side button`, { hasText: "Packs" }).click();
+  const first = page.locator(`${W} .row.item:has(button:has-text('guests'))`).first();
+  await first.waitFor();
+  const before = await first.locator("button", { hasText: "guests" }).textContent();
+  const pname = (await first.locator("b").first().textContent()).trim();
+  await first.locator("button", { hasText: "guests" }).click();
+  await page.waitForSelector(`.toast:has-text('${pname}')`);
+  const rowAfter = page.locator(`${W} .row.item:has(b:text-is('${pname}'))`);
+  await page.waitForFunction(([sel, b]) => { const x = document.querySelector(sel); return x && !x.textContent.includes(b); }, [`${W} .saved`, before.trim()]).catch(() => {});
+  const after = await rowAfter.locator("button", { hasText: "guests" }).textContent();
+  check("the admin opens or closes a pack to guests, and the button turns round", before.trim() !== after.trim() && /Let guests read|Hide from guests/.test(after), `${before} -> ${after}`);
+  await rowAfter.locator("button", { hasText: "guests" }).click();
+  await page.waitForFunction(([sel, b]) => [...document.querySelectorAll(sel)].some((x) => x.textContent.trim() === b), [`${W} .row.item button`, before.trim()]);
+  await shot(page, "25-admin-guest.png");
+  await page.locator(`${W} .side button`, { hasText: "People" }).click();
+  await page.locator(`${W} .card2:has-text('Guest access') button`, { hasText: "Stop Guest access" }).click();
+  await page.click(".ask button[type=submit]");
+  await page.waitForSelector(".toast:has-text('Guest access is off')");
+  check("stopping Guest access asks first, then it is off", (await page.textContent(`${W} .card2:has-text('Guest access')`)).includes("Off."));
+
   await page.locator(`${W} .side button`, { hasText: "Wi-Fi and network" }).click();
   await page.locator(`${W} .head button`, { hasText: "Change Wi-Fi" }).click();
   const sheet = page.locator(".formsheet");
