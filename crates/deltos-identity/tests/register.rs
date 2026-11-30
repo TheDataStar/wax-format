@@ -231,6 +231,21 @@ fn teachers_manage_only_their_own_class() {
 }
 
 #[test]
+fn only_an_admin_lists_everyone_and_never_the_guest() {
+    let b = Box_::new();
+    let a = b.admin();
+    let ta = b.teacher("Okafor", "5a");
+    b.student(&ta, "Amara", "5a");
+    let all = b.reg.list_profiles(&https(), &a).unwrap();
+    let names: Vec<&str> = all.iter().map(|m| m.display_name.as_str()).collect();
+    assert!(names.contains(&"Okafor") && names.contains(&"Amara"), "{names:?}");
+    assert!(all.iter().all(|m| m.kind != Kind::Guest));
+    assert_eq!(all.iter().find(|m| m.display_name == "Amara").unwrap().class_or_group.as_deref(), Some("5a"));
+    // a teacher manages a class, not the box
+    assert_eq!(b.reg.list_profiles(&https(), &ta).unwrap_err(), Error::PermissionDenied);
+}
+
+#[test]
 fn tap_your_name_is_kiosk_only() {
     let b = Box_::new();
     let t = b.teacher("Okafor", "5a");

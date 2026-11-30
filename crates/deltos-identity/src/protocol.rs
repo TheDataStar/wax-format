@@ -46,6 +46,7 @@ pub const DELTD_CALLS: &[&str] = &[
     "remove_device",
     "create_profile",
     "list_members",
+    "list_profiles",
     "change_password",
     "set_password",
     "issue_ticket",
@@ -135,6 +136,7 @@ fn dispatch(r: &Register, call: &str, q: &Value) -> Result<Value, Error> {
         }
         "create_profile" => to(r.create_profile(&ctx(q)?, &s("token")?, &arg::<NewProfile>(q, "profile")?)?),
         "list_members" => to(r.list_members(&ctx(q)?, &s("token")?, &s("class")?)?),
+        "list_profiles" => to(r.list_profiles(&ctx(q)?, &s("token")?)?),
         "change_password" => to(r.change_password(&ctx(q)?, &s("token")?, &s("current")?, &s("new")?)?),
         "set_password" => to(r.set_password(&ctx(q)?, &s("token")?, &s("profile_id")?, &s("new")?)?),
         "issue_ticket" => {

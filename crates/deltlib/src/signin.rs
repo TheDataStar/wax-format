@@ -343,6 +343,10 @@ impl Api {
                 self.forward_blocking(req).await?;
                 Ok(private_json(StatusCode::OK, &json!({ "changed": true, "signed_out": true }), conn, vec![cookie(SESSION, conn.https, "", Some(0))]))
             }
+            (Method::GET | Method::HEAD, ["profiles"]) => {
+                let v = self.forward(json!({ "call": "list_profiles", "ctx": ctx, "token": need_token()? }))?;
+                Ok(ok(json!({ "items": v, "next": null })))
+            }
             (Method::POST, ["profiles"]) => {
                 write_allowed(headers, conn, &self.webos_host, session.as_ref())?;
                 let b = body_json(headers, body)?;

@@ -224,6 +224,7 @@ fn a_pack_installs_updates_rolls_back_and_is_removed() {
     let l = b.list("pack_sources");
     assert_eq!(l["packs"][0]["source"], "incoming/science.wax", "{l}");
     assert_eq!(l["packs"][0]["signed"], true);
+    assert_eq!(l["packs"][0]["archive_uuid"], SCIENCE_ID, "the id from the file's own header, so no one types it");
 
     let j = b.install("science.wax", SCIENCE_ID);
     assert_eq!(j["state"], "done", "{j}");

@@ -469,6 +469,7 @@ await step("admin", async () => {
   await page.waitForSelector(`${W} .row.item`);
   const lib = await page.textContent(`${W} .saved`);
   check("Packs lists the packs on the box, and a pack on the drive that is not signed cannot be installed", (await page.locator(`${W} .row.item`).count()) >= 3 && lib.includes("Cannot install") && lib.includes("not signed"), lib.slice(0, 400));
+  check("a file named like a pack that is not one is shown as not a pack", lib.includes("Not a pack"), lib.slice(0, 400));
   await shot(page, "18-admin-packs.png");
 
   await page.locator(`${W} .side button`, { hasText: "Backups" }).click();
@@ -486,14 +487,33 @@ await step("admin", async () => {
   check("a backup is made to the plugged-in drive and its file is named", /^deltos-backup-[\w-]+\.age$/.test(file), file);
   await shot(page, "19-admin-backup.png");
 
+  check("the new backup is listed on its drive, ready to restore", (await page.textContent(`${W} .card2:has-text('Restore from a backup')`)).includes(file));
   await page.locator(`${W} button`, { hasText: "Restore from a backup" }).click();
-  await page.locator(".formsheet input[type=text]").fill(file);
+  check("restoring offers the backups found on the drives, newest first", (await page.locator(".formsheet select option").first().textContent()).includes("usb-stick"));
   await page.locator(".formsheet input[type=password]").fill(pass);
   await page.click(".formsheet button[type=submit]");
   await confirmIfAsked(`${W} .card2:has-text('What restoring would bring back')`);
   const rv = await page.textContent(`${W} .card2:has-text('What restoring would bring back')`);
   check("restoring first opens the backup and shows what it would bring back, changing nothing yet", rv.includes(file) && (await page.locator(`${W} button.dangerfill`, { hasText: "Restore" }).count()) === 1, rv.slice(0, 400));
   await shot(page, "20-admin-restore-review.png");
+
+  await page.locator(`${W} .side button`, { hasText: "People" }).click();
+  await page.waitForSelector(`${W} .card2:has-text('Class 5a')`);
+  const ppl = await page.textContent(`${W} .saved`);
+  check("People lists everyone on the box by class, with roles, and no guest", ppl.includes("Ms Okafor") && ppl.includes("Chidi") && ppl.includes("Aiko") && ppl.includes("Teacher") && (await page.locator(`${W} .row.item`).count()) === 4, ppl.slice(0, 400));
+  await page.locator(`${W} .head button`, { hasText: "Add a person" }).click();
+  await page.locator(".formsheet input").nth(0).fill("Bola");
+  await page.click(".formsheet button[type=submit]");
+  check("a student needs a class before anything is sent", (await page.textContent(".formsheet .err")).includes("need a class"));
+  await page.locator(".formsheet input").nth(1).fill("5a");
+  await page.click(".formsheet button[type=submit]");
+  await page.waitForSelector(`${W} .row.item:has-text('Bola')`);
+  await page.locator(`${W} .row.item:has-text('Bola') button`, { hasText: "New card" }).click();
+  await page.click(".ask button[type=submit]");
+  await page.waitForSelector(".printcard .pc-code");
+  check("the admin adds a student to a class and makes their sign-in card", (await page.textContent(".printcard .pc-name")) === "Bola");
+  await shot(page, "23-admin-people.png");
+  await page.locator(".cardsheet button", { hasText: "Done" }).click();
 
   await page.locator(`${W} .side button`, { hasText: "Wi-Fi and network" }).click();
   await page.locator(`${W} .head button`, { hasText: "Change Wi-Fi" }).click();

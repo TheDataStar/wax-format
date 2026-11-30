@@ -381,6 +381,10 @@ pub struct Offered {
     pub source: String,
     pub bytes: u64,
     pub signed: bool,
+    /// The id in the file's own 128-byte header, read by shelld (never the
+    /// pack's SQLite), so an admin can install it without typing it; `None`
+    /// when the file is not a pack. `install_pack` checks it again.
+    pub archive_uuid: Option<String>,
 }
 
 /// Where packs can come from: each origin is a folder (a mounted drive's top
@@ -404,7 +408,8 @@ pub trait Sources {
                     continue;
                 }
                 let signed = dir.join(format!("{name}{SIG_SUFFIX}")).is_file();
-                out.push(Offered { source, bytes: md.len(), signed });
+                let archive_uuid = read_header(&e.path()).ok().map(|(h, _)| uuid_text(&h.archive_uuid));
+                out.push(Offered { source, bytes: md.len(), signed, archive_uuid });
             }
         }
         out.sort_by(|a, b| a.source.cmp(&b.source));

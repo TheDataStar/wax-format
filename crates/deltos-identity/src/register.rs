@@ -246,6 +246,8 @@ pub struct Member {
     pub roles: Vec<Grant>,
     pub card_expires_at: Option<i64>,
     pub devices: usize,
+    /// The person's class or group, if any (in a class listing, that class).
+    pub class_or_group: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1138,20 +1140,37 @@ impl Register {
         if !s.holds("profile.manage", Some(class)) {
             return Err(Error::PermissionDenied);
         }
+        self.members(Some(class))
+    }
+
+    /// Everyone on the box but the guest, for an admin (deltd API §6.1
+    /// `GET /profiles`, added 2026-11-29 for Box settings' People).
+    pub fn list_profiles(&self, ctx: &Ctx, token: &str) -> Result<Vec<Member>> {
+        let s = self.secure_session(ctx, token)?;
+        if !s.holds("admin.console", None) {
+            return Err(Error::PermissionDenied);
+        }
+        self.members(None)
+    }
+
+    fn members(&self, class: Option<&str>) -> Result<Vec<Member>> {
         let c = self.db();
         let now = self.now();
         let mut st = c.prepare(
             "SELECT p.profile_id, p.display_name, p.kind, p.sign_in_name,
                     (SELECT expires_at FROM cards WHERE profile_id = p.profile_id AND expires_at > ?2),
-                    (SELECT count(*) FROM devices WHERE profile_id = p.profile_id)
-             FROM profiles p WHERE p.class_or_group = ?1 ORDER BY p.display_name",
+                    (SELECT count(*) FROM devices WHERE profile_id = p.profile_id),
+                    p.class_or_group
+             FROM profiles p
+             WHERE (?1 IS NULL AND p.kind <> 'guest') OR p.class_or_group = ?1
+             ORDER BY p.display_name",
         )?;
-        type Row = (String, String, String, Option<String>, Option<i64>, i64);
+        type Row = (String, String, String, Option<String>, Option<i64>, i64, Option<String>);
         let rows: Vec<Row> = st
-            .query_map(params![class, now], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?
+            .query_map(params![class, now], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))?
             .collect::<rusqlite::Result<_>>()?;
         let mut out = Vec::new();
-        for (pid, name, kind, sin, card, devices) in rows {
+        for (pid, name, kind, sin, card, devices, group) in rows {
             out.push(Member {
                 roles: grants(&c, &pid)?,
                 profile_id: pid,
@@ -1160,6 +1179,7 @@ impl Register {
                 sign_in_name: sin,
                 card_expires_at: card,
                 devices: devices as usize,
+                class_or_group: group,
             });
         }
         Ok(out)
