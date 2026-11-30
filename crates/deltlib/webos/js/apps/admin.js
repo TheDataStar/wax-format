@@ -19,6 +19,7 @@ import { showCard } from "./classroom.js";
 
 const SECTIONS = [
   { id: "overview", icon: "home", needs: "admin.console" },
+  { id: "guide", icon: "check", needs: "admin.console" },
   { id: "library", icon: "book", needs: "content.install", group: "content" },
   { id: "addons", icon: "grid", needs: "apps.manage", group: "content" },
   { id: "home", icon: "star", needs: "content.install", group: "content" },
@@ -37,6 +38,7 @@ const SECTIONS = [
 ];
 const enc = encodeURIComponent;
 let lastMade = null;
+let wizAt = null; // the set-up guide's step, kept while Box settings is open
 // the built-in role bundles (contract §4.2); a composed role shows by its own name
 const ROLES = ["admin", "teacher", "student", "guest"];
 // base DeltOS's permissions, said in plain words; one an app adds shows by its name
@@ -88,6 +90,26 @@ async function follow(id) {
   }
 }
 
+/** The hotspot's name, password, country and channel (configure_ap). True once changed. */
+async function changeHotspot() {
+  const v = await form({ title: t("admin.hotspot.change"), more: t("admin.hotspot.more"), ok: t("save"),
+      fields: [
+        { key: "ssid", label: t("admin.hotspot.name") },
+        { key: "passphrase", type: "password", label: t("admin.hotspot.password"), help: t("admin.hotspot.password.help") },
+        { key: "country", label: t("admin.hotspot.country"), help: t("admin.hotspot.country.help") },
+        { key: "channel", type: "select", label: t("admin.hotspot.channel"), value: "6", options: [["1", "1"], ["6", "6"], ["11", "11"]], help: t("admin.hotspot.channel.help") },
+      ],
+      check: (x) => (!x.ssid.trim() ? t("admin.hotspot.name.bad") : x.passphrase.length < 8 || x.passphrase.length > 63 ? t("admin.hotspot.password.bad") : !/^[A-Z]{2}$/.test(x.country.trim().toUpperCase()) ? t("admin.hotspot.country.bad") : "") });
+  if (!v) return false;
+  try {
+    if (await change("PUT", "/network/hotspot", { ssid: v.ssid.trim(), passphrase: v.passphrase, country: v.country.trim().toUpperCase(), channel: Number(v.channel) })) {
+      toast(t("admin.hotspot.changed"), { more: t("admin.hotspot.changed.more") });
+      return true;
+    }
+  } catch (e) { failed(e); }
+  return false;
+}
+
 const failed = (e) => toast(t("admin.failed"), { error: true, more: e?.title && e?.detail && e.title !== e.detail ? `${e.title} ${e.detail}` : e?.detail || e?.title || "" });
 
 // ---------- the window ----------
@@ -117,19 +139,28 @@ export function mount(win, arg) {
   }
   const go = (id) => { cur = id; draw(); };
 
+  // a page still loading when another is chosen is dropped, never drawn over it
+  let drawing = 0;
   async function draw() {
+    const mine = ++drawing;
     nav();
     win.setTitle(t("app.admin"), t("admin." + cur));
     fill(main, h("div.spin"));
+    let out;
     try {
-      fill(main, h("div.saved.wide", await PAGES[cur]({ redraw: draw, go })));
+      out = h("div.saved.wide", await PAGES[cur]({ redraw: draw, go }));
     } catch (e) {
-      fill(main, h("div.empty", icon("warn"), h("b", t("saved.loadFailed")), h("span", e.title || e.message || "")));
+      out = h("div.empty", icon("warn"), h("b", t("saved.loadFailed")), h("span", e.title || e.message || ""));
     }
+    if (mine === drawing) fill(main, out);
   }
   win.onReopen = () => draw();
   win.onArg = (a) => { if (mine.some((s) => s.id === a)) go(a); };
   draw();
+  // a new box: the set-up guide first, until the admin has their own password
+  if (!arg && mine.some((s) => s.id === "guide")) {
+    get("/security/sessions").then((sec) => { if (sec?.setup_password && cur === "overview") go("guide"); }, () => {});
+  }
 }
 
 const head = (title, ...right) => h("div.head", h("h2", title), h("span.sp"), right);
@@ -176,7 +207,8 @@ const PAGES = {
       todo ? card(t("admin.setup", { done: steps.length - todo, n: steps.length }),
         h("progress.setupbar", { max: steps.length, value: steps.length - todo, "aria-label": t("admin.setup", { done: steps.length - todo, n: steps.length }) }),
         h("div.rows", steps.map(([key, done, open]) => h("button.row.setup", { type: "button", onclick: open, "aria-label": t(key) + " · " + t(done ? "admin.setup.done" : "admin.setup.todo") },
-          h("span.lico" + (done ? ".ok" : ""), icon(done ? "check" : "fwd")), h("div.tx", h(done ? "s" : "b", t(key))))))) : null,
+          h("span.lico" + (done ? ".ok" : ""), icon(done ? "check" : "fwd")), h("div.tx", h(done ? "s" : "b", t(key)))))),
+        h("div.acts", btn(t("admin.guide.open"), "check", () => go("guide")))) : null,
       h("div.stats",
         stat(t("admin.working"), status.damaged_packs ? t("admin.working.some") : t("admin.working.yes"), status.damaged_packs ? "warn" : "ok"),
         stat(t("admin.packs"), String(status.packs ?? 0)),
@@ -471,21 +503,7 @@ const PAGES = {
 
   async network({ redraw }) {
     const leases = (await get("/network/leases")).leases || [];
-    const hotspot = btn(t("admin.hotspot.change"), "wifi", async () => {
-      const v = await form({ title: t("admin.hotspot.change"), more: t("admin.hotspot.more"), ok: t("save"),
-        fields: [
-          { key: "ssid", label: t("admin.hotspot.name") },
-          { key: "passphrase", type: "password", label: t("admin.hotspot.password"), help: t("admin.hotspot.password.help") },
-          { key: "country", label: t("admin.hotspot.country"), help: t("admin.hotspot.country.help") },
-          { key: "channel", type: "select", label: t("admin.hotspot.channel"), value: "6", options: [["1", "1"], ["6", "6"], ["11", "11"]], help: t("admin.hotspot.channel.help") },
-        ],
-        check: (x) => (!x.ssid.trim() ? t("admin.hotspot.name.bad") : x.passphrase.length < 8 || x.passphrase.length > 63 ? t("admin.hotspot.password.bad") : !/^[A-Z]{2}$/.test(x.country.trim().toUpperCase()) ? t("admin.hotspot.country.bad") : "") });
-      if (!v) return;
-      try {
-        if (await change("PUT", "/network/hotspot", { ssid: v.ssid.trim(), passphrase: v.passphrase, country: v.country.trim().toUpperCase(), channel: Number(v.channel) }))
-          toast(t("admin.hotspot.changed"), { more: t("admin.hotspot.changed.more") });
-      } catch (e) { failed(e); }
-    }, ".primary");
+    const hotspot = btn(t("admin.hotspot.change"), "wifi", changeHotspot, ".primary");
     const sharing = (on) => btn(t(on ? "admin.sharing.on" : "admin.sharing.off"), "globe", async () => {
       if (on && !(await ask({ title: t("admin.sharing.ask"), more: t("admin.sharing.more"), ok: t("admin.sharing.on") }))) return;
       try { if (await change("PUT", "/network/uplink-sharing", { on })) toast(t(on ? "admin.sharing.done.on" : "admin.sharing.done.off")); } catch (e) { failed(e); }
@@ -673,6 +691,77 @@ const PAGES = {
   },
 
   // what everyone sees first: packs featured in the admin's order, and one notice
+  // "Set up this box" (base-addons-admin §8): one step at a time, each done
+  // with the same action as its own section, any step skipped for later; the
+  // admin's own password comes last, because changing it signs them in again
+  async guide({ redraw, go }) {
+    const [status, audit, sec, fleet] = await Promise.all([
+      get("/status"),
+      get("/audit").catch(() => ({ entries: [] })),
+      get("/security/sessions").catch(() => null),
+      holds("fleet.manage") ? get("/fleet").catch(() => null) : null,
+    ]);
+    const log = audit.entries || [];
+    const did = (a) => log.some((e) => e.action === a && e.result === "ok");
+    const steps = [
+      { key: "welcome", ico: "logo", done: null },
+      fleet ? { key: "name", ico: "edit", done: fleet.box?.name && fleet.box.name !== "DeltOS box", value: fleet.box?.name,
+        act: [t("admin.wiz.name.do"), async () => {
+          const v = await form({ title: t("admin.wiz.name"), ok: t("save"), fields: [{ key: "name", label: t("admin.fleet.name"), value: fleet.box?.name === "DeltOS box" ? "" : fleet.box?.name, help: t("admin.fleet.name.help") }],
+            check: (x) => (!x.name.trim() ? t("admin.fleet.name.none") : x.name.trim().length > 60 ? t("admin.fleet.name.long") : "") });
+          if (v) { try { await change("PUT", "/fleet/name", { name: v.name.trim() }); next(); } catch (e) { failed(e); } }
+        }] } : null,
+      holds("network.configure") ? { key: "wifi", ico: "wifi", done: did("configure_ap"), act: [t("admin.wiz.wifi.do"), async () => { if (await changeHotspot()) next(); }] } : null,
+      { key: "cert", ico: "lock", done: !!ctx.session.secure, act: [t("admin.wiz.cert.do"), () => go("security")] },
+      { key: "packs", ico: "book", done: (status.packs ?? 0) > 0, act: [t("admin.wiz.packs.do"), () => go("library")] },
+      sec ? { key: "admin", ico: "people", done: sec.password_admins > 1, act: [t("admin.wiz.admin.do"), () => go("people")] } : null,
+      holds("backup.manage") ? { key: "backup", ico: "shield", done: did("start_backup"), act: [t("admin.wiz.backup.do"), () => go("backups")] } : null,
+      sec ? { key: "password", ico: "key", done: !sec.setup_password } : null,
+      { key: "ready", ico: "check", done: null },
+    ].filter(Boolean);
+    const work = steps.filter((x) => x.done != null);
+    const left = work.filter((x) => !x.done).length;
+    if (wizAt == null || wizAt >= steps.length) wizAt = 0;
+    const step = steps[wizAt];
+    const next = () => { wizAt = Math.min(wizAt + 1, steps.length - 1); redraw(); };
+    const back = () => { wizAt = Math.max(wizAt - 1, 0); redraw(); };
+    let body;
+    if (step.key === "password") {
+      // the same change as Settings: every session of the admin ends, this one too
+      const cur1 = h("input.field", { type: "password", autocomplete: "current-password", id: "wizcur" });
+      const new1 = h("input.field", { type: "password", autocomplete: "new-password", id: "wiznew" });
+      const msg = h("p.err", { role: "alert" });
+      body = step.done ? h("p", h("span.dot.ok"), " ", t("admin.wiz.done")) : h("form.wizpw", { onsubmit: async (e) => {
+        e.preventDefault();
+        try {
+          await api("PUT", "/me/password", { current_password: cur1.value, new_password: new1.value });
+          toast(t("admin.wiz.password.changed"));
+          setTimeout(() => location.replace(location.pathname), 1500);
+        } catch (e2) { msg.textContent = e2.code === "sign_in_failed" ? t("err.signin") : (e2.detail || e2.title || t("err.signin")); }
+      } }, h("label", { for: "wizcur" }, t("settings.password.current")), cur1, h("label", { for: "wiznew" }, t("settings.password.new")), new1,
+      h("p.muted", t("settings.password.more")), msg, h("div.acts", h("button.btn.primary", { type: "submit" }, icon("key"), t("admin.wiz.password.do"))));
+    } else if (step.key === "ready") {
+      body = [h("p", t(left ? "admin.wiz.ready.some" : "admin.wiz.ready.all", { n: left })),
+        h("ul.wizcan", [t("admin.wiz.can.read", { n: status.packs ?? 0 }), t("admin.wiz.can.join"), t("admin.wiz.can.people")].map((x) => h("li", icon("check"), x))),
+        h("div.acts", btn(t("admin.wiz.toOverview"), "home", () => go("overview"), ".primary"))];
+    } else {
+      body = [step.done ? h("p", h("span.dot.ok"), " ", t("admin.wiz.done")) : null,
+        step.act && !step.done ? h("div.acts", btn(step.act[0], step.ico, step.act[1], ".primary")) : null];
+    }
+    return [
+      head(t("admin.guide")),
+      h("ol.wizsteps", { "aria-label": t("admin.wiz.steps") }, steps.map((x, i) => h("li", { "aria-current": i === wizAt ? "step" : null, class: x.done ? "done" : null },
+        h("button", { type: "button", onclick: () => { wizAt = i; redraw(); }, "aria-label": t("admin.wiz." + x.key) + (x.done ? " · " + t("admin.setup.done") : "") }, x.done ? icon("check") : String(i + 1))))),
+      card(null,
+        h("div.wizhead", h("span.lico" + (step.done ? ".ok" : ""), icon(step.ico)), h("div", h("small.muted", t("admin.wiz.of", { n: wizAt + 1, total: steps.length })), h("h3", t("admin.wiz." + step.key)))),
+        h("p.muted", t("admin.wiz." + step.key + ".more")),
+        body,
+        h("div.wiznav",
+          wizAt > 0 ? btn(t("admin.wiz.back"), "back", back) : h("span"),
+          wizAt < steps.length - 1 ? btn(t(step.done === false ? "admin.wiz.skip" : "admin.wiz.next"), "fwd", next, step.done === false ? "" : ".primary") : null)),
+    ];
+  },
+
   async home({ redraw }) {
     const [r, packs] = await Promise.all([get("/home"), loadPacks()]);
     const s = r.settings || { featured: [], notice: null };

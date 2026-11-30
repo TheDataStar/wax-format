@@ -482,6 +482,27 @@ await step("admin", async () => {
   await page.waitForSelector("#homein .widget");
   await page.click("#brandBtn");
   await page.locator("#brandmenu button", { hasText: "Box settings" }).click();
+  // a new box opens on the set-up guide while the admin still has the printed password
+  await page.waitForSelector(`${W} .wizsteps`, { timeout: 15000 });
+  const g1 = await page.textContent(`${W} .saved`);
+  check("on a new box, Box settings opens on the set-up guide, step 1 of its steps", g1.includes("Welcome to your DeltOS box") && /Step 1 of \d/.test(g1), g1.slice(0, 300));
+  await shot(page, "35-admin-guide.png");
+  await page.locator(`${W} .wiznav button`, { hasText: "Next" }).click();
+  await page.waitForSelector(`${W} h3:text-is('Name this box')`);
+  await page.locator(`${W} button`, { hasText: "Choose a name" }).click();
+  await page.locator(".formsheet input").first().fill("Room 1 box");
+  await page.click(".formsheet button[type=submit]");
+  await page.waitForSelector(`${W} h3:text-is("Set the box's Wi-Fi")`);
+  check("naming the box in the guide moves on to the Wi-Fi step", true);
+  await page.locator(`${W} .wiznav button`, { hasText: "Skip for now" }).click();
+  await page.waitForSelector(`${W} h3:text-is('Trust the box on this device')`);
+  const certDone = await page.textContent(`${W} .saved`);
+  check("a step the box can already tell is done says so (this device reaches the secure address)", certDone.includes("Done."));
+  await page.locator(`${W} .wizsteps li:last-child button`).click();
+  await page.waitForSelector(`${W} h3:text-is('Your box is ready')`);
+  const ready = await page.textContent(`${W} .saved`);
+  check("the guide ends on what the box can do now and how many steps are left for later", ready.includes("steps are left for later") && ready.includes("packs to read"), ready.slice(0, 300));
+  await page.locator(`${W} .side button`, { hasText: "Overview" }).click();
   await page.waitForSelector(`${W} .stats`);
   await page.waitForTimeout(300);
   const ov = await page.textContent(`${W} .saved`);
@@ -756,7 +777,7 @@ await step("admin", async () => {
   await page.locator(`${W} .side button`, { hasText: "Other boxes" }).click();
   await page.waitForSelector(`${W} .card2:has-text('This box')`);
   const fleetText = await page.textContent(`${W} .saved`);
-  check("Other boxes shows this box's name and fingerprint, and no boxes paired yet", fleetText.includes("DeltOS box") && fleetText.includes("No boxes paired yet") && fleetText.includes("Never people"), fleetText.slice(0, 400));
+  check("Other boxes shows this box's name (from the guide) and fingerprint, and no boxes paired yet", fleetText.includes("Room 1 box") && fleetText.includes("No boxes paired yet") && fleetText.includes("Never people"), fleetText.slice(0, 400));
   const pc = await box2("POST", "/fleet/pairing-code");
   const code2 = pc.json?.pairing_code?.code || "";
   check("the second box makes a six-digit pairing code", si.status === 200 && /^\d{6}$/.test(code2), JSON.stringify(pc.json));

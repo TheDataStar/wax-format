@@ -508,6 +508,17 @@ select.field { appearance: auto; }
 .svc .svclog { margin: 0 0 8px; padding: 12px; max-height: 260px; overflow: auto; border-radius: var(--r-md); background: var(--sunk); font: 12px/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; }
 .svc small .dot { vertical-align: middle; }
 .row.item .notes { margin: 4px 0 0; white-space: pre-wrap; font-size: 0.875rem; }
+/* the set-up guide: numbered steps, one card at a time */
+.wizsteps { list-style: none; display: flex; flex-wrap: wrap; gap: 8px; padding: 0; margin: 0 0 16px; }
+.wizsteps button { width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--line); background: var(--raised); color: var(--ink); display: inline-flex; align-items: center; justify-content: center; }
+.wizsteps li.done button { background: var(--sunk); color: var(--ink-2); }
+.wizsteps li[aria-current] button { border: 2px solid var(--accent-ink); font-weight: 600; }
+.wizhead { display: flex; gap: 12px; align-items: center; }
+.wizhead h3 { margin: 2px 0 0; }
+.wiznav { display: flex; justify-content: space-between; gap: 8px; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
+.wizcan { list-style: none; padding: 0; display: grid; gap: 8px; }
+.wizcan li { display: flex; gap: 8px; align-items: center; }
+.wizpw { display: grid; gap: 8px; max-width: 420px; }
 /* the admin's notice on the home screen, and its preview in Box settings */
 .widget.notice, .notice.preview { display: flex; gap: 12px; align-items: flex-start; }
 .widget.notice p, .notice.preview p { margin: 0; white-space: pre-wrap; }

@@ -35,7 +35,7 @@ for p in deltd deltd2 identityd shelld; do [ -f "$DIR/$p.pid" ] && kill "$(cat "
 sleep 0.3
 mountpoint -q "$DIR/sh/drives/usb-stick" && umount "$DIR/sh/drives/usb-stick"
 # every run is a fresh box: no people, sessions or personal data left over
-rm -rf "$DIR"/deltd "$DIR"/deltd2 "$DIR"/ca2 "$DIR"/tls2 "$DIR"/id "$DIR"/admin-password "$DIR"/state.json "$DIR"/sh && mkdir -p "$DIR"/deltd "$DIR"/id "$DIR"/sh/{root,drives/usb-stick,net,incoming}
+rm -rf "$DIR"/deltd "$DIR"/deltd2 "$DIR"/b4 "$DIR"/b4-2 "$DIR"/ca2 "$DIR"/tls2 "$DIR"/id "$DIR"/admin-password "$DIR"/state.json "$DIR"/sh && mkdir -p "$DIR"/deltd "$DIR"/id "$DIR"/sh/{root,drives/usb-stick,net,incoming}
 
 # --- three small packs: English (open to guests), English, French ---
 python3 -I "$HERE/make-sources.py" "$DIR/src"
