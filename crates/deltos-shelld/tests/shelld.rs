@@ -85,8 +85,9 @@ impl deltos_shelld::power::Host for FakeHost {
         Ok(vec!["Africa/Nairobi".into(), "Europe/Lisbon".into(), "UTC".into()])
     }
     fn set_time(&self, unix: i64) -> Result<(), String> {
-        if self.slow.load(std::sync::atomic::Ordering::SeqCst) {
-            std::thread::sleep(Duration::from_millis(500));
+        // held until the test lets go, so a job is surely still running
+        while self.slow.load(std::sync::atomic::Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(10));
         }
         self.calls.lock().unwrap().push(format!("set_time {unix}"));
         Ok(())
@@ -723,6 +724,7 @@ fn the_clock_is_set_from_the_admins_device_and_power_asks_again_and_waits_for_jo
     let e = b.act_confirmed(&b.admin, &b.admin_pw, "power_box", json!({ "what": "restart" })).unwrap_err();
     assert_eq!(e["code"], "busy", "{e}");
     assert!(e["detail"].as_str().unwrap().contains("set_clock"), "{e}");
+    b.host.slow.store(false, Ordering::SeqCst);
     b.wait(&b.admin, &job);
     let r = b.act_confirmed(&b.admin, &b.admin_pw, "power_box", json!({ "what": "restart" })).unwrap();
     assert_eq!(r["what"], "restart");
