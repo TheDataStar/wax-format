@@ -337,7 +337,9 @@ impl Api {
             }
             (Method::GET | Method::HEAD, ["sign-in", "profiles"]) => {
                 let v = self.forward(json!({ "call": "tap_list", "ctx": ctx }))?;
-                Ok(ok(json!({ "items": v, "next": null })))
+                // the box's own screen may be set to one class (stage 22)
+                let screen = self.kept_box_screen().await?;
+                Ok(ok(json!({ "items": crate::kiosk::tap_filter(v, &screen), "screen": screen, "next": null })))
             }
             (Method::GET | Method::HEAD, ["sign-in", "check"]) => {
                 let name = query.get("sign_in_name").ok_or_else(|| invalid("sign_in_name is required"))?;
@@ -481,6 +483,7 @@ impl Api {
                         .map_err(|e| Problem::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Something went wrong.").detail(e.to_string()))?;
                 }
                 self.home_class_changed(&from, Some(&to)).await?;
+                self.box_screen_class_changed(&from, Some(&to)).await?;
                 Ok(ok(v))
             }
             (Method::DELETE, ["classes", class]) => {
@@ -496,6 +499,7 @@ impl Api {
                         .map_err(|e| Problem::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Something went wrong.").detail(e.to_string()))?;
                 }
                 self.home_class_changed(&name, None).await?;
+                self.box_screen_class_changed(&name, None).await?;
                 Ok(ok(json!({ "removed": true })))
             }
             (Method::GET | Method::HEAD, ["classes", class, "members"]) => {

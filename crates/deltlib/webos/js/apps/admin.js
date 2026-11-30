@@ -25,6 +25,7 @@ const SECTIONS = [
   { id: "home", icon: "star", needs: "content.install", group: "content" },
   { id: "people", icon: "people", needs: "admin.console", group: "box" },
   { id: "classes", icon: "list", needs: "admin.console", group: "box" },
+  { id: "screen", icon: "wins", needs: "admin.console", group: "box" },
   { id: "roles", icon: "key", needs: "admin.console", group: "box" },
   { id: "security", icon: "lock", needs: "admin.console", group: "box" },
   { id: "network", icon: "wifi", needs: "network.configure", group: "box" },
@@ -457,6 +458,37 @@ const PAGES = {
       items.length ? card(null, h("div.rows", items.map(row)))
         : empty("list", t("admin.classes.none"), t("admin.classes.none.more")),
       h("div.acts", btn(t("admin.classes.toPeople"), "people", () => go("people"))),
+    ];
+  },
+
+  // the screen plugged into the box (docs/webos.md stage 22): which class's
+  // names it lists, what opens after sign-in, and Simple mode
+  async screen({ redraw }) {
+    const [s, classes] = await Promise.all([get("/box-screen"), get("/classes").catch(() => ({ items: [] }))]);
+    const OPENS = ["home", "library", "search", "saved", "classroom"];
+    const opensText = (o) => (o === "home" ? t("admin.screen.opens.home") : t("app." + o));
+    const classOpts = [["", t("admin.screen.class.everyone")], ...(classes.items || []).map((k) => [k.name, t("class.name", { c: k.name })])];
+    if (s.class && !classOpts.some(([v]) => v === s.class)) classOpts.push([s.class, t("class.name", { c: s.class })]);
+    const edit = async () => {
+      const v = await form({ title: t("admin.screen.change"), more: t("admin.screen.change.more"), ok: t("save"),
+        fields: [
+          { key: "cls", type: "select", label: t("admin.screen.class"), options: classOpts, value: s.class || "", help: t("admin.screen.class.help") },
+          { key: "opens", type: "select", label: t("admin.screen.opens"), options: OPENS.map((o) => [o, opensText(o)]), value: s.opens || "home" },
+          { key: "simple", type: "switch", label: t("admin.screen.simple"), value: !!s.simple },
+        ] });
+      if (!v) return;
+      try {
+        await change("PUT", "/box-screen", { class: v.cls || null, opens: v.opens, simple: v.simple });
+        toast(t("admin.screen.saved")); redraw();
+      } catch (e) { failed(e); }
+    };
+    return [
+      head(t("admin.screen"), btn(t("admin.screen.change"), "edit", edit, ".primary")),
+      h("p.muted", t("admin.screen.more")),
+      card(null,
+        stat(t("admin.screen.class"), s.class ? t("class.name", { c: s.class }) : t("admin.screen.class.everyone")),
+        stat(t("admin.screen.opens"), opensText(s.opens || "home")),
+        stat(t("admin.screen.simple"), t(s.simple ? "admin.screen.simple.on" : "admin.screen.simple.off"))),
     ];
   },
 

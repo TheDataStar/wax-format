@@ -801,6 +801,32 @@ await step("admin", async () => {
   await page.waitForSelector(`${W} .card2:has-text('No notice')`).catch(() => {});
   check("removing an empty class takes its notice too", !(await page.textContent(`${W} .saved`)).includes("Baobab"), (await page.textContent(`${W} .saved`)).slice(0, 300));
 
+  // Box screen: the screen plugged into the box lists one class, opens Library, Simple mode
+  await page.locator(`${W} .side button`, { hasText: "Box screen" }).click();
+  await page.waitForSelector(`${W} .stat:has-text('Names listed')`);
+  await page.locator(`${W} .head button`, { hasText: "Change the box screen" }).click();
+  await page.selectOption(".formsheet select >> nth=0", { label: "Class 5a" });
+  await page.selectOption(".formsheet select >> nth=1", { label: "Library" });
+  await page.locator(".formsheet label:has-text('Simple mode') input").check();
+  await page.click(".formsheet button[type=submit]");
+  await page.waitForSelector(".toast:has-text('The box screen was changed')");
+  await page.waitForSelector(`${W} .stat:has-text('Class 5a')`);
+  const scr = await page.textContent(`${W} .saved`);
+  check("the admin sets the box screen to class 5a, opening Library, in Simple mode", scr.includes("Class 5a") && scr.includes("Library") && scr.includes("every app fills the screen"), scr.slice(0, 300));
+  await shot(page, "37-admin-box-screen.png");
+  const kb = await chromium.launch({ env, args: ["--host-resolver-rules=MAP *.lan 127.0.0.1", "--no-proxy-server"] });
+  const kpage = await (await kb.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
+  await kpage.goto(HOME);
+  await kpage.waitForSelector(".people .person");
+  const tapNames = await kpage.locator(".people .person b").allTextContents();
+  check("the box screen lists class 5a's names to tap", tapNames.includes("Chidi") && tapNames.includes("Aiko"), tapNames.join(", "));
+  await kpage.locator(".people .person", { hasText: "Chidi" }).click();
+  await kpage.waitForFunction(() => document.documentElement.dataset.mode === "tablet" && [...document.querySelectorAll(".win")].some((w) => w.textContent.includes("Library")), null, { timeout: 15000 });
+  check("after tapping a name the box screen opens Library full screen (Simple mode)", true);
+  await kpage.waitForTimeout(800); // the window's opening animation
+  await shot(kpage, "38-box-screen.png");
+  await kb.close();
+
   // Other boxes: the second box shows a code, this one pairs with it and sees how it is
   const si = await box2("POST", "/session", { sign_in_name: state.admin.name, password: state.admin.password });
   BOX2.csrf = si.json?.csrf_token || "";

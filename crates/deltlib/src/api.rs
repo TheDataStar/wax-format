@@ -316,6 +316,9 @@ impl Api {
             if segs == ["home"] {
                 return self.home(method, headers, body, conn).await;
             }
+            if segs == ["box-screen"] {
+                return self.box_screen(method, headers, body, conn).await;
+            }
             if let Some(r) = self.people(method, &segs, &q, headers, body, conn).await {
                 return r;
             }

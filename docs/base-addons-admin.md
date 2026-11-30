@@ -596,7 +596,7 @@ this (example data); stage 4 builds it for real.
 | Collection | Library | New collection | Name, description, packs | Delete, with Undo (packs stay) | No | `set_home_screen` |
 | Notice | Home screen and notices | New notice | Text (200 characters), audience, from, until, pinned | Delete, with Undo | No | `set_home_screen` |
 | Name on `deltos.lan` | Network and devices | Name a device | Name, device, fixed address | Remove name, with Undo | No | `approve_name`, `set_address_reservation` (box-network-plan §7) |
-| Box screen (kiosk) | Other boxes | Add a screen | Name, opens to, class, Simple mode | Remove screen | No | proposed `add_kiosk`, `update_kiosk`, `remove_kiosk` |
+| Box screen (kiosk) | Box screen | Change the box screen | Opens to, class, Simple mode | — | No | built 2026-11-30 as `PUT /box-screen` in deltd (one screen per box, no shelld action, `docs/webos.md` stage 22); `add_kiosk` / `remove_kiosk` wait for a box with more than one display |
 | Paired box | Other boxes | Pair a box (6-digit code) | Rename | Unpair (nothing deleted on either box) | Add, remove | `pair_box`; proposed `rename_box`, `unpair_box` |
 | Add-on | Add-ons | Install | Its own settings (§8.5); update; go back; stop and start | Remove, keeping or deleting its data | Remove; install when not measured | §7 actions |
 | Backup | Backups | Back up now | No | On the drive | Restore | `start_backup`, `review_backup`, `restore_backup` |

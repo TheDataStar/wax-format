@@ -826,3 +826,43 @@ async fn the_admin_renames_a_class_and_everything_of_the_class_goes_with_it() {
     let names: Vec<&str> = v["items"].as_array().unwrap().iter().map(|k| k["name"].as_str().unwrap()).collect();
     assert_eq!(names, ["Year 5 A"]);
 }
+
+/// The box's own screen (stage 22): the admin sets it to one class, what
+/// opens after sign-in and Simple mode; the tap list there shows that
+/// class only; the settings are read on the screen itself or by an admin.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_box_screen_shows_one_class_when_the_admin_says_so() {
+    let b = boot();
+    let mut t = b.teacher().await;
+    b.student(&mut t, "Amara").await;
+    let mut a = b.admin().await;
+    let p = json!({ "display_name": "Chidi", "kind": "passwordless", "class_or_group": "6b", "roles": [{ "role": "student" }] });
+    let (s, _, _) = b.req(&mut a, LAPTOP, "POST", "/api/v1/profiles", Some(p), &[]).await;
+    assert_eq!(s, StatusCode::CREATED);
+    let mut kiosk = Browser::default();
+    let names = |v: &Value| v["items"].as_array().unwrap().iter().map(|e| e["display_name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let (_, v, _) = b.req(&mut kiosk, KIOSK, "GET", "/api/v1/sign-in/profiles", None, &[]).await;
+    assert!(names(&v).contains(&"Chidi".to_string()) && names(&v).contains(&"Amara".to_string()), "{v}");
+    assert_eq!(v["screen"]["opens"], "home");
+    // only an admin over HTTPS sets it; a teacher may not even read it off the screen
+    let body = json!({ "class": "5a", "opens": "library", "simple": true });
+    let (s, _, _) = b.req(&mut t, LAPTOP, "PUT", "/api/v1/box-screen", Some(body.clone()), &[]).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, _, _) = b.req(&mut t, LAPTOP, "GET", "/api/v1/box-screen", None, &[]).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, v, _) = b.req(&mut a, LAPTOP, "PUT", "/api/v1/box-screen", Some(body), &[]).await;
+    assert_eq!((s, v["opens"].as_str()), (StatusCode::OK, Some("library")), "{v}");
+    let (s, v, _) = b.req(&mut a, LAPTOP, "PUT", "/api/v1/box-screen", Some(json!({ "opens": "admin" })), &[]).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    // the screen itself reads it without signing in, and lists 5a only
+    let (s, v, _) = b.req(&mut kiosk, KIOSK, "GET", "/api/v1/box-screen", None, &[]).await;
+    assert_eq!((s, v["simple"].as_bool(), v["this_screen"].as_bool()), (StatusCode::OK, Some(true), Some(true)), "{v}");
+    let (_, v, _) = b.req(&mut kiosk, KIOSK, "GET", "/api/v1/sign-in/profiles", None, &[]).await;
+    assert!(names(&v).contains(&"Amara".to_string()) && !names(&v).contains(&"Chidi".to_string()), "{v}");
+    // renaming the class carries the screen with it; removing it shows everyone again
+    let (s, _, _) = b.req(&mut a, LAPTOP, "PATCH", "/api/v1/classes/5a", Some(json!({ "name": "5 Acacia" })), &[]).await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, v, _) = b.req(&mut a, LAPTOP, "GET", "/api/v1/box-screen", None, &[]).await;
+    assert_eq!(v["class"], "5 Acacia");
+    assert_eq!(v["this_screen"], false);
+}
