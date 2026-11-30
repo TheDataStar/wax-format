@@ -525,6 +525,46 @@ await step("admin", async () => {
   await shot(page, "23-admin-people.png");
   await page.locator(".cardsheet button", { hasText: "Done" }).click();
 
+  // the role editor: a new role, given to a person, changed, and a person removed
+  await page.locator(`${W} .side button`, { hasText: "Roles" }).click();
+  await page.waitForSelector(`${W} .row.item:has-text('Teacher')`);
+  const rl = await page.textContent(`${W} .saved`);
+  check("Roles lists the four built-in roles, Admin able to do everything", ["Admin", "Teacher", "Student", "Guest"].every((r) => rl.includes(r)) && rl.includes("Everything") && (await page.locator(`${W} .row.item:has-text('Admin') button`, { hasText: "Change" }).count()) === 0, rl.slice(0, 400));
+  await page.locator(`${W} .head button`, { hasText: "New role" }).click();
+  await page.locator(".formsheet input").nth(0).fill("Librarian");
+  await page.click(".formsheet button[type=submit]");
+  check("a role's name is checked before anything is sent", (await page.textContent(".formsheet .err")).includes("small letters"));
+  await page.locator(".formsheet input").nth(0).fill("librarian");
+  await page.locator(".formsheet label:has-text('Add and remove packs') input").check();
+  await page.click(".formsheet button[type=submit]");
+  await page.waitForSelector(`${W} .row.item:has-text('librarian')`);
+  check("the admin makes a librarian role that may add and remove packs", (await page.textContent(`${W} .row.item:has-text('librarian')`)).includes("Add and remove packs"));
+  await shot(page, "24-admin-roles.png");
+  await page.locator(`${W} .side button`, { hasText: "People" }).click();
+  await page.locator(`${W} .row.item:has-text('Bola') button`, { hasText: "Change" }).click();
+  await page.locator(".formsheet label:has-text('librarian') input").check();
+  await page.click(".formsheet button[type=submit]");
+  await page.waitForSelector(`${W} .row.item:has-text('Bola'):has-text('librarian')`);
+  check("the admin gives a student the new role as well, and People shows it", (await page.textContent(`${W} .row.item:has-text('Bola')`)).includes("Student"));
+  await page.locator(`${W} .side button`, { hasText: "Roles" }).click();
+  await page.waitForSelector(`${W} .row.item:has-text('librarian'):has-text('1 person has it')`);
+  await page.locator(`${W} .row.item:has-text('librarian') button`, { hasText: "Delete" }).click();
+  await page.waitForSelector(".toast:has-text('Give them another first')");
+  check("a role someone has cannot be deleted", (await page.locator(`${W} .row.item:has-text('librarian')`).count()) === 1);
+  await page.locator(`${W} .side button`, { hasText: "People" }).click();
+  await page.locator(`${W} .row.item:has-text('Bola') button`, { hasText: "Remove" }).click();
+  const askedRm = asked;
+  await page.click(".ask button[type=submit]");
+  await confirmIfAsked(".toast:has-text('Bola was removed')");
+  await page.waitForSelector(`${W} .card2:has-text('Class 5a')`);
+  check("removing a person asks the admin's password again, then they are gone", asked === askedRm + 1 && (await page.locator(`${W} .row.item:has-text('Bola')`).count()) === 0);
+  check("the admin cannot remove themself", (await page.locator(`${W} .row.item:has(b:text-is('Ms Reyes')) button`, { hasText: "Remove" }).count()) === 0);
+  await page.locator(`${W} .side button`, { hasText: "Roles" }).click();
+  await page.locator(`${W} .row.item:has-text('librarian') button`, { hasText: "Delete" }).click();
+  await page.click(".ask button[type=submit]");
+  await page.waitForSelector(".toast:has-text('librarian was deleted')");
+  check("once no one has it, the role is deleted", (await page.locator(`${W} .row.item:has-text('librarian')`).count()) === 0);
+
   await page.locator(`${W} .side button`, { hasText: "Wi-Fi and network" }).click();
   await page.locator(`${W} .head button`, { hasText: "Change Wi-Fi" }).click();
   const sheet = page.locator(".formsheet");

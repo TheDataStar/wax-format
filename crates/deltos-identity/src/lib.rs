@@ -14,4 +14,4 @@ pub mod register;
 pub mod secret;
 
 pub use protocol::{CallError, Caller, Callers, Client};
-pub use register::{Ctx, Error, Grant, Kind, NewProfile, Register, SessionView, SignedIn};
+pub use register::{Ctx, Error, Grant, Kind, NewProfile, ProfileChange, Register, RoleView, SessionView, SignedIn, BASE_PERMISSIONS};

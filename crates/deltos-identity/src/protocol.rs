@@ -18,7 +18,7 @@ use std::sync::Arc;
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 
-use crate::register::{Ctx, Error, NewEvent, NewProfile, ProgressBy, ProgressItem, Register};
+use crate::register::{Ctx, Error, NewEvent, NewProfile, ProfileChange, ProgressBy, ProgressItem, Register};
 
 /// Largest request line accepted (a profile with a long name is ~1 KiB).
 pub const MAX_LINE: usize = 16 * 1024;
@@ -47,6 +47,12 @@ pub const DELTD_CALLS: &[&str] = &[
     "create_profile",
     "list_members",
     "list_profiles",
+    "catalogue",
+    "list_roles",
+    "put_role",
+    "delete_role",
+    "update_profile",
+    "remove_profile",
     "change_password",
     "set_password",
     "issue_ticket",
@@ -137,6 +143,19 @@ fn dispatch(r: &Register, call: &str, q: &Value) -> Result<Value, Error> {
         "create_profile" => to(r.create_profile(&ctx(q)?, &s("token")?, &arg::<NewProfile>(q, "profile")?)?),
         "list_members" => to(r.list_members(&ctx(q)?, &s("token")?, &s("class")?)?),
         "list_profiles" => to(r.list_profiles(&ctx(q)?, &s("token")?)?),
+        "catalogue" => to(r.catalogue(&ctx(q)?, &s("token")?)?),
+        "list_roles" => to(r.list_roles(&ctx(q)?, &s("token")?)?),
+        "put_role" => to(r.put_role(&ctx(q)?, &s("token")?, &s("name")?, &arg::<Vec<String>>(q, "permissions")?)?),
+        "delete_role" => to(r.delete_role(&ctx(q)?, &s("token")?, &s("name")?)?),
+        "update_profile" => {
+            to(r.update_profile(&ctx(q)?, &s("token")?, &s("profile_id")?, &arg::<ProfileChange>(q, "change")?)?)
+        }
+        "remove_profile" => to(r.remove_profile(
+            &ctx(q)?,
+            &s("token")?,
+            &s("profile_id")?,
+            arg::<Option<String>>(q, "password")?.as_deref(),
+        )?),
         "change_password" => to(r.change_password(&ctx(q)?, &s("token")?, &s("current")?, &s("new")?)?),
         "set_password" => to(r.set_password(&ctx(q)?, &s("token")?, &s("profile_id")?, &s("new")?)?),
         "issue_ticket" => {

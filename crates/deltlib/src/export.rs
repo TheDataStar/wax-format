@@ -85,6 +85,13 @@ impl Exports {
         self.lock().get(id).filter(|j| j.owner == owner).cloned()
     }
 
+    /// Drop every file this person made (they were removed from the box).
+    pub fn forget(&self, owner: &str) {
+        self.lock().retain(|_, j| j.owner != owner);
+        let jobs = self.lock();
+        self.order.lock().unwrap_or_else(|p| p.into_inner()).retain(|id| jobs.contains_key(id));
+    }
+
     fn start(&self, owner: &str, format: &str, requested: Option<String>, note: Option<String>) -> String {
         let id = format!("x{}", crate::personal::new_id());
         let j = ExportJob {

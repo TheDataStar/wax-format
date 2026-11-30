@@ -22,6 +22,7 @@ const SECTIONS = [
   { id: "library", icon: "book", needs: "content.install", group: "content" },
   { id: "addons", icon: "grid", needs: "apps.manage", group: "content" },
   { id: "people", icon: "people", needs: "admin.console", group: "box" },
+  { id: "roles", icon: "key", needs: "admin.console", group: "box" },
   { id: "network", icon: "wifi", needs: "network.configure", group: "box" },
   { id: "backups", icon: "shield", needs: "backup.manage", group: "care" },
   { id: "activity", icon: "clock", needs: "admin.console", group: "care" },
@@ -31,6 +32,11 @@ const enc = encodeURIComponent;
 let lastMade = null;
 // the built-in role bundles (contract §4.2); a composed role shows by its own name
 const ROLES = ["admin", "teacher", "student", "guest"];
+// base DeltOS's permissions, said in plain words; one an app adds shows by its name
+const PERMS = ["admin.console", "apps.manage", "backup.manage", "content.install", "fleet.manage", "lists.assign",
+  "network.configure", "profile.manage", "progress.view", "progress.view.self", "system.update", "vault.access"];
+const permText = (p) => (PERMS.includes(p) ? t("perm." + p) : p);
+const roleName = (r) => (ROLES.includes(r) ? t("admin.role." + r) : r);
 /** `YYYYMMDDTHHMMSSZ`, from a backup's file name, as a date and time here. */
 const madeText = (stamp) => {
   const m = /^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z$/.exec(stamp || "");
@@ -268,7 +274,43 @@ const PAGES = {
             check: (x) => ([...x.pw].length < 10 ? t("admin.people.password.bad") : "") });
           if (!v) return;
           try { await change("PUT", `/profiles/${enc(m.profile_id)}/password`, { new_password: v.pw }); toast(t("admin.people.resetDone", { name: m.display_name })); } catch (e) { failed(e); }
-        }) : null));
+        }) : null,
+        btn(t("admin.people.edit"), "edit", () => editPerson(m)),
+        m.profile_id !== ctx.session.profile_id ? btn(t("admin.people.remove"), "trash", async () => {
+          if (!(await ask({ title: t("admin.people.remove.ask", { name: m.display_name }), more: t("admin.people.remove.more"), ok: t("admin.people.remove"), danger: true }))) return;
+          try {
+            if ((await change("DELETE", `/profiles/${enc(m.profile_id)}`, {})) == null) return;
+            toast(t("admin.people.removed", { name: m.display_name })); redraw();
+          } catch (e) { failed(e); }
+        }, ".danger") : null));
+    // name, class and roles; a teacher teaches the class they are in
+    const editPerson = async (m) => {
+      const roles = ((await get("/roles")).items || []).filter((r) => r.name !== "guest");
+      const held = new Map((m.roles || []).map((g) => [g.role, g.scope || null]));
+      const v = await form({ title: t("admin.people.edit.title", { name: m.display_name }), more: t("admin.people.edit.more"), ok: t("save"),
+        fields: [
+          { key: "name", label: t("admin.people.name"), value: m.display_name },
+          { key: "cls", label: t("admin.people.class"), value: m.class_or_group || "", help: t("admin.people.class.help") },
+          ...roles.map((r, i) => ({ key: "r" + i, type: "switch", value: held.has(r.name), label: roleName(r.name) })),
+        ],
+        check: (x) => {
+          if (!x.name.trim()) return t("admin.people.name.bad");
+          const on = roles.filter((r, i) => x["r" + i]);
+          if (on.some((r) => r.name === "teacher") && !x.cls.trim()) return t("admin.people.class.bad");
+          return "";
+        } });
+      if (!v) return;
+      const cls = v.cls.trim() || null;
+      const grants = roles.filter((r, i) => v["r" + i]).map((r) => ({
+        role: r.name,
+        // kept as it was; a new teacher teaches their class
+        scope: held.has(r.name) && r.name !== "teacher" ? held.get(r.name) : r.name === "teacher" ? cls : null,
+      }));
+      try {
+        await change("PATCH", `/profiles/${enc(m.profile_id)}`, { display_name: v.name.trim(), class_or_group: cls, roles: grants });
+        toast(t("admin.people.changed", { name: v.name.trim() })); redraw();
+      } catch (e) { failed(e); }
+    };
     const groups = new Map();
     for (const m of all) {
       const k = m.class_or_group || "";
@@ -280,7 +322,47 @@ const PAGES = {
       head(t("admin.people"), add),
       h("p.muted", t("admin.people.more", { n: all.length })),
       keys.map((k) => card(k ? t("class.name", { c: k }) : t("admin.people.noClass"), h("div.rows", groups.get(k).map(row)))),
-      card(t("admin.notYet"), h("p.muted", t("admin.people.notYet"))),
+    ];
+  },
+
+  // roles are named bundles of permissions, stored on the box (contract §4.2)
+  async roles({ redraw }) {
+    const r = await get("/roles");
+    const roles = r.items || [];
+    const cat = r.permissions || [];
+    const edit = async (role) => {
+      const has = new Set(role?.permissions || []);
+      const v = await form({ title: role ? t("admin.roles.edit.title", { role: roleName(role.name) }) : t("admin.roles.new"),
+        more: t("admin.roles.edit.more"), ok: role ? t("save") : t("admin.roles.make"),
+        fields: [
+          ...(role ? [] : [{ key: "name", label: t("admin.roles.name"), help: t("admin.roles.name.help") }]),
+          ...cat.map((p, i) => ({ key: "p" + i, type: "switch", value: has.has(p), label: permText(p) })),
+        ],
+        check: (x) => (role || /^[a-z0-9._-]{1,32}$/.test(x.name.trim()) ? (role || !["admin", "guest"].includes(x.name.trim()) ? "" : t("admin.roles.name.taken")) : t("admin.roles.name.bad")) });
+      if (!v) return;
+      const name = role ? role.name : v.name.trim();
+      try {
+        await change("PUT", `/roles/${enc(name)}`, { permissions: cat.filter((p, i) => v["p" + i]) });
+        toast(t("admin.roles.saved", { role: roleName(name) })); redraw();
+      } catch (e) { failed(e); }
+    };
+    const row = (role) => h("div.row.item",
+      h("div.open", h("span.lico", icon(role.all_permissions ? "shield" : "key")),
+        h("div.tx", h("b", roleName(role.name), role.built_in ? h("span.tag", t("admin.roles.builtIn")) : null),
+          h("small", role.all_permissions ? t("admin.roles.everything")
+            : role.permissions.length ? role.permissions.map(permText).join(", ") : t("admin.roles.nothing")),
+          h("small", t("admin.roles.holders", { n: role.holders })))),
+      h("div.acts",
+        role.name !== "admin" ? btn(t("admin.roles.change"), "edit", () => edit(role)) : null,
+        !role.built_in ? btn(t("admin.roles.delete"), "trash", async () => {
+          if (role.holders) { toast(t("admin.roles.held", { n: role.holders }), { error: true }); return; }
+          if (!(await ask({ title: t("admin.roles.delete.ask", { role: role.name }), ok: t("admin.roles.delete"), danger: true }))) return;
+          try { await change("DELETE", `/roles/${enc(role.name)}`, {}); toast(t("admin.roles.deleted", { role: role.name })); redraw(); } catch (e) { failed(e); }
+        }, ".danger") : null));
+    return [
+      head(t("admin.roles"), btn(t("admin.roles.new"), "plus", () => edit(null), ".primary")),
+      h("p.muted", t("admin.roles.more")),
+      card(null, h("div.rows", roles.map(row))),
     ];
   },
 

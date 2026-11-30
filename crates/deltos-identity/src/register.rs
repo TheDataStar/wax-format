@@ -34,6 +34,25 @@ const SEED_ROLES: &[(&str, bool, &[&str])] = &[
     ("guest", false, &[]),
 ];
 
+/// The permissions base DeltOS itself names (contract §4.2's table, and
+/// `lists.assign` from §13.2). The catalogue an admin composes roles from is
+/// these plus every permission an installed app defines (contract §4.1,
+/// §15); until apps can register theirs (G1), plus any already in a bundle.
+pub const BASE_PERMISSIONS: &[&str] = &[
+    "admin.console",
+    "apps.manage",
+    "backup.manage",
+    "content.install",
+    "fleet.manage",
+    "lists.assign",
+    "network.configure",
+    "profile.manage",
+    "progress.view",
+    "progress.view.self",
+    "system.update",
+    "vault.access",
+];
+
 /// Every error has one of deltd API §7's codes (plus `sign_in_failed`,
 /// added there in the same change).
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -201,6 +220,40 @@ pub struct SignedIn {
     /// A new remembered-device credential (card sign-in only).
     pub device_token: Option<String>,
     pub session: SessionView,
+}
+
+/// One role bundle, for the role editor.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RoleView {
+    pub name: String,
+    pub built_in: bool,
+    /// `admin`: every permission, including ones apps add later.
+    pub all_permissions: bool,
+    pub permissions: Vec<String>,
+    /// How many people hold it, at any scope.
+    pub holders: usize,
+}
+
+/// A change to a person (each field left out stays as it is).
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct ProfileChange {
+    #[serde(default)]
+    pub display_name: Option<String>,
+    /// `Some(None)` takes the person out of their class or group.
+    #[serde(default, with = "double_option")]
+    pub class_or_group: Option<Option<String>>,
+    #[serde(default)]
+    pub roles: Option<Vec<Grant>>,
+}
+
+mod double_option {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    pub fn serialize<S: Serializer>(v: &Option<Option<String>>, s: S) -> Result<S::Ok, S::Error> {
+        v.serialize(s)
+    }
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D::Error> {
+        Option::<String>::deserialize(d).map(Some)
+    }
 }
 
 /// A new profile.
@@ -1153,6 +1206,172 @@ impl Register {
         self.members(None)
     }
 
+    // ------------------------------------------------------ the role editor
+    // Contract §4.2: roles are data an admin composes; privilege boundary
+    // §174: role editing is `admin.console`, secure only.
+
+    fn admin_session(&self, ctx: &Ctx, token: &str) -> Result<SessionView> {
+        let s = self.secure_session(ctx, token)?;
+        if !s.holds("admin.console", None) {
+            return Err(Error::PermissionDenied);
+        }
+        Ok(s)
+    }
+
+    /// The permissions roles can be made from: base DeltOS's, and any
+    /// already in a bundle (an app's, once apps register theirs).
+    pub fn catalogue(&self, ctx: &Ctx, token: &str) -> Result<Vec<String>> {
+        self.admin_session(ctx, token)?;
+        let c = self.db();
+        let mut all: BTreeSet<String> = BASE_PERMISSIONS.iter().map(|p| p.to_string()).collect();
+        let mut st = c.prepare("SELECT DISTINCT permission FROM role_permissions")?;
+        for p in st.query_map([], |r| r.get::<_, String>(0))? {
+            all.insert(p?);
+        }
+        Ok(all.into_iter().collect())
+    }
+
+    pub fn list_roles(&self, ctx: &Ctx, token: &str) -> Result<Vec<RoleView>> {
+        self.admin_session(ctx, token)?;
+        let c = self.db();
+        let mut st = c.prepare(
+            "SELECT r.name, r.built_in, r.all_permissions,
+                    (SELECT count(DISTINCT profile_id) FROM profile_roles WHERE role = r.name)
+             FROM roles r ORDER BY r.built_in DESC, r.name",
+        )?;
+        let rows: Vec<(String, bool, bool, i64)> =
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<rusqlite::Result<_>>()?;
+        let mut out = Vec::new();
+        for (name, built_in, all, holders) in rows {
+            let mut ps = c.prepare("SELECT permission FROM role_permissions WHERE role = ?1 ORDER BY permission")?;
+            let permissions = ps.query_map([&name], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+            out.push(RoleView { name, built_in, all_permissions: all, permissions, holders: holders as usize });
+        }
+        Ok(out)
+    }
+
+    /// Make a role, or change what one holds (contract §4.2: any built-in
+    /// may be edited). `admin` holds every permission by definition, so it
+    /// is not edited; `guest` takes no secure-only permission.
+    pub fn put_role(&self, ctx: &Ctx, token: &str, name: &str, permissions: &[String]) -> Result<RoleView> {
+        let cat = self.catalogue(ctx, token)?;
+        let ok_name = (1..=32).contains(&name.len())
+            && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b));
+        if !ok_name {
+            return Err(Error::Invalid("a role's name is 1–32 of a-z 0-9 . _ -".into()));
+        }
+        if name == "admin" {
+            return Err(Error::Invalid("admin holds every permission and is not changed".into()));
+        }
+        // Guest is whoever is on the Wi-Fi: never signed in over HTTPS, so a
+        // secure-only permission could never be used and is refused, not kept
+        if name == "guest" {
+            if let Some(p) = permissions.iter().find(|p| crate::policy::is_secure_only(p)) {
+                return Err(Error::Invalid(format!("Guest never has a secure session, so cannot hold {p}")));
+            }
+        }
+        if let Some(p) = permissions.iter().find(|p| !cat.contains(p)) {
+            return Err(Error::Invalid(format!("no permission {p:?} on this box")));
+        }
+        let mut c = self.db();
+        let tx = c.transaction()?;
+        tx.execute("INSERT OR IGNORE INTO roles(name, built_in, all_permissions) VALUES (?1, 0, 0)", [name])?;
+        tx.execute("DELETE FROM role_permissions WHERE role = ?1", [name])?;
+        for p in permissions {
+            tx.execute("INSERT OR IGNORE INTO role_permissions VALUES (?1, ?2)", params![name, p])?;
+        }
+        keeps_an_admin(&tx)?;
+        tx.commit()?;
+        drop(c);
+        self.list_roles(ctx, token)?.into_iter().find(|r| r.name == name).ok_or_else(|| Error::Invalid("gone".into()))
+    }
+
+    /// Delete a role an admin made, once no one holds it.
+    pub fn delete_role(&self, ctx: &Ctx, token: &str, name: &str) -> Result<()> {
+        let r = self.list_roles(ctx, token)?.into_iter().find(|r| r.name == name).ok_or_else(|| Error::Invalid(format!("no role {name:?}")))?;
+        if r.built_in {
+            return Err(Error::Invalid(format!("{name} is built in and cannot be deleted")));
+        }
+        if r.holders > 0 {
+            return Err(Error::Invalid(format!("{} people hold {name}; give them another role first", r.holders)));
+        }
+        self.db().execute("DELETE FROM roles WHERE name = ?1", [name])?;
+        Ok(())
+    }
+
+    /// Change a person's name, class or group, or roles. The box always
+    /// keeps someone who can sign in with a password and run it.
+    pub fn update_profile(&self, ctx: &Ctx, token: &str, pid: &str, ch: &ProfileChange) -> Result<Member> {
+        self.admin_session(ctx, token)?;
+        if let Some(n) = &ch.display_name {
+            valid_text(n, "display_name", 100)?;
+        }
+        if let Some(Some(cl)) = &ch.class_or_group {
+            valid_text(cl, "class_or_group", 64)?;
+        }
+        let mut c = self.db();
+        let tx = c.transaction()?;
+        let kind: String = tx
+            .query_row("SELECT kind FROM profiles WHERE profile_id = ?1", [pid], |r| r.get(0))
+            .optional()?
+            .ok_or_else(|| Error::Invalid("no such person".into()))?;
+        if kind == "guest" {
+            return Err(Error::Invalid("Guest is whoever is on the Wi-Fi and is not changed here".into()));
+        }
+        if let Some(n) = &ch.display_name {
+            tx.execute("UPDATE profiles SET display_name = ?2 WHERE profile_id = ?1", params![pid, n])?;
+        }
+        if let Some(cl) = &ch.class_or_group {
+            tx.execute("UPDATE profiles SET class_or_group = ?2 WHERE profile_id = ?1", params![pid, cl])?;
+        }
+        if let Some(roles) = &ch.roles {
+            for g in roles {
+                let exists: i64 = tx.query_row("SELECT count(*) FROM roles WHERE name = ?1", [&g.role], |r| r.get(0))?;
+                if exists == 0 || g.role == "guest" {
+                    return Err(Error::Invalid(format!("no role {:?} to give", g.role)));
+                }
+                if let Some(sc) = &g.scope {
+                    valid_text(sc, "scope", 64)?;
+                }
+            }
+            tx.execute("DELETE FROM profile_roles WHERE profile_id = ?1", [pid])?;
+            for g in roles {
+                tx.execute("INSERT OR IGNORE INTO profile_roles VALUES (?1, ?2, ?3)", params![pid, g.role, g.scope.clone().unwrap_or_default()])?;
+            }
+        }
+        keeps_an_admin(&tx)?;
+        tx.commit()?;
+        drop(c);
+        self.members(None)?.into_iter().find(|m| m.profile_id == pid).ok_or_else(|| Error::Invalid("no such person".into()))
+    }
+
+    /// Remove a person and everything the register holds about them
+    /// (sessions, devices, card, partitions, progress). Irreversible, so
+    /// the admin's password is asked again (contract §4.4); never oneself,
+    /// never Guest, never the last admin.
+    pub fn remove_profile(&self, ctx: &Ctx, token: &str, pid: &str, password: Option<&str>) -> Result<()> {
+        let s = self.admin_session(ctx, token)?;
+        if pid == s.profile_id {
+            return Err(Error::Invalid("you cannot remove yourself".into()));
+        }
+        // asked first, without counting as a wrong password
+        let password = password.filter(|p| !p.is_empty()).ok_or(Error::ConfirmationRequired)?;
+        self.check_password(ctx, &s.profile_id, password)?;
+        let mut c = self.db();
+        let tx = c.transaction()?;
+        let kind: String = tx
+            .query_row("SELECT kind FROM profiles WHERE profile_id = ?1", [pid], |r| r.get(0))
+            .optional()?
+            .ok_or_else(|| Error::Invalid("no such person".into()))?;
+        if kind == "guest" {
+            return Err(Error::Invalid("Guest cannot be removed".into()));
+        }
+        tx.execute("DELETE FROM profiles WHERE profile_id = ?1", [pid])?;
+        keeps_an_admin(&tx)?;
+        tx.commit()?;
+        Ok(())
+    }
+
     fn members(&self, class: Option<&str>) -> Result<Vec<Member>> {
         let c = self.db();
         let now = self.now();
@@ -1335,6 +1554,25 @@ impl Register {
         n += c.execute("DELETE FROM tickets WHERE expires_at <= ?1", [now])?;
         Ok(n)
     }
+}
+
+/// At least one person who signs in with a password holds a box-wide role
+/// with every permission, or `admin.console`: otherwise no one could run
+/// the box again.
+fn keeps_an_admin(c: &Connection) -> Result<()> {
+    let n: i64 = c.query_row(
+        "SELECT count(DISTINCT p.profile_id) FROM profiles p
+         JOIN profile_roles pr ON pr.profile_id = p.profile_id AND pr.scope = ''
+         JOIN roles r ON r.name = pr.role
+         WHERE p.kind = 'passworded'
+           AND (r.all_permissions = 1 OR EXISTS (SELECT 1 FROM role_permissions rp WHERE rp.role = r.name AND rp.permission = 'admin.console'))",
+        [],
+        |r| r.get(0),
+    )?;
+    if n == 0 {
+        return Err(Error::Invalid("the box must keep at least one admin who signs in with a password".into()));
+    }
+    Ok(())
 }
 
 fn grants(c: &Connection, pid: &str) -> Result<Vec<Grant>> {

@@ -252,6 +252,18 @@ impl Store {
         self.db.lock().unwrap_or_else(|p| p.into_inner())
     }
 
+    /// Everything this person kept, gone: when an admin removes them from
+    /// the box (deltd API §6.1). Lists they gave a class stay with the class.
+    pub fn forget(&self, profile: &str) -> Result<()> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        for table in ["bookmarks", "highlights", "lists", "history"] {
+            tx.execute(&format!("DELETE FROM {table} WHERE profile_id=?1"), [profile])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     // ---- bookmarks ----
 
     /// Bookmark a page; bookmarking it again returns the first one.
