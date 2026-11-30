@@ -138,20 +138,38 @@ const when = (unix) => (unix ? agoText(unix > 1e11 ? unix / 1000 : unix) : "");
 
 const PAGES = {
   async overview({ go }) {
-    const [status, audit, drives, leases, apps] = await Promise.all([
+    const [status, audit, drives, leases, apps, sec] = await Promise.all([
       get("/status"),
       holds("admin.console") ? get("/audit").catch(() => ({ entries: [] })) : { entries: [] },
       holds("backup.manage") ? get("/drives").catch(() => ({ drives: [] })) : { drives: [] },
       holds("network.configure") ? get("/network/leases").catch(() => ({ leases: [] })) : { leases: [] },
       holds("apps.manage") ? get("/apps").catch(() => ({ apps: [] })) : { apps: [] },
+      get("/security/sessions").catch(() => null),
     ]);
     const log = audit.entries || [];
     const lastBackup = [...log].reverse().find((e) => e.action === "start_backup" && e.result === "ok");
+    // "Finish setting up" (base-addons-admin §8): the first-run steps the box
+    // can tell are done; the card goes once all are
+    const did = (a) => log.some((e) => e.action === a && e.result === "ok");
+    const steps = [
+      ["admin.setup.password", sec ? !sec.setup_password : null, () => openApp("settings")],
+      ["admin.setup.wifi", did("configure_ap"), () => go("network")],
+      // Box settings opens only over HTTPS, so this device already trusts the box
+      ["admin.setup.cert", !!ctx.session.secure, () => go("security")],
+      ["admin.setup.packs", (status.packs ?? 0) > 0, () => go("library")],
+      ["admin.setup.admin", sec ? sec.password_admins > 1 : null, () => go("people")],
+      ["admin.setup.backup", !!lastBackup, () => go("backups")],
+    ].filter(([, done]) => done != null);
+    const todo = steps.filter(([, done]) => !done).length;
     const needs = [];
     if (status.damaged_packs) needs.push([t("admin.needs.damaged", { n: status.damaged_packs }), "library"]);
     if (!lastBackup && holds("backup.manage")) needs.push([t("admin.needs.backup"), "backups"]);
     return [
       head(t("admin.overview")),
+      todo ? card(t("admin.setup", { done: steps.length - todo, n: steps.length }),
+        h("progress.setupbar", { max: steps.length, value: steps.length - todo, "aria-label": t("admin.setup", { done: steps.length - todo, n: steps.length }) }),
+        h("div.rows", steps.map(([key, done, open]) => h("button.row.setup", { type: "button", onclick: open, "aria-label": t(key) + " · " + t(done ? "admin.setup.done" : "admin.setup.todo") },
+          h("span.lico" + (done ? ".ok" : ""), icon(done ? "check" : "fwd")), h("div.tx", h(done ? "s" : "b", t(key))))))) : null,
       h("div.stats",
         stat(t("admin.working"), status.damaged_packs ? t("admin.working.some") : t("admin.working.yes"), status.damaged_packs ? "warn" : "ok"),
         stat(t("admin.packs"), String(status.packs ?? 0)),
