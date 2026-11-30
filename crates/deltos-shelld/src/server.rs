@@ -83,6 +83,11 @@ pub struct Config {
     pub mounter: Arc<dyn crate::storage::Mounter>,
     /// timedatectl, date and systemctl's power verbs (the browser rig: stand-ins).
     pub host: Arc<dyn crate::power::Host>,
+    /// Where releases live (`/usr/lib/deltos`), the update key, and extra
+    /// folders updates are listed from (`--update-source`).
+    pub updates: crate::updates::Layout,
+    pub update_trust: crate::updates::Trust,
+    pub update_folders: Vec<(String, PathBuf)>,
     /// Where `/proc` and `/sys` are read from for the box's vitals.
     pub vitals_root: PathBuf,
 }
@@ -92,6 +97,12 @@ impl Config {
         let mut o = self.addon_folders.clone();
         o.extend(self.drives.origins());
         Folders(o)
+    }
+    /// Updates are listed from each drive's top folder, like packs.
+    fn update_sources(&self) -> crate::updates::Folders {
+        let mut o = self.update_folders.clone();
+        o.extend(self.drives.origins());
+        crate::updates::Folders(o)
     }
     /// Packs are listed from each drive's top folder (later: catalog, peers, uploads).
     fn pack_sources(&self) -> packs::Folders {
@@ -128,6 +139,7 @@ enum Authz {
     Service(crate::services::Authorized),
     Storage(crate::storage::Authorized),
     Power(crate::power::Authorized),
+    Update(crate::updates::Authorized),
 }
 
 struct Work {
@@ -278,6 +290,7 @@ impl Shell {
             Action::Service(x) => crate::services::authorize(x, &caller, &ask).map(Authz::Service),
             Action::Storage(x) => crate::storage::authorize(x, &caller, &ask).map(Authz::Storage),
             Action::Power(x) => crate::power::authorize(x, &caller, &ask).map(Authz::Power),
+            Action::Update(x) => crate::updates::authorize(x, &caller, &ask).map(Authz::Update),
         };
         let authz = match authz {
             Ok(z) => z,
@@ -296,12 +309,18 @@ impl Shell {
             Authz::Service(z) => z.by().to_string(),
             Authz::Storage(z) => z.by().to_string(),
             Authz::Power(z) => z.by().to_string(),
+            Authz::Update(z) => z.by().to_string(),
         };
         // a restart or shut-down never cuts a job short: it waits for none
         // and is refused while one runs (docs/shelld.md §3.4)
-        if let Authz::Power(z) = &authz {
+        let stops_services = match &authz {
+            Authz::Power(z) => z.is_power(),
+            Authz::Update(_) => true,
+            _ => false,
+        };
+        if stops_services {
             let running: Vec<String> = self.jobs.lock().unwrap().values().filter(|j| j.finished_at.is_none()).map(|j| j.action.clone()).collect();
-            if z.is_power() && !running.is_empty() {
+            if !running.is_empty() {
                 let f = Failure::new("busy", format!("wait for {} to finish first", running.join(", ")));
                 self.log(&by, name, &summary, &f.code, Some(f.detail.clone()), None)?;
                 return Err(f);
@@ -451,6 +470,10 @@ impl Shell {
                 });
                 Ok(json!({ "drives": drives, "space": space, "filesystems": crate::storage::FILESYSTEMS }))
             }
+            "updates" => {
+                self.reader(req, crate::updates::PERMISSION)?;
+                Ok(crate::updates::listing(&self.cfg.updates, &self.cfg.update_sources(), &self.cfg.update_trust))
+            }
             "clock" => {
                 self.reader(req, crate::power::PERMISSION)?;
                 crate::power::listing(self.cfg.host.as_ref(), now() as i64).map_err(|e| Failure::new("internal", e))
@@ -508,6 +531,8 @@ fn run(cfg: &Config, jobs: &Mutex<BTreeMap<String, Job>>, finished: &Mutex<VecDe
         }
         Authz::Storage(z) => crate::storage::perform(cfg.mounter.as_ref(), &cfg.drives, z).map_err(|(c, d)| Failure::new(&c, d)),
         Authz::Power(z) => crate::power::perform(cfg.host.as_ref(), cfg.units.as_ref(), z).map_err(|(c, d)| Failure::new(&c, d)),
+        Authz::Update(z) => crate::updates::perform(&cfg.updates, &cfg.update_sources(), &cfg.update_trust, Arc::clone(&cfg.host), z)
+            .map_err(|p| Failure::new(p.code, p.detail)),
         Authz::Addon(z) => {
             let mut progress = |s: &str| set_job(jobs, &w.job, |j| j.state = s.into());
             addons::perform(&cfg.addons, z, &cfg.sources(), &cfg.trust, &addons::Measured(&cfg.addons), &mut progress)

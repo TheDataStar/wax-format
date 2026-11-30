@@ -14,6 +14,7 @@ pub mod server;
 pub mod services;
 pub mod power;
 pub mod storage;
+pub mod updates;
 
 pub use action::Action;
 pub use server::{serve, Config, NetPaths, Shell};

@@ -53,6 +53,8 @@ pub trait Host: Send + Sync {
     fn set_time(&self, unix: i64) -> Result<(), String>;
     fn set_zone(&self, zone: &str) -> Result<(), String>;
     fn power(&self, what: Power) -> Result<(), String>;
+    /// `systemctl --no-block restart` these units (a new release, `updates`).
+    fn restart_no_block(&self, units: &[&str]) -> Result<(), String>;
 }
 
 pub struct System {
@@ -126,6 +128,11 @@ impl Host for System {
     /// `--no-block`: the answer reaches the admin before the box goes down.
     fn power(&self, what: Power) -> Result<(), String> {
         run(&self.systemctl, &["--no-block", if what == Power::Restart { "reboot" } else { "poweroff" }]).map(|_| ())
+    }
+    fn restart_no_block(&self, units: &[&str]) -> Result<(), String> {
+        let mut a = vec!["--no-block", "restart", "--"];
+        a.extend_from_slice(units);
+        run(&self.systemctl, &a).map(|_| ())
     }
 }
 

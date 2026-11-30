@@ -15,6 +15,12 @@ path = "src/bin/deltos-shelld.rs"
 name = "deltos-pack-check"
 path = "src/bin/deltos-pack-check.rs"
 
+# Makes a signed system update from built programs (docs/shelld.md §3.5):
+# the release process's tool, never installed on a box.
+[[bin]]
+name = "deltos-make-update"
+path = "src/bin/deltos-make-update.rs"
+
 [dependencies]
 deltos-net = { path = "../deltos-net" }
 deltos-backup = { path = "../deltos-backup" }
@@ -37,7 +43,9 @@ getrandom = "0.2"
 # signature itself rather than starting a program on it.
 minisign-verify = "0.2"
 
+# Signs updates in deltos-make-update and test bundles; deltos-shelld itself
+# only verifies (minisign-verify) and never calls it.
+minisign = "0.7"
+
 [dev-dependencies]
 tempfile = "3.8"
-# Signs test bundles; never linked into the box's program.
-minisign = "0.7"

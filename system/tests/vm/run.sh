@@ -47,6 +47,7 @@ SH=$WORK/share
 rm -rf "$SH"; mkdir -p "$SH/bin" "$SH/debs" "$SH/results" "$SH/system"
 cp -a "$SYSTEM/." "$SH/system/"
 for b in deltd deltos-capability deltos-net-render deltos-net-provision deltos-identityd deltos-identity-provision deltos-tls-provision deltos-backup deltos-shelld deltos-pack-check; do cp "$BIN/$b" "$SH/bin/"; done
+cp "$BIN/deltos-make-update" "$SH/bin/"
 cp "$BIN/examples/configure_ap_standin" "$SH/bin/" 2>/dev/null || cp "$BIN/configure_ap_standin" "$SH/bin/"
 # the throwaway signed test packs (deltos-shelld example; docs/shelld.md §7)
 cp "$BIN/examples/vm_test_pack" "$SH/bin/" 2>/dev/null || cp "$BIN/vm_test_pack" "$SH/bin/"

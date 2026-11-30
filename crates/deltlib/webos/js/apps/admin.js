@@ -4,8 +4,8 @@
 // job; a change that asks for the password again asks here, once, and the
 // password goes to the box only inside that one request.
 //
-// Only sections the box can carry out today are shown. The home screen,
-// updates and other boxes wait on their shelld actions (docs/webos.md §7).
+// Only sections the box can carry out today are shown. The home screen and
+// other boxes wait on their shelld actions (docs/webos.md §7).
 import { h, fill, initials } from "../dom.js";
 import { icon } from "../icons.js";
 import { t, agoText, bytesText, dateText, languageName } from "../i18n.js";
@@ -28,6 +28,7 @@ const SECTIONS = [
   { id: "storage", icon: "box", needs: "admin.console", group: "box" },
   { id: "power", icon: "power", needs: "admin.console", group: "box" },
   { id: "backups", icon: "shield", needs: "backup.manage", group: "care" },
+  { id: "updates", icon: "download", needs: "system.update", group: "care" },
   { id: "activity", icon: "clock", needs: "admin.console", group: "care" },
   { id: "about", icon: "info", needs: null, group: "end" },
 ];
@@ -691,6 +692,51 @@ const PAGES = {
     ];
   },
 
+  // DeltOS's own programs: the release running, the one kept, updates on drives
+  async updates({ redraw, go }) {
+    const r = await get("/updates");
+    const drive = (src) => src.split("/")[0].replace(/^drive-/, "");
+    const apply = (u) => async () => {
+      const sure = await ask({ title: t("admin.upd.apply", { v: u.version }), more: [u.notes, t("admin.upd.apply.more")].filter(Boolean).join("\n\n"), ok: t("admin.upd.apply.ok") });
+      if (!sure) return;
+      try {
+        if (await change("POST", "/updates", { source: u.source }, { working: t("admin.upd.working") }) == null) return;
+        toast(t("admin.upd.done", { v: u.version }), { more: t("admin.upd.restarting") });
+        setTimeout(redraw, 8000);
+      } catch (e) { failed(e); }
+    };
+    const back = async () => {
+      const sure = await ask({ title: t("admin.upd.back", { v: r.previous }), more: t("admin.upd.back.more"), ok: t("admin.upd.back.ok"), danger: true });
+      if (!sure) return;
+      try {
+        if (await change("POST", "/updates/rollback", {}) == null) return;
+        toast(t("admin.upd.backDone", { v: r.previous }), { more: t("admin.upd.restarting") });
+        setTimeout(redraw, 8000);
+      } catch (e) { failed(e); }
+    };
+    const row = (u) => {
+      const state = !u.signed ? t("admin.upd.unsigned") : u.problem ? u.problem : !u.newer ? t("admin.upd.older") : t("admin.upd.ready");
+      return h("div.row.item.upd",
+        h("div.open", h("span.lico" + (u.signed && !u.problem ? "" : ".warn"), icon(u.signed && !u.problem ? "download" : "warn")),
+          h("div.tx", h("b", u.version ? t("admin.upd.name", { v: u.version }) : u.source.split("/").pop()),
+            h("small", [t("admin.upd.on", { drive: drive(u.source) }), bytesText(u.bytes), state].join(" · ")),
+            u.notes ? h("p.muted.notes", u.notes) : null)),
+        h("div.acts", u.signed && u.newer && !u.problem ? btn(t("admin.upd.install"), "download", apply(u), ".primary") : null));
+    };
+    const list = r.updates || [];
+    return [
+      head(t("admin.updates")),
+      h("p.muted", t("admin.upd.more")),
+      r.problem ? h("div.note.warn", icon("warn"), h("div.sp", r.problem)) : null,
+      card(t("admin.upd.box"), h("dl.kv",
+        h("dt", t("admin.upd.running")), h("dd", r.current ? t("admin.upd.name", { v: r.current }) : t("admin.svc.unknown")),
+        h("dt", t("admin.upd.kept")), h("dd", r.previous ? t("admin.upd.name", { v: r.previous }) : t("admin.upd.keptNone"))),
+        r.previous ? h("div.acts", btn(t("admin.upd.back", { v: r.previous }), "back", back, ".danger")) : null),
+      card(t("admin.upd.found"), list.length ? h("div.rows", list.map(row))
+        : h("div", h("p.muted", t("admin.upd.none")), holds("admin.console") ? h("div.acts", btn(t("admin.storage"), "box", () => go("storage"))) : null)),
+    ];
+  },
+
   async activity() {
     const log = ((await get("/audit")).entries || []).slice().reverse();
     return [head(t("admin.activity")), h("p.muted", t("admin.activity.more")), log.length ? activityRows(log) : empty("clock", t("admin.noActivity"))];
@@ -741,7 +787,7 @@ function measured(c) {
 const ACTIONS = ["approve_name", "remove_name", "set_address_reservation", "remove_address_reservation", "set_uplink_sharing", "configure_ap",
   "start_backup", "review_backup", "restore_backup", "install_addon", "update_addon", "roll_back_addon", "remove_addon", "set_addon_running",
   "install_pack", "remove_pack", "roll_back_pack", "restart_service", "mount_removable", "eject_removable",
-  "power_box", "set_clock"];
+  "power_box", "set_clock", "apply_update", "roll_back_update"];
 
 function activityRows(entries) {
   const you = ctx.session.profile_id;

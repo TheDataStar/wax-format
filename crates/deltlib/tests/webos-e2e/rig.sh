@@ -122,6 +122,19 @@ esac
 SH
 printf '#!/bin/sh\necho "$2" >> "$(dirname "$0")/clock-set"\n' > "$DIR/sh/fake-date"
 chmod 755 "$DIR/sh/fake-timedatectl" "$DIR/sh/fake-date"
+# DeltOS's programs as install.sh lays them out (releases/<v>/bin, bin a link),
+# and two signed updates on the USB stick with a throwaway update key: one
+# newer, one older. A real box has no update key yet and refuses every update.
+mkdir -p "$DIR/sh/root/usr/lib/deltos/releases/0.1.0/bin" "$DIR/upd/bin"
+ln -sfn releases/0.1.0/bin "$DIR/sh/root/usr/lib/deltos/bin"
+for p in deltd deltos-capability deltos-net-render deltos-net-provision deltos-identityd deltos-identity-provision deltos-tls-provision deltos-backup deltos-shelld deltos-pack-check; do
+  printf '#!/bin/sh\necho %s\n' "$p" > "$DIR/upd/bin/$p"
+done
+rm -f "$DIR/upd/update.key" "$DIR/upd/update.pub"
+"$BIN/deltos-make-update" --new-key "$DIR/upd/update.key" "$DIR/upd/update.pub"
+printf 'Search finds words with accents.\nThe Library opens faster.\n' > "$DIR/upd/notes.txt"
+"$BIN/deltos-make-update" --bin-dir "$DIR/upd/bin" --version 0.2.0 --notes-file "$DIR/upd/notes.txt" --key "$DIR/upd/update.key" -o "$DIR/sh/drives/usb-stick/deltos-0.2.0.deltos-update" >/dev/null
+"$BIN/deltos-make-update" --bin-dir "$DIR/upd/bin" --version 0.0.9 --key "$DIR/upd/update.key" -o "$DIR/sh/drives/usb-stick/deltos-0.0.9.deltos-update" >/dev/null
 # deltd serves the packs from where the key holder keeps them, as on a box
 mkdir -p "$DIR/sh/root/var/lib/deltos/packs" && cp "$DIR/packs/"*.wax "$DIR/sh/root/var/lib/deltos/packs/"
 chown -R nobody "$DIR/sh"
@@ -130,7 +143,7 @@ setpriv --reuid=nobody --regid=nogroup --clear-groups "$BIN/deltos-shelld" --soc
   --drives "$DIR/sh/drives" --pack-source incoming="$DIR/sh/incoming" --pack-check "$BIN/deltos-pack-check" \
   --systemctl "$DIR/sh/fake-systemctl" --journalctl "$DIR/sh/fake-journalctl" \
   --lsblk "$DIR/sh/fake-lsblk" --mount "$DIR/sh/fake-mount" --umount "$DIR/sh/fake-umount" \
-  --timedatectl "$DIR/sh/fake-timedatectl" --date "$DIR/sh/fake-date" \
+  --timedatectl "$DIR/sh/fake-timedatectl" --date "$DIR/sh/fake-date" --update-key "$DIR/upd/update.pub" \
   >"$DIR/shelld.log" 2>&1 & echo $! > "$DIR/shelld.pid"
 for _ in $(seq 50); do [ -S "$DIR/sh/shelld.sock" ] && break; sleep 0.1; done
 

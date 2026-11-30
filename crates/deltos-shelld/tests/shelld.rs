@@ -99,6 +99,10 @@ impl deltos_shelld::power::Host for FakeHost {
         self.calls.lock().unwrap().push(format!("power {what:?}"));
         Ok(())
     }
+    fn restart_no_block(&self, units: &[&str]) -> Result<(), String> {
+        self.calls.lock().unwrap().push(format!("restart {}", units.join(" ")));
+        Ok(())
+    }
 }
 
 #[derive(Default)]
@@ -307,6 +311,9 @@ fn start_with(deltd_uids: Vec<u32>, trust: Option<bool>) -> Box_ {
         units: Arc::clone(&units) as Arc<dyn deltos_shelld::services::Units>,
         mounter: Arc::clone(&mounter) as Arc<dyn deltos_shelld::storage::Mounter>,
         host: Arc::clone(&host) as Arc<dyn deltos_shelld::power::Host>,
+        updates: deltos_shelld::updates::Layout::under(root),
+        update_trust: deltos_shelld::updates::Trust::from_base64(&key.pk.to_base64()).unwrap(),
+        update_folders: vec![("incoming".into(), root.join("incoming"))],
         vitals_root: root.join("no-proc"),
     };
     let shell = Shell::new(cfg, Box::new(deltos_backup::restore::NoServices));
@@ -722,4 +729,95 @@ fn the_clock_is_set_from_the_admins_device_and_power_asks_again_and_waits_for_jo
     assert_eq!(b.host.calls.lock().unwrap().last().unwrap(), "power Restart");
     let log = b.log();
     assert!(log.contains("power_box what=restart") && log.contains("busy"), "{log}");
+}
+
+/// An update bundle: release.json and the programs (each a one-line script).
+fn update_tar(version: &str, programs: &[&str], extra: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut b = tar::Builder::new(Vec::new());
+    let mut add = |name: &str, data: &[u8]| {
+        let mut h = tar::Header::new_gnu();
+        h.set_size(data.len() as u64);
+        h.set_mode(0o4755); // set-user-id asked for, never given
+        // the raw name, so a hostile one ("..") goes in as written
+        let raw = &mut h.as_gnu_mut().unwrap().name;
+        raw[..name.len()].copy_from_slice(name.as_bytes());
+        h.set_cksum();
+        b.append(&h, data).unwrap();
+    };
+    add("release.json", format!(r#"{{"schema":1,"version":"{version}","notes":"Faster search."}}"#).as_bytes());
+    for p in programs {
+        add(&format!("bin/{p}"), format!("#!/bin/sh\necho {p} {version}\n").as_bytes());
+    }
+    for (n, d) in extra {
+        add(n, d);
+    }
+    b.into_inner().unwrap()
+}
+
+#[test]
+fn a_signed_update_of_every_program_is_applied_beside_the_running_one_and_rolled_back() {
+    use deltos_shelld::updates::PROGRAMS;
+    use std::os::unix::fs::PermissionsExt;
+    let b = start();
+    let lib = b.root().join("usr/lib/deltos");
+    let current = || std::fs::read_link(lib.join("bin")).unwrap().to_string_lossy().into_owned();
+    let list = || b.shelld.call(&json!({ "call": "list", "listing": "updates", "session": b.admin, "over_https": true })).unwrap();
+    // installed before updates: said, not guessed
+    assert!(list()["problem"].as_str().unwrap().contains("install it again"), "{}", list());
+    std::fs::create_dir_all(lib.join("releases/0.1.0/bin")).unwrap();
+    std::os::unix::fs::symlink("releases/0.1.0/bin", lib.join("bin")).unwrap();
+    b.write_signed("deltos-0.2.0.deltos-update", &update_tar("0.2.0", PROGRAMS, &[]));
+    b.write_signed("deltos-0.0.9.deltos-update", &update_tar("0.0.9", PROGRAMS, &[]));
+    b.write_signed("short-0.3.0.deltos-update", &update_tar("0.3.0", &PROGRAMS[1..], &[]));
+    b.write_signed("extra-0.3.1.deltos-update", &update_tar("0.3.1", PROGRAMS, &[("bin/../../../etc/cron.d/x", b"x")]));
+    std::fs::write(b.sources().join("unsigned-0.4.0.deltos-update"), update_tar("0.4.0", PROGRAMS, &[])).unwrap();
+    let l = list();
+    assert_eq!((l["current"].as_str(), l["previous"].as_str()), (Some("0.1.0"), None), "{l}");
+    let u = |src: &str| l["updates"].as_array().unwrap().iter().find(|u| u["source"] == format!("incoming/{src}")).unwrap().clone();
+    let good = u("deltos-0.2.0.deltos-update");
+    assert_eq!((good["signed"].as_bool(), good["newer"].as_bool(), good["version"].as_str(), good["notes"].as_str()), (Some(true), Some(true), Some("0.2.0"), Some("Faster search.")), "{good}");
+    assert_eq!(u("deltos-0.0.9.deltos-update")["newer"], false);
+    let unsigned = u("unsigned-0.4.0.deltos-update");
+    assert_eq!((unsigned["signed"].as_bool(), unsigned["version"].is_null()), (Some(false), true), "nothing read from an unsigned file: {unsigned}");
+
+    let apply = |src: &str| {
+        let r = b.act_confirmed(&b.admin, &b.admin_pw, "apply_update", json!({ "source": format!("incoming/{src}") })).unwrap();
+        b.wait(&b.admin, &r)
+    };
+    assert_eq!(code(b.act(&b.admin, "apply_update", json!({ "source": "incoming/deltos-0.2.0.deltos-update" }))), "confirmation_required");
+    for (src, says) in [
+        ("unsigned-0.4.0.deltos-update", "signature"),
+        ("deltos-0.0.9.deltos-update", "not newer"),
+        ("short-0.3.0.deltos-update", "leaves out deltd"),
+        ("extra-0.3.1.deltos-update", "outside itself"),
+    ] {
+        let j = apply(src);
+        assert!(j["state"] != "done" && j["error"].to_string().contains(says), "{src}: {j}");
+        assert_eq!(current(), "releases/0.1.0/bin", "{src} changed nothing");
+    }
+    assert!(!lib.join("releases/0.3.0").exists() && !lib.join("releases/.staging").exists());
+    assert!(b.host.calls.lock().unwrap().iter().all(|c| !c.starts_with("restart")));
+
+    let j = apply("deltos-0.2.0.deltos-update");
+    assert_eq!(j["state"], "done", "{j}");
+    assert_eq!((j["result"]["version"].as_str(), j["result"]["previous"].as_str()), (Some("0.2.0"), Some("0.1.0")));
+    assert_eq!(current(), "releases/0.2.0/bin");
+    let deltd = lib.join("bin/deltd");
+    assert_eq!(std::fs::metadata(&deltd).unwrap().permissions().mode() & 0o7777, 0o755, "never set-user-id");
+    for d in ["releases/0.2.0", "releases/0.2.0/bin"] {
+        assert_eq!(std::fs::metadata(lib.join(d)).unwrap().permissions().mode() & 0o7777, 0o755, "{d} open to every service's user");
+    }
+    assert!(std::fs::read_to_string(&deltd).unwrap().contains("deltd 0.2.0"));
+    let l = list();
+    assert_eq!((l["current"].as_str(), l["previous"].as_str()), (Some("0.2.0"), Some("0.1.0")), "{l}");
+    // the services restart onto it a moment after the answer
+    std::thread::sleep(Duration::from_millis(deltos_shelld::updates::RESTART_AFTER_SECONDS * 1000 + 500));
+    assert!(b.host.calls.lock().unwrap().contains(&"restart deltos-identityd.service deltos-deltd.service deltos-shelld.service".to_string()));
+    // back, and forward again: two releases kept
+    let r = b.act_confirmed(&b.admin, &b.admin_pw, "roll_back_update", json!({})).unwrap();
+    assert_eq!((r["version"].as_str(), r["previous"].as_str()), (Some("0.1.0"), Some("0.2.0")), "{r}");
+    assert_eq!(current(), "releases/0.1.0/bin");
+    assert_eq!(code(b.act(&b.admin, "roll_back_update", json!({ "to": "0.0.1" }))), "invalid_request");
+    let log = b.log();
+    assert!(log.contains("apply_update source=incoming/deltos-0.2.0.deltos-update") && log.contains("roll_back_update"), "{log}");
 }
