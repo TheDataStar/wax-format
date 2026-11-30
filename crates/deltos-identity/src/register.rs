@@ -49,6 +49,7 @@ pub const BASE_PERMISSIONS: &[&str] = &[
     "profile.manage",
     "progress.view",
     "progress.view.self",
+    "service.restart",
     "system.update",
     "vault.access",
 ];

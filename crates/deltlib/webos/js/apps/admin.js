@@ -24,6 +24,7 @@ const SECTIONS = [
   { id: "people", icon: "people", needs: "admin.console", group: "box" },
   { id: "roles", icon: "key", needs: "admin.console", group: "box" },
   { id: "network", icon: "wifi", needs: "network.configure", group: "box" },
+  { id: "services", icon: "sliders", needs: "admin.console", group: "box" },
   { id: "backups", icon: "shield", needs: "backup.manage", group: "care" },
   { id: "activity", icon: "clock", needs: "admin.console", group: "care" },
   { id: "about", icon: "info", needs: null, group: "end" },
@@ -65,9 +66,15 @@ async function change(method, path, body = {}, { working } = {}) {
 }
 
 async function follow(id) {
+  // a restart of the box's own server drops the connection for a moment
+  const until = Date.now() + 90000;
   for (let wait = 300; ; wait = Math.min(wait * 1.5, 2000)) {
     await new Promise((res) => setTimeout(res, wait));
-    const j = await get(`/jobs/${enc(id)}`);
+    let j;
+    try { j = await get(`/jobs/${enc(id)}`); } catch (e) {
+      if ((e.code === "offline" || e.status >= 502) && Date.now() < until) continue;
+      throw e;
+    }
     if (j.finished_at || j.state === "done" || String(j.state).startsWith("failed")) {
       if (j.state !== "done") throw Object.assign(new Error(j.error?.detail || j.state), { code: j.error?.code || j.state, title: j.error?.detail || t("admin.jobFailed") });
       return j.result ?? {};
@@ -383,6 +390,56 @@ const PAGES = {
       head(t("admin.roles"), btn(t("admin.roles.new"), "plus", () => edit(null), ".primary")),
       h("p.muted", t("admin.roles.more")),
       card(null, h("div.rows", roles.map(row))),
+    ];
+  },
+
+  // what systemd says about every DeltOS service, in contract §7.1's words
+  async services({ redraw }) {
+    const r = await get("/services");
+    const v = r.box || {};
+    const DOT = { healthy: "ok", starting: "warn", restarting: "warn", unhealthy: "err", failed: "err", stopped: "off" };
+    const pct = (a, b) => Math.round((100 * a) / b);
+    const used = v.memory_total_bytes && v.memory_available_bytes != null ? v.memory_total_bytes - v.memory_available_bytes : null;
+    const stats = h("div.stats",
+      stat(t("admin.svc.working"), r.services.every((s) => s.health === "healthy") ? t("admin.working.yes") : t("admin.working.some"),
+        r.services.every((s) => s.health === "healthy") ? "ok" : "warn"),
+      stat(t("admin.svc.load"), v.load ? t("admin.svc.loadPct", { n: Math.min(999, pct(v.load[0], v.cpus || 1)) }) : t("admin.svc.unknown")),
+      stat(t("admin.svc.memory"), used != null ? t("admin.svc.memoryOf", { used: bytesText(used), total: bytesText(v.memory_total_bytes) }) : t("admin.svc.unknown")),
+      stat(t("admin.svc.temperature"), v.temperature_c != null ? t("admin.svc.degrees", { n: Math.round(v.temperature_c) }) : t("admin.svc.noSensor"),
+        v.throttled ? "warn" : null),
+      v.throttled != null ? stat(t("admin.svc.throttled"), v.throttled ? t("admin.svc.throttled.yes") : t("admin.svc.throttled.no"), v.throttled ? "warn" : "ok") : null);
+    const canRestart = holds("service.restart");
+    const row = (s) => {
+      const log = h("pre.svclog", { hidden: true });
+      return h("div.svc",
+        h("div.row.item",
+          h("div.open", h("span.lico", icon("sliders")),
+            h("div.tx", h("b", s.title),
+              h("small", [
+                h("span.dot." + (DOT[s.health] || "off")), " ", t("admin.svc.health." + s.health),
+                s.memory_bytes != null ? " · " + t(s.floor_bytes ? "admin.svc.memWithFloor" : "admin.svc.mem", { used: bytesText(s.memory_bytes), floor: s.floor_bytes ? bytesText(s.floor_bytes) : "" }) : "",
+                s.restarts ? " · " + t("admin.svc.restarts", { n: s.restarts }) : "",
+                s.since_unix ? " · " + t("admin.svc.since", { when: when(s.since_unix) }) : "",
+              ]))),
+          h("div.acts",
+            btn(t("admin.svc.log"), "list", async (e) => {
+              if (!log.hidden) { log.hidden = true; return; }
+              try { const l = await get(`/services/${enc(s.name)}/log`); log.textContent = (l.lines || []).join("\n") || t("admin.svc.noLog"); log.hidden = false; } catch (err) { failed(err); }
+            }),
+            canRestart ? btn(t("admin.svc.restart"), "reload", async () => {
+              if (!(await ask({ title: t("admin.svc.restart.ask", { name: s.title }), more: t(s.name === "home" ? "admin.svc.restart.home" : "admin.svc.restart.more"), ok: t("admin.svc.restart") }))) return;
+              try {
+                const res = await change("POST", `/services/${enc(s.name)}/restart`, {}, { working: t("admin.svc.restarting", { name: s.title }) });
+                if (res) { toast(t("admin.svc.restarted", { name: s.title })); redraw(); }
+              } catch (err) { failed(err); }
+            }) : null)),
+        log);
+    };
+    return [
+      head(t("admin.services")),
+      h("p.muted", t("admin.svc.more")),
+      stats,
+      card(null, h("div.rows", r.services.map(row))),
     ];
   },
 

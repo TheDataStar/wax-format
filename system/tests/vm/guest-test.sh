@@ -227,6 +227,22 @@ r=$(SA "{\"call\":\"list\",\"listing\":\"addon_sources\",\"session\":\"$ADMIN_CO
 check "shelld lists the add-on bundle on the drive" bash -c "echo '$r' | grep -q 'drive-usb1/notes-0.1.0.deltos-addon'"
 j=$(JOB "$(ACT install_addon '{"source":"drive-usb1/notes-0.1.0.deltos-addon","id":"notes","version":"0.1.0"}' "$ADMIN_COOKIE" true)"); echo "# $j" >> "$OUT"
 check "an add-on is refused while the box has no add-on key (failed_signature)" bash -c "echo '$j' | grep -q failed_signature && [ ! -e /usr/lib/deltos/apps/notes ]"
+# Health and services (docs/shelld.md, stage 11): what the real systemd says
+r=$(SA "{\"call\":\"list\",\"listing\":\"services\",\"session\":\"$ADMIN_COOKIE\",\"over_https\":true}"); echo "# $r" >> "$OUT"
+check "shelld lists the four base services, every one healthy with its memory" python3 -c "
+import json,sys; s=json.loads(sys.argv[1])['ok']['services']
+assert sorted(x['name'] for x in s)==['dns-dhcp','home','hotspot','identity'], s
+assert all(x['health']=='healthy' and (x['memory_bytes'] or 0)>0 for x in s), s" "$r"
+check "shelld reads the box's load and memory" python3 -c "
+import json,sys; b=json.loads(sys.argv[1])['ok']['box']; assert b['load'] and b['memory_total_bytes']>0, b" "$r"
+r=$(SA "{\"call\":\"list\",\"listing\":\"service_log\",\"name\":\"home\",\"session\":\"$ADMIN_COOKIE\",\"over_https\":true}")
+check "shelld gives deltd's recent log lines" python3 -c "import json,sys; assert json.loads(sys.argv[1])['ok']['lines'], sys.argv[1]" "$r"
+t0=$(date +%s)
+j=$(JOB "$(ACT restart_service '{"name":"dns-dhcp"}' "$ADMIN_COOKIE" true)"); echo "# $j" >> "$OUT"
+check "the admin restarts DNS and DHCP by name through shelld (a job)" bash -c "echo '$j' | grep -q '\"state\":\"done\"' && [ \"\$(systemctl show -p ActiveEnterTimestamp --timestamp=unix --value deltos-dnsmasq.service | tr -d @)\" -ge $t0 ]"
+if until_t 20 bash -c "[ \"\$($P dig +short +time=2 +tries=1 @10.42.0.1 printer.deltos.lan | head -1)\" = 10.42.0.20 ]"; then ok "after the restart the phone still resolves the approved name"; else bad "after the restart the phone still resolves the approved name"; fi
+r=$(ACT restart_service '{"name":"ssh"}' "$ADMIN_COOKIE" true); j=$(JOB "$r")
+check "shelld restarts only a service a DeltOS manifest names" bash -c "echo '$j' | grep -q '\"state\":\"failed\"'"
 # Packs through shelld (docs/shelld.md section 7). A throwaway test key and
 # two signed editions of a small pack, made here; a real box trusts only the
 # project's key, which nobody has made yet.

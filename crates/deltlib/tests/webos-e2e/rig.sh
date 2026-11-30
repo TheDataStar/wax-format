@@ -75,10 +75,32 @@ cp "$DIR/packs/"*.wax "$DIR/sh/incoming/" 2>/dev/null || true
 echo "not a pack" > "$DIR/sh/incoming/notes.wax"  # a file named like a pack that is not one
 # a "USB stick": shelld lists only real mount points as drives
 mount -t tmpfs -o size=64m tmpfs "$DIR/sh/drives/usb-stick"
+# the base services' manifests, and a stand-in for systemd: this container
+# runs none, so "systemctl" answers from a file (the VM recipe checks the real one)
+mkdir -p "$DIR/sh/root/usr/lib/deltos/apps"
+cp "$ROOT/system/apps/"*.toml "$DIR/sh/root/usr/lib/deltos/apps/"
+cat > "$DIR/sh/fake-systemctl" <<'SH'
+#!/bin/sh
+# show -p ... -- UNIT | restart -- UNIT
+state="$(dirname "$0")/restarted"
+for u; do unit=$u; done
+case "$1" in
+  restart) echo "$unit" >> "$state"; exit 0 ;;
+  show)
+    n=$(grep -cx "$unit" "$state" 2>/dev/null || true); n=${n:-0}
+    if [ "$unit" = deltos-hostapd.service ] && [ "$n" = 0 ]; then a=failed; s=failed; else a=active; s=running; fi
+    printf 'LoadState=loaded\nActiveState=%s\nSubState=%s\nNRestarts=%s\nMemoryCurrent=%s\nActiveEnterTimestamp=@%s\n' "$a" "$s" "$n" 15728640 "$(date +%s)"
+    exit 0 ;;
+esac
+exit 1
+SH
+printf '#!/bin/sh\nfor u; do unit=$u; done\necho "2026-11-30T09:00:00+0000 box $unit[1]: started"\necho "2026-11-30T09:00:01+0000 box $unit[1]: ready"\n' > "$DIR/sh/fake-journalctl"
+chmod 755 "$DIR/sh/fake-systemctl" "$DIR/sh/fake-journalctl"
 chown -R nobody "$DIR/sh"
 setpriv --reuid=nobody --regid=nogroup --clear-groups "$BIN/deltos-shelld" --socket "$DIR/sh/shelld.sock" --identityd "$DIR/identityd.sock" --action-log "$DIR/sh/actions.log" \
   --deltd-uid 0 --net-registry "$DIR/sh/net/registry.sqlite" --net-settings "$DIR/sh/net/run" --root "$DIR/sh/root" \
   --drives "$DIR/sh/drives" --pack-source incoming="$DIR/sh/incoming" --pack-check "$BIN/deltos-pack-check" \
+  --systemctl "$DIR/sh/fake-systemctl" --journalctl "$DIR/sh/fake-journalctl" \
   >"$DIR/shelld.log" 2>&1 & echo $! > "$DIR/shelld.pid"
 for _ in $(seq 50); do [ -S "$DIR/sh/shelld.sock" ] && break; sleep 0.1; done
 

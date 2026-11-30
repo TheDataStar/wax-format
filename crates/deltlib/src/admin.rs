@@ -65,6 +65,8 @@ enum Route {
     Act(&'static str, Vec<(&'static str, Value)>),
     /// A listing, and the permission `deltd` checks first.
     List(&'static str, &'static str),
+    /// A listing about one named thing (`name`).
+    ListNamed(&'static str, &'static str, String),
     Job(String),
 }
 
@@ -121,6 +123,13 @@ fn route(method: &Method, segs: &[&str]) -> Option<Result<Route, &'static str>> 
         (["apps", _, "update" | "rollback"], _) => return Some(Err("POST")),
         (["apps", id, "running"], "PUT") => Act("set_addon_running", vec![("id", s(id))]),
         (["apps", _, "running"], _) => return Some(Err("PUT")),
+        // health and services (docs/base-addons-admin.md §8)
+        (["services"], "GET") => List("services", "admin.console"),
+        (["services"], _) => return Some(Err("GET")),
+        (["services", name, "log"], "GET") => ListNamed("service_log", "admin.console", s(name).as_str().unwrap_or("").to_string()),
+        (["services", _, "log"], _) => return Some(Err("GET")),
+        (["services", name, "restart"], "POST") => Act("restart_service", vec![("name", s(name))]),
+        (["services", _, "restart"], _) => return Some(Err("POST")),
         // the action log, and jobs
         (["audit"], "GET") => List("action_log", "admin.console"),
         (["audit"], _) => return Some(Err("GET")),
@@ -252,6 +261,13 @@ impl Api {
                     return Err(denied());
                 }
                 let v = ask(json!({ "call": "list", "listing": listing, "session": token, "over_https": true })).await?;
+                Ok(private_json(StatusCode::OK, &v, conn, vec![]))
+            }
+            Route::ListNamed(listing, permission, name) => {
+                if !holds(&session, permission) {
+                    return Err(denied());
+                }
+                let v = ask(json!({ "call": "list", "listing": listing, "name": name, "session": token, "over_https": true })).await?;
                 Ok(private_json(StatusCode::OK, &v, conn, vec![]))
             }
             Route::Job(id) => {
