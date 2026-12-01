@@ -261,6 +261,10 @@ fn pack_summary(p: &Pack) -> Value {
         "name": p.name(),
         "version": p.manifest.get("version"),
         "category": p.manifest.get("category"),
+        // contract §11: shown in About's licences, with the pack's source
+        "license": p.manifest.get("license"),
+        "attribution": p.manifest.get("attribution"),
+        "source_url": p.manifest.get("source_url"),
         "languages": p.languages(),
         "guest_accessible": p.guest_accessible(),
         "guest_by_author": p.guest_by_author(),
@@ -302,6 +306,9 @@ impl Api {
         };
         if rest == "openapi.json" {
             return self.ok(json_bytes(OPENAPI.as_bytes().to_vec()), None, headers, false);
+        }
+        if rest == "notices" {
+            return crate::notices::serve(method, headers);
         }
         if rest == "certificate" || rest == "certificate/ca.crt" {
             return self.certificate(method, rest == "certificate/ca.crt");

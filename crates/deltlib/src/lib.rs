@@ -38,6 +38,7 @@ pub mod hostname;
 pub mod identity;
 pub mod library;
 pub mod me;
+pub mod notices;
 pub mod packzone;
 pub mod personal;
 pub mod progress;

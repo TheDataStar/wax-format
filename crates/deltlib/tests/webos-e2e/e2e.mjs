@@ -389,6 +389,22 @@ await step("teacher", async () => {
   await page.waitForTimeout(300);
   await shot(page, "12-teacher-about-secure.png");
   check("About shows the box certificate's fingerprint", /[0-9A-F]{2}(:[0-9A-F]{2}){31}/.test(await page.textContent(".win.front")));
+  // stage 25: where the reading comes from, and the software's licences
+  const credits = await page.textContent(".win.front .credits");
+  check("About credits each pack with its licence and attribution", credits.includes("Licence: CC0-1.0") && credits.includes("Credit: DeltOS test pages"), credits.slice(0, 300));
+  await page.locator(".win.front button", { hasText: "Show the licences" }).click();
+  await page.waitForSelector(".win.front .notices input[type=search]");
+  const partsText = await page.textContent(".win.front .notices");
+  const parts = Number((/(\d+) open-source parts/.exec(partsText) || [])[1] || 0);
+  check("About lists DeltOS's licence and the open-source parts built into the box", partsText.includes("DeltOS") && parts > 100, `${parts}`);
+  await page.fill(".win.front .notices input[type=search]", "zstd");
+  await page.waitForFunction(() => [...document.querySelectorAll(".win.front .notices .rows details")].every((d) => d.textContent.includes("zstd")));
+  const z = page.locator(".win.front .notices .rows details").first();
+  await z.locator("summary").click();
+  await page.waitForSelector(".win.front .notices .rows details[open] pre.licence");
+  const zText = await z.textContent();
+  check("a part's own licence file is shown word for word when opened", /zstd/.test(zText) && /Copyright|Permission|BSD|MIT/.test(zText), zText.slice(0, 200));
+  await shot(page, "41-about-licences.png");
 
   // ---------- stage 3: Classroom ----------
   const W = ".win.front";

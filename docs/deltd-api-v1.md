@@ -158,13 +158,14 @@ These are `identityd`'s: `deltd` forwards them to `identityd` over its local soc
 | Endpoint | Does | Needs |
 |---|---|---|
 | `GET /certificate` | The box CA's SHA-256 fingerprint, the download path, and whether HTTPS is running | None |
+| `GET /notices` | The licences of the software in DeltOS (WebOS stage 25, added 2026-11-30): DeltOS's own, and each outside crate built into a box program with its version, licence and the licence and notice files it carries. Built into `deltd` from Cargo.lock by `system/make-notices.py`; the same for everyone, gzipped, revalidated by ETag | None |
 | `GET /certificate/ca.crt` | The box CA's public certificate (DER, `application/x-x509-ca-cert`) to install on a device | None |
 
 ### 6.2 Library
 
 | Endpoint | Does | Needs |
 |---|---|---|
-| `GET /packs` | Installed packs the person may see, filterable by language, category, outdated | Signed in |
+| `GET /packs` | Installed packs the person may see, filterable by language, category, outdated; each with its manifest's `license`, `attribution` and `source_url` (contract §11, added 2026-11-30 for About's credits) | Signed in |
 | `GET /packs/{uuid}` | Manifest, edition, size, live page count, search status and tokenizer, and this person's **pack hostname on this browser** | Signed in |
 | `GET /packs/{uuid}/pages?prefix=` | Page list in path order, for browsing and A to Z indexes | Signed in |
 | `GET /packs/{uuid}/random` | A random article (uses the article list once the format adds it, ask F6) | Signed in |
