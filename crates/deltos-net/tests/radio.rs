@@ -230,8 +230,8 @@ fn a_version_1_registry_is_upgraded_and_a_newer_one_refused() {
     reg.set_radio(&radio("Library", "correct horse")).unwrap();
     drop(reg);
     assert_eq!(Registry::open(&p).unwrap().radio().unwrap().unwrap().ssid, "Library");
-    rusqlite_conn(&p).execute_batch("PRAGMA user_version = 3;").unwrap();
-    assert!(matches!(Registry::open(&p), Err(NetError::NewerSchema(3))));
+    rusqlite_conn(&p).execute_batch("PRAGMA user_version = 4;").unwrap();
+    assert!(matches!(Registry::open(&p), Err(NetError::NewerSchema(4))));
 }
 
 fn rusqlite_conn(p: &std::path::Path) -> rusqlite::Connection {

@@ -1165,11 +1165,27 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "deltos": { "type": "object" },
-                    "packages": { "type": "array", "items": { "type": "object" } },
-                    "texts": { "type": "array", "items": { "type": "string" } }
+                    "deltos": {
+                      "type": "object"
+                    },
+                    "packages": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
+                    "texts": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
                   },
-                  "required": ["deltos", "packages", "texts"]
+                  "required": [
+                    "deltos",
+                    "packages",
+                    "texts"
+                  ]
                 }
               }
             }
@@ -2991,6 +3007,218 @@
       "put": {
         "summary": "Share the box's internet with Wi-Fi devices (set_uplink_sharing)",
         "x-permission": "network.configure · Secure · re-confirm (confirm_password)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "The shelld action's own arguments (docs/shelld.md §3); confirm_password"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/network/wifi": {
+      "get": {
+        "summary": "The box's Wi-Fi radios and what each does (hotspot, uplink, free), the network joined for the box's internet and how it is doing; never its password (docs/shelld.md §3.7)",
+        "x-permission": "network.configure · Secure",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "The shelld action's own arguments (docs/shelld.md §3); confirm_password"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/network/wifi/{radio}/scan": {
+      "get": {
+        "summary": "The networks a free radio hears, strongest first, each with how it is secured or why the box cannot join it (wifi_scan)",
+        "x-permission": "network.configure · Secure",
+        "parameters": [
+          {
+            "name": "radio",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The Wi-Fi interface to scan with (never the hotspot's)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "The shelld action's own arguments (docs/shelld.md §3); confirm_password"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/network/join": {
+      "post": {
+        "summary": "Join a Wi-Fi network for the box's internet on a radio that is not the hotspot's: {interface, ssid, security: open|wpa2|wpa3, passphrase} (join_network)",
+        "x-permission": "network.configure · Secure · re-confirm (confirm_password)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "The shelld action's own arguments (docs/shelld.md §3); confirm_password"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Leave the joined network and forget its password (leave_network)",
+        "x-permission": "network.configure · Secure",
         "parameters": [],
         "responses": {
           "200": {

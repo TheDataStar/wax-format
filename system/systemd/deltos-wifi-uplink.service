@@ -1,0 +1,45 @@
+# The Wi-Fi network the box joined for its own internet (docs/box-network-plan.md
+# §3.3): wpa_supplicant on a radio that is not the hotspot's. Runs only when
+# the admin joined one (wpa_supplicant.conf exists only then). The address
+# comes from deltos-wifi-dhcp.service.
+[Unit]
+Description=DeltOS Wi-Fi uplink (wpa_supplicant)
+Documentation=https://github.com/TheDataStar/wax-format/blob/main/docs/box-network-plan.md
+ConditionPathExists=/run/deltos/network/wpa_supplicant.conf
+Requires=deltos-net-render.service
+After=deltos-net-render.service deltos-hotspot-address.service
+Wants=deltos-wifi-dhcp.service
+StartLimitIntervalSec=10min
+StartLimitBurst=10
+
+[Service]
+Type=simple
+EnvironmentFile=/run/deltos/network/uplink.env
+ExecStartPre=/usr/lib/deltos/libexec/deltos-wifi-uplink-prepare
+ExecStart=/usr/sbin/wpa_supplicant -i ${DELTOS_WIFI_UPLINK_INTERFACE} -D nl80211 -c /run/deltos/network/wpa_supplicant.conf
+Restart=on-failure
+RestartSec=2s
+RestartSteps=5
+RestartMaxDelaySec=60s
+# root, but holding only the network powers a radio needs
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
+NoNewPrivileges=yes
+PrivateTmp=yes
+DevicePolicy=closed
+DeviceAllow=/dev/rfkill rw
+ProtectSystem=strict
+ProtectHome=yes
+ReadOnlyPaths=/run/deltos/network
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK AF_PACKET
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service

@@ -1,0 +1,37 @@
+# The joined Wi-Fi network's address, router and resolvers (docs/box-network-plan.md
+# §3.3): udhcpc on the uplink radio, with deltos-uplink-dhcp-event applying
+# what it is given. Stops with deltos-wifi-uplink.service.
+[Unit]
+Description=DeltOS Wi-Fi uplink address (DHCP client)
+Documentation=https://github.com/TheDataStar/wax-format/blob/main/docs/box-network-plan.md
+ConditionPathExists=/run/deltos/network/wpa_supplicant.conf
+BindsTo=deltos-wifi-uplink.service
+After=deltos-wifi-uplink.service
+StartLimitIntervalSec=10min
+StartLimitBurst=10
+
+[Service]
+Type=simple
+EnvironmentFile=/run/deltos/network/uplink.env
+ExecStart=/usr/lib/deltos/libexec/deltos-uplink-dhcp
+# whatever the network gave is taken back with it
+ExecStopPost=/usr/lib/deltos/libexec/deltos-uplink-dhcp-event deconfig
+Restart=on-failure
+RestartSec=5s
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/run/deltos/network
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK AF_PACKET
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native

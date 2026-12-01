@@ -1,0 +1,30 @@
+# Every Wi-Fi radio on the box and each one's link, for deltos-shelld
+# (docs/shelld.md §3.7). shelld has no network of its own, so it starts this
+# and reads /run/deltos/wifi/radios and link-IF. Runs only when asked.
+[Unit]
+Description=DeltOS Wi-Fi radios survey
+Documentation=https://github.com/TheDataStar/wax-format/blob/main/docs/shelld.md
+After=systemd-tmpfiles-setup.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/deltos/libexec/deltos-wifi-survey
+TimeoutStartSec=30s
+CapabilityBoundingSet=CAP_NET_ADMIN
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/run/deltos/wifi
+ProtectHome=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native

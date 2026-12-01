@@ -310,6 +310,9 @@ pub struct Client {
     /// not hold up session checks on the others.
     conns: Vec<std::sync::Mutex<Conn>>,
     next: std::sync::atomic::AtomicUsize,
+    /// How long an answer may take (10 s; deltd gives shelld longer, since a
+    /// Wi-Fi scan on a slow board can take more).
+    timeout: std::time::Duration,
 }
 
 /// What a call can fail with on the client side.
@@ -334,7 +337,19 @@ impl Client {
             path: path.into(),
             conns: (0..n.max(1)).map(|_| std::sync::Mutex::new(None)).collect(),
             next: Default::default(),
+            timeout: std::time::Duration::from_secs(10),
         }
+    }
+
+    /// The same client, waiting up to `t` for each answer.
+    pub fn with_timeout(mut self, t: std::time::Duration) -> Self {
+        self.timeout = t;
+        self
+    }
+
+    /// The service's name for messages: the socket's name without `.sock`.
+    fn who(&self) -> String {
+        self.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "the service".into())
     }
 
     /// Calls that hash a password: slow (tens of milliseconds) and queued
@@ -368,19 +383,32 @@ impl Client {
             if g.is_none() {
                 let s = UnixStream::connect(&self.path)
                     .map_err(|e| CallError::Unavailable(format!("{}: {e}", self.path.display())))?;
-                s.set_read_timeout(Some(std::time::Duration::from_secs(10))).ok();
+                s.set_read_timeout(Some(self.timeout)).ok();
                 let w = s.try_clone().map_err(|e| CallError::Unavailable(e.to_string()))?;
                 *g = Some((BufReader::new(s), w));
             }
             let (r, w) = g.as_mut().unwrap();
             let mut answer = String::new();
-            let ok = w.write_all(line.as_bytes()).is_ok() && matches!(r.read_line(&mut answer), Ok(n) if n > 0);
-            if !ok {
-                *g = None;
-                if attempt == 0 {
-                    continue;
+            let read = if w.write_all(line.as_bytes()).is_ok() { Some(r.read_line(&mut answer)) } else { None };
+            match read {
+                Some(Ok(n)) if n > 0 => {}
+                // no answer in time: the request may still be carried out,
+                // so it is never sent again
+                Some(Err(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
+                    *g = None;
+                    return Err(CallError::Unavailable(format!(
+                        "{} did not answer within {} s",
+                        self.who(),
+                        self.timeout.as_secs()
+                    )));
                 }
-                return Err(CallError::Unavailable("identityd closed the connection".into()));
+                _ => {
+                    *g = None;
+                    if attempt == 0 {
+                        continue;
+                    }
+                    return Err(CallError::Unavailable(format!("{} closed the connection", self.who())));
+                }
             }
             let v: Value = serde_json::from_str(&answer).map_err(|e| CallError::Unavailable(e.to_string()))?;
             if let Some(ok) = v.get("ok") {

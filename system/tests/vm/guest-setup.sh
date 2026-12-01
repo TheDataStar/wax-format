@@ -14,10 +14,12 @@ if [ -d $S/modules ]; then
   depmod -a "$(uname -r)"
 fi
 
-# Two virtual Wi-Fi radios at every boot: wlan0 is the box's, wlan1 the phone's.
+# Four virtual Wi-Fi radios at every boot: wlan0 is the box's, wlan1 the
+# phone's, wlan2 a second radio for the box (a USB adapter) and wlan3 a
+# school's access point for the box to join (docs/box-network-plan.md §3.3).
 echo mac80211_hwsim > /etc/modules-load.d/deltos-vm-test.conf
-echo "options mac80211_hwsim radios=2" > /etc/modprobe.d/deltos-vm-test.conf
-modprobe mac80211_hwsim radios=2
+echo "options mac80211_hwsim radios=4" > /etc/modprobe.d/deltos-vm-test.conf
+modprobe mac80211_hwsim radios=4
 
 $S/system/install.sh --bin-dir $S/bin --version 0.1.0
 
@@ -110,7 +112,7 @@ Type=oneshot
 ExecStart=$S/system/tests/vm/guest-test.sh
 ExecStopPost=/bin/systemctl poweroff --no-block
 StandardOutput=journal+console
-TimeoutStartSec=30min
+TimeoutStartSec=45min
 [Install]
 WantedBy=multi-user.target
 UNIT

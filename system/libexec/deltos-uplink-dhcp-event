@@ -1,0 +1,52 @@
+#!/bin/sh
+# udhcpc's events for the joined Wi-Fi network (docs/box-network-plan.md §3.3).
+# Gives the radio its address and a default route (after any wired one), and
+# writes the network's resolvers where dnsmasq reads them (resolv-file) and
+# the state the Wi-Fi listing shows. The box's own resolv.conf is left alone.
+#
+# udhcpc sets: interface ip mask/subnet router dns (and more); $1 the event.
+set -eu
+: "${DELTOS_UPLINK_RESOLV:=/run/deltos/network/uplink-resolv.conf}"
+: "${DELTOS_UPLINK_STATE:=/run/deltos/network/uplink-state}"
+IFACE=${interface:-${DELTOS_WIFI_UPLINK_INTERFACE:-}}
+[ -n "$IFACE" ] || IFACE=$(cat "$(dirname "$DELTOS_UPLINK_STATE")/uplink-interface" 2>/dev/null || true)
+# after every wired route, so a cable stays the box's way out when both work
+METRIC=600
+
+write() { # write FILE TEXT: atomically, readable by dnsmasq
+    printf '%s' "$2" > "$1.tmp" && chmod 0644 "$1.tmp" && mv -f "$1.tmp" "$1"
+}
+
+case "${1:-}" in
+deconfig|leasefail|nak)
+    if [ -n "$IFACE" ] && [ -e "/sys/class/net/$IFACE" ]; then
+        ip -4 addr flush dev "$IFACE" scope global 2>/dev/null || true
+        ip -4 route del default dev "$IFACE" 2>/dev/null || true
+    fi
+    write "$DELTOS_UPLINK_RESOLV" "# no joined network address yet
+"
+    write "$DELTOS_UPLINK_STATE" "state=${1}
+"
+    ;;
+bound|renew)
+    prefix=${mask:-24}
+    ip -4 addr flush dev "$IFACE" scope global
+    ip -4 addr add "$ip/$prefix" dev "$IFACE"
+    r=""
+    for g in ${router:-}; do r=$g; break; done
+    if [ -n "$r" ]; then
+        ip -4 route replace default via "$r" dev "$IFACE" metric $METRIC
+    fi
+    text="# resolvers from the joined Wi-Fi network ($IFACE), for dnsmasq
+"
+    for d in ${dns:-}; do text="${text}nameserver $d
+"; done
+    write "$DELTOS_UPLINK_RESOLV" "$text"
+    write "$DELTOS_UPLINK_STATE" "state=bound
+address=$ip/$prefix
+router=$r
+dns=${dns:-}
+"
+    ;;
+esac
+exit 0

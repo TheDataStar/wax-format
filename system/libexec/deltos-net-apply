@@ -24,7 +24,7 @@ changed() {
     [ "$new" != "$old" ]
 }
 
-FILES="dnsmasq.conf hostapd.conf uplink.nft hotspot.env deltd.env"
+FILES="dnsmasq.conf hostapd.conf uplink.nft hotspot.env deltd.env wpa_supplicant.conf uplink.env"
 if [ "${1:-}" = --record ]; then
     for f in $FILES; do sum "$f" > "$S/$f"; done
     exit 0
@@ -48,6 +48,17 @@ if changed hostapd.conf || [ "$addr" = 1 ]; then
 fi
 if changed dnsmasq.conf || [ "$addr" = 1 ]; then
     systemctl try-restart deltos-dnsmasq.service
+fi
+# the joined Wi-Fi network (plan §3.3): both files are compared, always
+wifi=0
+if changed wpa_supplicant.conf; then wifi=1; fi
+if changed uplink.env; then wifi=1; fi
+if [ "$wifi" = 1 ]; then
+    if [ -e "$D/wpa_supplicant.conf" ]; then
+        systemctl restart deltos-wifi-uplink.service deltos-wifi-dhcp.service
+    else
+        systemctl stop deltos-wifi-dhcp.service deltos-wifi-uplink.service
+    fi
 fi
 if changed deltd.env; then
     systemctl try-restart deltos-deltd.service

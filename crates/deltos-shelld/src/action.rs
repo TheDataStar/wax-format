@@ -63,13 +63,14 @@ pub const BUILT: &[&str] = &[
     "roll_back_update",
     "save_support_file",
     "export_activity",
+    "join_network",
+    "leave_network",
 ];
 
 /// On privilege boundary §8, not built yet (`docs/shelld.md` §6 says why each waits).
 pub const NOT_BUILT: &[&str] = &[
     "convert_zim_from_drive",
     "stage_upload",
-    "join_network",
     "pair_box",
     "set_language",
     "set_home_screen",
@@ -113,6 +114,16 @@ struct Mac {
 #[serde(deny_unknown_fields)]
 struct On {
     on: bool,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Join {
+    interface: String,
+    ssid: String,
+    /// `open`, `wpa2` or `wpa3`, as the scan listing named it
+    security: String,
+    #[serde(default)]
+    passphrase: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -210,6 +221,21 @@ impl Action {
             "configure_ap" => {
                 let x: Ap = args(a)?;
                 Action::Net(N::ConfigureAp { ssid: x.ssid, passphrase: Secret::new(x.passphrase), country: x.country, channel: x.channel })
+            }
+            "join_network" => {
+                let x: Join = args(a)?;
+                let security = deltos_net::wifi::Security::parse(&x.security)
+                    .ok_or_else(|| format!("security: {:?} is not open, wpa2 or wpa3", x.security))?;
+                Action::Net(N::JoinNetwork {
+                    interface: x.interface,
+                    ssid: x.ssid,
+                    security,
+                    passphrase: x.passphrase.filter(|p| !p.is_empty()).map(Secret::new),
+                })
+            }
+            "leave_network" => {
+                args::<Empty>(a)?;
+                Action::Net(N::LeaveNetwork)
             }
             "start_backup" => {
                 let x: StartBackup = args(a)?;
@@ -354,6 +380,11 @@ impl Action {
             Action::Net(N::ConfigureAp { ssid, country, channel, .. }) => {
                 format!("configure_ap ssid={ssid:?} passphrase=[redacted] country={country} channel={channel}")
             }
+            Action::Net(N::JoinNetwork { interface, ssid, security, passphrase }) => format!(
+                "join_network interface={interface} ssid={ssid:?} security={} passphrase={}",
+                security.as_str(),
+                if passphrase.is_some() { "[redacted]" } else { "none" }
+            ),
             // nothing secret in the other network actions
             Action::Net(a) => format!("{} {}", a.name(), a.canonical_args().replace('\n', " ")),
             Action::Backup(a) => a.summary(),

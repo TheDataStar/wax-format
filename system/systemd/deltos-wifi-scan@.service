@@ -1,0 +1,33 @@
+# One Wi-Fi radio brought up and scanned for the networks it hears, for
+# deltos-shelld (docs/shelld.md §3.7): the instance is the interface, checked
+# by shelld and again by the script. Writes /run/deltos/wifi/scan-IF.
+# Never the hotspot's radio: shelld refuses that before it starts this.
+[Unit]
+Description=DeltOS Wi-Fi scan on %i
+Documentation=https://github.com/TheDataStar/wax-format/blob/main/docs/shelld.md
+After=systemd-tmpfiles-setup.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/deltos/libexec/deltos-wifi-survey %i
+TimeoutStartSec=60s
+CapabilityBoundingSet=CAP_NET_ADMIN
+NoNewPrivileges=yes
+PrivateTmp=yes
+DevicePolicy=closed
+DeviceAllow=/dev/rfkill rw
+ProtectSystem=strict
+ReadWritePaths=/run/deltos/wifi
+ProtectHome=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native

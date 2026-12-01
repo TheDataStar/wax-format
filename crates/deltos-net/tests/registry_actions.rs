@@ -262,3 +262,118 @@ fn leases_need_the_same_checks() {
     assert_eq!(list_leases(&plain, &id, &layout, 1).unwrap_err(), Refusal::SecureConnectionRequired);
     assert_eq!(list_leases(&admin(), &id, &layout, 1).unwrap()[0].device_name.as_deref(), Some("phone"));
 }
+
+// --- the Wi-Fi network the box joins for its internet (plan §3.3) --------------
+
+fn join(interface: &str, pass: &str) -> Action {
+    Action::JoinNetwork {
+        interface: interface.into(),
+        ssid: "School WiFi".into(),
+        security: deltos_net::wifi::Security::Wpa2,
+        passphrase: Some(deltos_net::Secret::new(pass)),
+    }
+}
+
+#[test]
+fn joining_a_network_asks_again_and_never_takes_the_hotspot_radio() {
+    let id = Id::new();
+    let (mut reg, _d, layout) = setup();
+    let with = |t: &'static str| Caller { session_ref: ADMIN, over_https: true, confirmation_ticket: Some(t) };
+    // asks again, bound to the exact password
+    assert_eq!(authorize(join("wlan1", "staff-only-1"), &admin(), &id).unwrap_err(), Refusal::ConfirmationRequired);
+    id.issue("t1", ADMIN, &join("wlan1", "another-pass"));
+    assert_eq!(authorize(join("wlan1", "staff-only-1"), &with("t1"), &id).unwrap_err(), Refusal::ConfirmationRequired);
+    // the hotspot's own radio is refused, with the reason
+    id.issue("t2", ADMIN, &join("wlan0", "staff-only-1"));
+    let a = authorize(join("wlan0", "staff-only-1"), &with("t2"), &id).unwrap();
+    let e = apply(&mut reg, a, &layout).unwrap_err();
+    assert!(e.to_string().contains("second Wi-Fi radio"), "{e}");
+    assert!(reg.wifi_uplink().unwrap().is_none());
+    // a bad password shape is refused before a ticket is spent
+    id.issue("t3", ADMIN, &join("wlan1", "short"));
+    assert!(matches!(authorize(join("wlan1", "short"), &with("t3"), &id), Err(Refusal::Invalid(_))));
+    assert_eq!(id.tickets.borrow().len(), 2);
+    // leaving asks nothing again: it only takes the box off the network
+    assert_eq!(Action::LeaveNetwork.needs_reconfirm(), false);
+    // and the password never prints
+    assert!(!format!("{:?}", join("wlan1", "staff-only-1")).contains("staff-only"));
+}
+
+#[test]
+fn a_joined_network_is_the_uplink_its_resolvers_answer_and_leaving_undoes_it() {
+    let id = Id::new();
+    let mut reg = Registry::in_memory().unwrap();
+    // no wired uplink: the box's only way out will be the joined network
+    let mut s = hotspot(false, false);
+    s.uplink_interface = None;
+    reg.set_settings(&s).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let layout = Layout::new(dir.path().join("net"));
+    deltos_net::write(&reg, &layout).unwrap();
+    assert!(!layout.wpa_supplicant().exists());
+    let r0 = render(&reg, &layout).unwrap();
+    assert!(r0.dnsmasq_conf.contains("no-resolv\n") && r0.dnsmasq_conf.contains("address=/#/\n"));
+    assert!(!r0.uplink_env.contains("DELTOS_WIFI_UPLINK_INTERFACE"));
+
+    let with = |t: &'static str| Caller { session_ref: ADMIN, over_https: true, confirmation_ticket: Some(t) };
+    id.issue("j", ADMIN, &join("wlan1", "staff-only-1"));
+    let reload = apply(&mut reg, authorize(join("wlan1", "staff-only-1"), &with("j"), &id).unwrap(), &layout).unwrap();
+    assert!(reload.restart_wifi_uplink && reload.restart_dnsmasq);
+    let conf = std::fs::read_to_string(layout.wpa_supplicant()).unwrap();
+    assert!(conf.contains("psk=\"staff-only-1\"") && conf.contains("key_mgmt=WPA-PSK"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(layout.wpa_supplicant()).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    let dns = std::fs::read_to_string(layout.dnsmasq_conf()).unwrap();
+    assert!(dns.contains(&format!("resolv-file={}", layout.uplink_resolv().display())));
+    assert!(!dns.contains("no-resolv") && !dns.contains("address=/#/"));
+    assert!(dns.contains("dhcp-range="), "the hotspot keeps its DHCP");
+    assert!(std::fs::read_to_string(layout.uplink_env()).unwrap().contains("DELTOS_WIFI_UPLINK_INTERFACE=wlan1\n"));
+    assert_eq!(reg.effective_uplink().unwrap().as_deref(), Some("wlan1"));
+    // joining the same network again with another password still changes
+    // uplink.env, the file the settings watcher sees (never wpa_supplicant.conf)
+    let env1 = std::fs::read_to_string(layout.uplink_env()).unwrap();
+    id.issue("j2", ADMIN, &join("wlan1", "staff-only-2"));
+    apply(&mut reg, authorize(join("wlan1", "staff-only-2"), &with("j2"), &id).unwrap(), &layout).unwrap();
+    let env2 = std::fs::read_to_string(layout.uplink_env()).unwrap();
+    assert!(env2.contains("DELTOS_WIFI_UPLINK_GENERATION=") && env1 != env2, "{env1}\n{env2}");
+    assert!(!env2.contains("staff-only"), "no password in uplink.env");
+
+    // sharing now goes out through the joined network
+    id.issue("s", ADMIN, &Action::SetUplinkSharing { on: true });
+    apply(&mut reg, authorize(Action::SetUplinkSharing { on: true }, &with("s"), &id).unwrap(), &layout).unwrap();
+    let nft = std::fs::read_to_string(layout.nftables()).unwrap();
+    assert!(nft.contains("oifname \"wlan1\" masquerade"), "{nft}");
+
+    // leaving forgets the password, stops the client, and turns sharing off
+    let reload = apply(&mut reg, authorize(Action::LeaveNetwork, &admin(), &id).unwrap(), &layout).unwrap();
+    assert!(reload.restart_wifi_uplink);
+    assert!(!layout.wpa_supplicant().exists());
+    assert!(reg.wifi_uplink().unwrap().is_none());
+    assert!(!reg.settings().unwrap().uplink_sharing);
+    assert!(std::fs::read_to_string(layout.nftables()).unwrap().contains("sharing off"));
+    assert!(std::fs::read_to_string(layout.dnsmasq_conf()).unwrap().contains("address=/#/"));
+    // leaving twice says there is nothing to leave
+    assert!(apply(&mut reg, authorize(Action::LeaveNetwork, &admin(), &id).unwrap(), &layout).is_err());
+}
+
+#[test]
+fn a_box_joined_to_another_network_has_no_hotspot_to_keep_beside() {
+    let id = Id::new();
+    let mut reg = Registry::in_memory().unwrap();
+    reg.set_settings(&Settings {
+        mode: Mode::Joined { interface: "eth0".into(), box_address: Ipv4Addr::new(192, 168, 1, 50) },
+        uplink_interface: None,
+        upstream_dns: vec![],
+        uplink_sharing: false,
+    })
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let layout = Layout::new(dir.path().join("net"));
+    id.issue("j", ADMIN, &join("wlan1", "staff-only-1"));
+    let with = Caller { session_ref: ADMIN, over_https: true, confirmation_ticket: Some("j") };
+    let e = apply(&mut reg, authorize(join("wlan1", "staff-only-1"), &with, &id).unwrap(), &layout).unwrap_err();
+    assert!(e.to_string().contains("already on another network"), "{e}");
+}

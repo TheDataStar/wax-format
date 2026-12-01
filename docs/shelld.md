@@ -75,7 +75,7 @@ shelld forgets them (the log keeps the outcome).
 | Built | Not built yet (refused by name: "on the list but not built yet") |
 |---|---|
 | `approve_name`, `remove_name`, `set_address_reservation`, `remove_address_reservation`, `set_uplink_sharing`, `configure_ap` (network, `deltos_net::actions`) | |
-| `start_backup`, `review_backup`, `restore_backup` (`deltos_backup::actions`) | `convert_zim_from_drive`, `stage_upload`, `join_network`, `pair_box` |
+| `start_backup`, `review_backup`, `restore_backup` (`deltos_backup::actions`) | `convert_zim_from_drive`, `stage_upload`, `pair_box` |
 | `install_addon`, `update_addon`, `roll_back_addon`, `remove_addon`, `set_addon_running` (§4) | `set_language`, `set_home_screen` (§6 says why each waits) |
 | `install_pack`, `remove_pack`, `roll_back_pack` (§7) | |
 | `restart_service` (base services, §3.2; 2026-11-30) | |
@@ -83,6 +83,7 @@ shelld forgets them (the log keeps the outcome).
 | `power_box`, `set_clock` (§3.4; 2026-11-30) | |
 | `apply_update`, `roll_back_update` (§3.5; 2026-11-30) | |
 | `save_support_file`, `export_activity` (§3.6; 2026-11-30) | |
+| `join_network`, `leave_network` and the `wifi` / `wifi_scan` listings (§3.7; 2026-11-30) | |
 
 ### 3.2 Health and services (2026-11-30)
 
@@ -282,6 +283,43 @@ deltd: `POST /drives/{id}/support-file` and `POST /drives/{id}/activity`
 file") and Activity ("Save to a drive"), and sends the admin to Storage to
 open a drive when none is open for writing.
 
+### 3.7 Joining a Wi-Fi network for the box's internet (2026-11-30)
+
+The box joins a school's or a home's Wi-Fi as a client, **on a second radio**,
+while its own hotspot keeps running on the first (`docs/box-network-plan.md`
+§3.3). `deltos_net::wifi` holds the checks and the files.
+
+shelld itself has **no network** (`PrivateNetwork=yes`, Unix sockets only), so
+it cannot reach a radio: `iw` there answers "Failed to connect to generic
+netlink" (found by the VM recipe, 2026-11-30). It asks through two root
+oneshot units instead, started with `systemctl start` and waited for:
+`deltos-wifi-survey.service` writes `iw dev` and each radio's `iw dev <if>
+link` to `/run/deltos/wifi` (0700 root), and `deltos-wifi-scan@<if>.service`
+brings one radio up and scans it into `scan-<if>`, or writes the reason to
+`scan-<if>.err`. Both run `system/libexec/deltos-wifi-survey`, hold only
+`CAP_NET_ADMIN`, and write nothing else. The interface name is checked by
+shelld (and never starts with a dot) before systemd sees it, and again by the
+script. The tests and the browser rig run `iw` and `ip` stand-ins directly
+(`--iw`, `--ip`; `crates/deltos-shelld/src/wifi.rs`).
+
+| Call | What | Needs |
+|---|---|---|
+| listing `wifi` | Each Wi-Fi interface (`iw dev`) and its role (`hotspot`, `uplink`, `free`), whether the box can join (a hotspot and a free radio), the joined network (name, security, connected, signal, address and router while connected; **never its password**) | `network.configure`, secure |
+| listing `wifi_scan` (`name`: the radio) | Brings the radio up and scans (`iw dev <if> scan`, once more after 2 s if busy): one row per network name, strongest first, `security` `open` / `wpa2` / `wpa3`, or `unsupported` `enterprise` (a personal account) or `wep` (broken). Hidden networks are left out. Refused on the hotspot's radio or a name that is not a radio here | `network.configure`, secure |
+| `join_network` `{interface, ssid, security, passphrase}` | Kept in the network registry (schema 3, `wifi_uplink`, root-only like the hotspot's password); renders `wpa_supplicant.conf` (0600) and `uplink.env`; `deltos-net-apply` starts `deltos-wifi-uplink` and `deltos-wifi-dhcp`. Joining again replaces the network. Refused on the hotspot's radio, on a box joined to another network (no hotspot), and on a name `iw` does not list | `network.configure`, secure, **re-confirm** (bound to the password's digest) |
+| `leave_network` | Forgets the network and its password; the client stops and gives back its address and route; if internet sharing had no other way out, it is turned off | `network.configure`, secure |
+
+The log line names the network and the radio, and writes the password as
+`[redacted]`. Joining is asked again because it connects the box to someone
+else's network; leaving only takes it off one. `leave_network` is new on the
+privilege boundary's closed list (§8); `join_network`'s arguments are the
+scan listing's own fields rather than an opaque network id, since a name and
+its security are what the admin chose.
+
+deltd: `GET /network/wifi`, `GET /network/wifi/{radio}/scan`,
+`POST /network/join`, `DELETE /network/join` (API §6.8). Box settings shows
+them under Wi-Fi and network, "Internet over Wi-Fi".
+
 ## 4. Add-ons
 
 ### 4.1 The pipeline
@@ -416,7 +454,9 @@ a drive on an admin's request.
   aggregate export is a separate thing and still waits for its design.
 - **`convert_zim_from_drive`, `stage_upload`**: how a box-converted or
   uploaded pack is trusted is open (privilege boundary §14).
-- **`join_network`**: needs the Wi-Fi scan listing (E3 client mode).
+- **`join_network`**: built 2026-11-30, §3.7, on a second radio. Joining on
+  the hotspot's own radio (concurrent AP and client on one chipset) waits
+  for real hardware (Track E §6, E7).
 - **`restart_service` for add-ons**: needs G1. Base services are built
   (§3.2); each also restarts on failure on its own.
 - **The internal list** (§9): its callers (`identityd` on kiosk sign-out,

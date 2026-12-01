@@ -48,6 +48,12 @@ if [ -z "$DEST" ]; then
     for t in hostapd dnsmasq nft ip sha256sum; do
         command -v "$t" >/dev/null 2>&1 || [ -x "/usr/sbin/$t" ] || die "$t is missing (Debian/Ubuntu: apt install hostapd dnsmasq-base nftables iproute2)"
     done
+    # Joining another Wi-Fi network for the box's internet (optional, needs a
+    # second radio): wpa_supplicant and a udhcpc. Missing, only that is refused.
+    command -v wpa_supplicant >/dev/null 2>&1 || [ -x /usr/sbin/wpa_supplicant ] \
+        || echo "install.sh: note: wpa_supplicant is missing; the box cannot join another Wi-Fi network (apt install wpasupplicant)" >&2
+    command -v udhcpc >/dev/null 2>&1 || command -v busybox >/dev/null 2>&1 \
+        || echo "install.sh: note: no udhcpc; the box cannot join another Wi-Fi network (apt install udhcpc)" >&2
     # Two DNS or DHCP servers on one machine fight over the same ports.
     # The person's own services are theirs: say so and stop, never disable them.
     for s in dnsmasq.service hostapd.service; do

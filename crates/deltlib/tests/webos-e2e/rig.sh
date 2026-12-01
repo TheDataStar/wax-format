@@ -122,6 +122,25 @@ esac
 SH
 printf '#!/bin/sh\necho "$2" >> "$(dirname "$0")/clock-set"\n' > "$DIR/sh/fake-date"
 chmod 755 "$DIR/sh/fake-timedatectl" "$DIR/sh/fake-date"
+# the Wi-Fi radios: wlan0 runs the hotspot, wlan1 is a USB adapter that hears
+# a school's network; once joined (wpa_supplicant.conf written), it is connected
+cat > "$DIR/sh/fake-iw" <<'SH'
+#!/bin/sh
+d=$(dirname "$0")
+case "$1 $3" in
+  "dev ") printf 'phy#1\n\tInterface wlan1\n\t\ttype managed\nphy#0\n\tInterface wlan0\n\t\ttype AP\n' ;;
+  "dev scan") printf 'BSS 02:00:00:00:02:00(on wlan1)\n\tfreq: 2437\n\tcapability: ESS Privacy (0x0411)\n\tsignal: -48.00 dBm\n\tSSID: Hillside School\n\tRSN:\t * Version: 1\n\t\t * Authentication suites: PSK\nBSS 02:00:00:00:03:00(on wlan1)\n\tfreq: 5180\n\tcapability: ESS (0x0401)\n\tsignal: -72.00 dBm\n\tSSID: Cafe Guest\nBSS 02:00:00:00:04:00(on wlan1)\n\tfreq: 2462\n\tcapability: ESS Privacy (0x0411)\n\tsignal: -60.00 dBm\n\tSSID: Staff Only\n\tRSN:\t * Version: 1\n\t\t * Authentication suites: IEEE 802.1X\n' ;;
+  "dev link")
+    n=$(sed -n 's/^    # network name: //p' "$d/net/run/wpa_supplicant.conf" 2>/dev/null)
+    if [ -n "$n" ]; then
+      printf 'state=bound\naddress=192.168.5.23/24\nrouter=192.168.5.1\n' > "$d/net/run/uplink-state"
+      printf 'Connected to 02:00:00:00:02:00 (on wlan1)\n\tSSID: %s\n\tfreq: 2437\n\tsignal: -49 dBm\n' "$n"
+    else echo "Not connected."; fi ;;
+  *) exit 1 ;;
+esac
+SH
+printf '#!/bin/sh\nexit 0\n' > "$DIR/sh/fake-ip"
+chmod 755 "$DIR/sh/fake-iw" "$DIR/sh/fake-ip"
 # DeltOS's programs as install.sh lays them out (releases/<v>/bin, bin a link),
 # and two signed updates on the USB stick with a throwaway update key: one
 # newer, one older. A real box has no update key yet and refuses every update.
@@ -144,6 +163,7 @@ setpriv --reuid=nobody --regid=nogroup --clear-groups "$BIN/deltos-shelld" --soc
   --systemctl "$DIR/sh/fake-systemctl" --journalctl "$DIR/sh/fake-journalctl" \
   --lsblk "$DIR/sh/fake-lsblk" --mount "$DIR/sh/fake-mount" --umount "$DIR/sh/fake-umount" \
   --timedatectl "$DIR/sh/fake-timedatectl" --date "$DIR/sh/fake-date" --update-key "$DIR/upd/update.pub" \
+  --iw "$DIR/sh/fake-iw" --ip "$DIR/sh/fake-ip" \
   >"$DIR/shelld.log" 2>&1 & echo $! > "$DIR/shelld.pid"
 for _ in $(seq 50); do [ -S "$DIR/sh/shelld.sock" ] && break; sleep 0.1; done
 
