@@ -4,8 +4,9 @@
 //! The folder's tree becomes the pack's tree unchanged, so every relative
 //! link keeps working with no rewriting. Pages are indexed for search and cut
 //! into passages; PDFs get a text page each ([`super::pdf`]); an EPUB inside
-//! the folder is carried as a download. Files packs do not carry yet (audio,
-//! video, archives) are listed in the report, never dropped quietly.
+//! the folder is carried as a download. Audio and video are carried as they are;
+//! files packs do not carry (archives, programs) are listed in the report,
+//! never dropped quietly.
 //!
 //! A client-side web app is the same import with its built folder: the app's
 //! files are served from the pack as they are. WSS does not yet run the app

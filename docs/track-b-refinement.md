@@ -55,7 +55,7 @@ This has already been written into the Track A document (§3, §13) rather than 
 | Main page pointer | manifest.entry_point | — |
 
 - **Second Track A amendment (from this review):** entries also gained a title TEXT column (nullable — not every entry, e.g. an image, has a meaningful title). The original schema had no field for it, silently conflating Title and URL/path the way the table above used to. Written into Track A §3/§13 directly, the same treatment as redirect_to in §3 above.
-- **Scope:** v0 (lossy) targets text + image ZIMs only, matching the master plan's P1 milestone. Video/audio support is a P2 addition once byte-range serving (Track A, A5) is proven against real media files.
+- **Scope:** v0 (lossy) targets text + image ZIMs only, matching the master plan's P1 milestone. Video/audio support is a P2 addition once byte-range serving (Track A, A5) is proven against real media files. *(2026-12-04: brought forward for Commander's offline medical-video goal. Audio and video are now carried verbatim, `compression = "none"`, by zim2wax and `wss`; byte ranges were checked with real WebM/Ogg files played and seeked in Chromium through deltlib's pack zone. Still P2: re-encoding to a smaller size, `transcode_failed`, and measurement on a real board and a real video ZIM.)*
 
 ### B2 — Crawler Pipeline
 

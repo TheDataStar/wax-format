@@ -22,6 +22,7 @@ fn site(dir: &Path) {
     write(dir, "style.css", "body{background:url(img/bg.png)}");
     write(dir, "img/bg.png", png());
     write(dir, "media/clip.mp4", b"not really a video");
+    write(dir, "downloads/tools.zip", b"PK not really a zip");
     write(dir, "_assets/clash.css", "p{}");
     write(dir, "docs/handout.pdf", pdf("Seed Handout", "Ms Rivera", &["Germination needs water", "Seedlings need light"]));
 }
@@ -144,7 +145,10 @@ fn a_folder_becomes_a_searchable_pack_and_reports_what_it_left_out() {
     assert!(r.passages("index.html").unwrap().len() >= 2);
 
     // nothing dropped silently
-    assert!(!r.contains("media/clip.mp4").unwrap());
+    // video is carried as it is; a kind packs don't carry is reported
+    assert_eq!(r.read("media/clip.mp4").unwrap(), b"not really a video");
+    assert_eq!(r.entry("media/clip.mp4").unwrap().compression, "none");
+    assert!(!r.contains("downloads/tools.zip").unwrap());
     assert!(!r.contains("_assets/clash.css").unwrap());
     assert_eq!(o.notes.count(NoteKind::UnsupportedType), 1);
     assert_eq!(o.notes.count(NoteKind::ReservedPrefix), 1);

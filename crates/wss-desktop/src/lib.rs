@@ -613,6 +613,7 @@ impl Studio {
             warnings: o.warnings.clone(),
             version,
             update: None,
+            media: project::MediaCount::of(dest),
         }
     }
 

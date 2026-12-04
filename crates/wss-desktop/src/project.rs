@@ -75,6 +75,41 @@ pub struct BuildSummary {
     /// Set when this build was a capture again as an update of the pack.
     #[serde(default)]
     pub update: Option<UpdateNote>,
+    /// The video and sound files in the pack after this build.
+    #[serde(default)]
+    pub media: MediaCount,
+}
+
+/// Video and sound files in a pack, kept as they are (not re-encoded).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct MediaCount {
+    pub videos: u64,
+    pub sounds: u64,
+    /// Their size together, which is most of the pack when there are many.
+    pub bytes: u64,
+}
+
+impl MediaCount {
+    /// Counts the live video and sound files in a pack.
+    pub fn of(pack: &std::path::Path) -> MediaCount {
+        let mut m = MediaCount::default();
+        let Ok(r) = wax_core::WaxReader::open(pack) else { return m };
+        for e in r.entries().flatten() {
+            if e.is_tombstone() || e.is_redirect() {
+                continue;
+            }
+            let mime = e.mime.as_deref().unwrap_or("").split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+            if mime.starts_with("video/") {
+                m.videos += 1;
+            } else if mime.starts_with("audio/") || mime == "application/ogg" {
+                m.sounds += 1;
+            } else {
+                continue;
+            }
+            m.bytes += e.uncompressed_length;
+        }
+        m
+    }
 }
 
 /// What capturing again as an update did to the pack.

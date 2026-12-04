@@ -628,6 +628,7 @@ function overviewTab(body, data) {
       h("div.stat", h("div.v", num(b.entries)), h("div.k", "Files in the pack")),
       h("div.stat", h("div.v", bytes(b.pack_bytes)), h("div.k", "Pack size")),
       sizeStat(b)),
+    mediaCard(P, b),
     h("section.card",
       h("h2", "Things to check"),
       h("p.muted", "Nothing is dropped without telling you. These are the things that won't be in the pack, or won't work offline."),
@@ -742,6 +743,22 @@ function notesCard(data) {
 }
 
 /** Size against what was read, said honestly either way. */
+/** Video and sound in the pack: how many, and how much of the pack they are. */
+function mediaCard(P, b) {
+  const m = b.media;
+  if (!m || !(m.videos + m.sounds)) return null;
+  const parts = [];
+  if (m.videos) parts.push(`${num(m.videos)} ${m.videos === 1 ? "video" : "videos"}`);
+  if (m.sounds) parts.push(`${num(m.sounds)} ${m.sounds === 1 ? "sound file" : "sound files"}`);
+  const share = b.pack_bytes ? Math.round((100 * m.bytes) / b.pack_bytes) : 0;
+  return h("section.card", { id: "media-card" },
+    h("div.media-row", h("span.badge", ic("play")),
+      h("div",
+        h("h2", `${parts.join(" and ")}, ${bytes(m.bytes)}`),
+        h("p.muted", `${share >= 1 ? `That's ${Math.min(share, 100)}% of the pack. ` : ""}They're kept exactly as they were, so they play and skip ahead on a box without waiting for the whole file. Nothing is made smaller yet.`)),
+      h("button", { type: "button", onclick: () => go(`#/p/${P.id}/pages?kind=media`) }, ic("eye"), "See them")));
+}
+
 function sizeStat(b) {
   if (!b.source_bytes) return h("div.stat", h("div.v", "–"), h("div.k", "Space saved"));
   if (b.pack_bytes < b.source_bytes) {
@@ -766,6 +783,7 @@ function sentence(p) {
 const FILE_KINDS = [
   ["page", "Pages", "page"],
   ["picture", "Pictures", "eye"],
+  ["media", "Video and sound", "play"],
   ["all", "Everything", "list"],
 ];
 const KIND_WORDS = { page: "Page", picture: "Picture", style: "Style", script: "Script", font: "Font", document: "Document", media: "Audio or video", alias: "Other name for a page", other: "File" };
@@ -779,7 +797,7 @@ async function pagesTab(body, data, params) {
   const pack = data.pack;
   const P = data.project;
   const files = await call("files", { id: P.id });
-  let kind = "page";
+  let kind = FILE_KINDS.some(([k]) => k === params.get("kind")) ? params.get("kind") : "page";
   let query = "";
   let current = params.get("path") || pack.entry_point || "";
   const list = h("ul.filelist", { role: "listbox", "aria-label": "Files in the pack" });
@@ -799,8 +817,12 @@ async function pagesTab(body, data, params) {
     for (const li of list.children) li.setAttribute("aria-selected", String(li.dataset.path === current));
   };
   // The frame is another origin, so its address can't be read here; the app
-  // remembers the last page it served to the preview instead.
+  // remembers the last page it served to the preview instead. Only pages are
+  // remembered, so a picture, video or sound file shown on its own keeps its
+  // own address (it has no links to follow anyway).
   frame.addEventListener("load", async () => {
+    const shown = files.find((x) => x.path === current);
+    if (shown && shown.kind !== "page" && shown.kind !== "alias") return;
     const nav = await call("previewing").catch(() => null);
     if (!nav || nav.pack !== pack.archive_uuid || nav.path === current) return;
     current = nav.path;

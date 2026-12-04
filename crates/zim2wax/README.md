@@ -52,7 +52,7 @@ three that are not drops).
 
 | code | means |
 |---|---|
-| `unsupported_mimetype` | audio/video (and anything else outside text + image) skipped; Wikipedia's pronunciation audio lands here. References to it are left intact. |
+| `unsupported_mimetype` | anything outside text, images, fonts, data, audio and video skipped (archives, Xapian indexes outside `X/`). References to it are left intact. |
 | `redirect_cycle` | a redirect chain closed on itself and was dropped |
 | `redirect_dangling` | a redirect's terminus does not exist (or was itself skipped) and was dropped |
 | `invalid_path` | a url that is not a valid WAX path (e.g. a Wikipedia redirect titled `Http://…`); also two dirents canonicalizing to the same path — the later one is dropped |
@@ -116,7 +116,11 @@ comfortably inside `pi_zero_2w`'s 512 MB floor.
 * The `search_index` FTS5 table (Track B §4 says zim2wax rebuilds it; schema and
   tokenizer ownership are unresolved between Tracks A and D, Contract §13). The
   ZIM's Xapian indexes are not copied either — they are not usable by WAX.
-* Audio and video (P2, once byte-range serving is proven — Track B §4).
+* Re-encoding audio and video smaller. Since 2026-12-04 they are **carried
+  verbatim** (`compression = "none"`, `is_media_mime`), so a ZIM "with videos"
+  keeps them and a box serves them in byte ranges; the range serving was
+  checked with real WebM and Ogg files played and seeked in Chromium through
+  deltlib's pack zone (`crates/wss-desktop/tests/ui-e2e/`).
 * Multi-volume output (A8).
 
 ## Tests

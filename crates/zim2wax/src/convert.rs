@@ -107,13 +107,15 @@ fn is_valid_wax_path(p: &str) -> bool {
     wax_core::writer::normalize_path(p).map(|n| n == p).unwrap_or(false)
 }
 
-/// Mimetypes v0 converts. Everything else is [`warn::UNSUPPORTED_MIMETYPE`].
+/// Mimetypes zim2wax converts. Everything else is [`warn::UNSUPPORTED_MIMETYPE`].
 /// "Text + image" plus what a page needs to render: stylesheets, scripts,
-/// fonts, JSON/XML data, subtitles (text). Audio and video are out (§4 scope).
+/// fonts, JSON/XML data, subtitles (text), and since 2026-12-04 audio and
+/// video, carried as they are (see [`is_media_mime`]).
 pub fn is_supported_mime(bare: &str) -> bool {
     bare.starts_with("text/")
         || bare.starts_with("image/")
         || bare.starts_with("font/")
+        || is_media_mime(bare)
         || matches!(
             bare,
             "application/javascript"
@@ -134,6 +136,14 @@ pub fn is_supported_mime(bare: &str) -> bool {
                 | "application/manifest+json"
                 | "image/svg+xml"
         )
+}
+
+/// Audio and video. Carried verbatim (`compression = "none"`): they are
+/// already compressed, and a box serves them in byte ranges straight from the
+/// pack, so a player can seek without the whole file in memory. Nothing is
+/// re-encoded; a smaller copy for slow radios is a later, separate step.
+pub fn is_media_mime(bare: &str) -> bool {
+    bare.starts_with("audio/") || bare.starts_with("video/") || bare == "application/ogg"
 }
 
 /// Training-sample bounds (SPEC v0.10 section 5.9). These cap the converter
@@ -193,6 +203,7 @@ fn compression_for(bare: &str, use_dict: bool) -> Compression {
         || bare.starts_with("application/font")
         || bare.starts_with("application/x-font")
         || bare == "application/vnd.ms-fontobject"
+        || is_media_mime(bare)
     {
         Compression::None
     } else {
@@ -1150,7 +1161,7 @@ mod tests {
     #[test]
     fn compression_policy_media() {
         // Entropy-coded media: verbatim (ADR-0003: codecs save <0.1%).
-        for m in ["image/webp", "image/png", "image/jpeg", "image/gif", "image/avif", "font/woff", "font/woff2", "application/font-woff2", "application/vnd.ms-fontobject"] {
+        for m in ["image/webp", "image/png", "image/jpeg", "image/gif", "image/avif", "font/woff", "font/woff2", "application/font-woff2", "application/vnd.ms-fontobject", "video/webm", "video/mp4", "audio/ogg", "audio/mpeg", "application/ogg"] {
             assert_eq!(compression_for(m, true), Compression::None, "{m}");
         }
         // Not entropy-coded: plain zstd, never the text dictionary.
@@ -1167,10 +1178,10 @@ mod tests {
 
     #[test]
     fn supported_mime_scope() {
-        for m in ["text/html", "text/css", "text/vtt", "image/webp", "image/svg+xml", "application/javascript", "font/woff2"] {
+        for m in ["text/html", "text/css", "text/vtt", "image/webp", "image/svg+xml", "application/javascript", "font/woff2", "video/webm", "video/mp4", "application/ogg", "audio/mpeg"] {
             assert!(is_supported_mime(m), "{m}");
         }
-        for m in ["video/webm", "application/ogg", "audio/mpeg", "application/pdf", "application/octet-stream+xapian"] {
+        for m in ["application/pdf", "application/octet-stream+xapian", "application/zip"] {
             assert!(!is_supported_mime(m), "{m}");
         }
     }

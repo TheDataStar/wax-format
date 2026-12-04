@@ -110,6 +110,12 @@ targets (Fitts's law). Look and tokens are the WebOS shell's.
 * **Editions are numbered for the person**: an edition that changes anything
   gets the next CalVer number (`2026.12.1` → `2026.12.2`, a new month starts
   at `.1`), shown in the form, unless they already typed a newer one.
+* **Audio and video are carried as they are** (stage 6), in ZIMs, websites
+  and folders: stored verbatim (`compression = "none"`), never re-encoded,
+  and served in byte ranges so a player skips ahead without the whole file.
+  A ZIM "with videos" was coming out without them. The overview says how
+  many videos and sound files a pack has and how much of it they are, and
+  Pages has a "Video and sound" filter.
 * **Signing happens when the pack is saved for a box**, not at every build,
   and the key's password is asked each time and never stored. Updates and
   undo remove the old signature, which no longer matches.
@@ -156,7 +162,19 @@ count shown first. **Still open from the review:** "save the page as I see
 it" through a headless browser, scripts an app loads later, and entering
 the source and licence when they live on another page.
 
+6. **Video and sound (done, this stage):** carried verbatim everywhere,
+   counted on the overview with their share of the pack, a "Video and
+   sound" filter in Pages, and a video or sound file chosen there keeps its
+   own address in the preview.
+
 ## 5. Open, not invented
+
+* **Smaller video for a box's radio**: nothing is re-encoded. A 480p copy
+  (and the `transcode_failed` code, contract §11) is a later step; the size,
+  codec and whether to keep the original are not decided. A 10 GB video ZIM
+  becomes a pack of about the same size.
+* **Checking a byte range**: a pack's checksum covers a whole file, so the
+  parts a player asks for are not checked one by one (`deltlib` NOTES).
 
 * **The icon set** (contract §13.2): the window uses the WebOS shell's
   placeholder line icons and the Delt reader's placeholder app icon.
@@ -184,10 +202,12 @@ the source and licence when they live on another page.
 * `cargo test -p wss-core`: observed builds write the same bytes, every URL
   is reported, a stopped build leaves nothing, the site check.
 * `crates/wss-desktop/tests/ui-e2e/run.sh`: the real page in Chromium through
-  the development server, 45 checks from an empty home through Pages,
+  the development server, 52 checks from an empty home through Pages,
   Things to check and Search, a changed site captured again as an update and
   undone, notes, saving for a box, the sitemap noticed, a page only scripts
-  would fill, pictures from another site added and captured, to a stopped
+  would fill, pictures from another site added and captured, a real WebM video and Ogg
+  sound file (made by ffmpeg) opened from the pack, the video skipped ahead
+  with the box answering in parts (206), to a stopped
   capture, no page errors. `SHOTS=<folder>` also saves screenshots.
 * The Tauri window builds on Linux (WebKitGTK), and `.deb` installers build
   there. Windows and macOS installers come from

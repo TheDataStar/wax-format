@@ -128,7 +128,8 @@ a GUI would receive.
 ## Not yet
 
 Publishing targets (box, USB shelf — layout undefined, WSS spec open question
-2 — catalog), video/audio transcoding, Kolibri and IIAB migration, Markdown
+2 — catalog), video/audio re-encoding (they are carried verbatim since
+2026-12-04), Kolibri and IIAB migration, Markdown
 and office documents, re-crawls that ask the server what changed, the
 headless-browser check for web apps that call a server, exporting the update
 as a separate delta file, and the desktop GUI. ZIM conversion and

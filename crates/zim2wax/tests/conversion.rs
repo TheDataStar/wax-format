@@ -202,9 +202,9 @@ fn redirects_to_skipped_or_missing_termini_are_dropped_as_dangling() {
     let b = ZimBuilder::new()
         .standard_meta()
         .html(C, "index", "i", "<p/>")
-        .content(C, "_assets_/clip.ogg", "null", "application/ogg", b"OGG")
-        .redirect(C, "Sound", "sound", C, "_assets_/clip.ogg") // terminus skipped (audio)
-        .redirect(C, "Via", "via", C, "Sound") // chain ending at the skipped one
+        .content(C, "_assets_/bundle.zip", "null", "application/zip", b"PK")
+        .redirect(C, "Bundle", "bundle", C, "_assets_/bundle.zip") // terminus skipped (a zip)
+        .redirect(C, "Via", "via", C, "Bundle") // chain ending at the skipped one
         .main_page(C, "index");
     let fx = fixture(&b);
     let rep = convert(&fx.zim, &fx.wax, &opts()).unwrap();
@@ -550,27 +550,38 @@ fn license_override_is_ignored_when_the_zim_states_one() {
 // ===========================================================================
 
 #[test]
-fn audio_and_video_are_skipped_counted_and_references_left_intact() {
+fn audio_and_video_are_carried_verbatim_and_other_kinds_skipped_with_references_left_intact() {
     let b = ZimBuilder::new()
         .standard_meta()
-        .html(C, "index", "i", r#"<audio src="./_assets_/say.ogg"></audio><video src="./_assets_/clip.webm"></video><img src="./_assets_/ok.png">"#)
+        .html(
+            C,
+            "index",
+            "i",
+            r#"<audio src="./_assets_/say.ogg"></audio><video poster="./_assets_/ok.png"><source src="./_assets_/clip.webm" type="video/webm"></video><a href="./_assets_/bundle.zip">zip</a><img src="./_assets_/ok.png">"#,
+        )
         .content(C, "_assets_/say.ogg", "null", "application/ogg", b"OGG")
         .content(C, "_assets_/clip.webm", "null", "video/webm", b"WEBM")
         .content(C, "_assets_/ok.png", "null", "image/png", b"PNG")
+        .content(C, "_assets_/bundle.zip", "null", "application/zip", b"PK")
         .main_page(C, "index");
     let fx = fixture(&b);
     convert(&fx.zim, &fx.wax, &opts()).unwrap();
     let r = WaxReader::open(&fx.wax).unwrap();
-    assert!(!r.contains("_assets/_assets_/say.ogg").unwrap());
-    assert!(!r.contains("_assets/_assets_/clip.webm").unwrap());
-    assert!(r.contains("_assets/_assets_/ok.png").unwrap());
+    for (path, body, mime) in [("_assets/_assets_/say.ogg", &b"OGG"[..], "application/ogg"), ("_assets/_assets_/clip.webm", &b"WEBM"[..], "video/webm")] {
+        let e = r.entry(path).unwrap_or_else(|err| panic!("{path} carried: {err}"));
+        assert_eq!(e.compression, "none", "{path} stored as it is");
+        assert_eq!(e.mime.as_deref(), Some(mime));
+        assert_eq!(r.read(path).unwrap(), body);
+    }
+    assert!(!r.contains("_assets/_assets_/bundle.zip").unwrap());
     let html = String::from_utf8(r.read("index.html").unwrap()).unwrap();
-    assert!(html.contains(r#"<audio src="./_assets_/say.ogg">"#), "reference left intact: {html}");
-    assert!(html.contains(r#"<video src="./_assets_/clip.webm">"#), "{html}");
-    assert!(html.contains(r#"<img src="/_assets/_assets_/ok.png">"#), "supported one rewritten: {html}");
+    assert!(html.contains(r#"<audio src="/_assets/_assets_/say.ogg">"#), "{html}");
+    assert!(html.contains(r#"<source src="/_assets/_assets_/clip.webm""#), "{html}");
+    assert!(html.contains(r#"<video poster="/_assets/_assets_/ok.png">"#), "{html}");
+    assert!(html.contains(r#"<a href="./_assets_/bundle.zip">"#), "reference to a skipped kind left intact: {html}");
     let v = report_json(&fx.wax);
-    assert_eq!(warning_count(&v, "unsupported_mimetype"), 2);
-    assert_eq!(v["skipped_count"], 2);
+    assert_eq!(warning_count(&v, "unsupported_mimetype"), 1);
+    assert_eq!(v["skipped_count"], 1);
 }
 
 // ===========================================================================
@@ -607,9 +618,9 @@ fn every_report_this_converter_writes_uses_only_contract_codes() {
         .meta("Title", "T").meta("Date", "2026-01-01") // no Creator/Publisher, no License, no Illustration
         .html(C, "index", "i", "<p/>")
         .html(C, "_assets/shadow", "s", "<p/>") // reserved_prefix_collision
-        .content(C, "_assets_/clip.ogg", "null", "application/ogg", b"OGG") // unsupported_mimetype
+        .content(C, "_assets_/bundle.zip", "null", "application/zip", b"PK") // unsupported_mimetype
         .redirect(C, "Loop", "l", C, "Loop") // redirect_cycle
-        .redirect(C, "Dangle", "d", C, "_assets_/clip.ogg") // redirect_dangling
+        .redirect(C, "Dangle", "d", C, "_assets_/bundle.zip") // redirect_dangling
         .redirect(C, "Http://x", "x", C, "index") // invalid_path
         .main_page(C, "index");
     let fx = fixture(&b);
@@ -751,7 +762,9 @@ fn real_wikipedia_zim() {
     assert!(rep.stats.redirects_emitted > 100);
     assert!(rep.stats.hrefs_rewritten > 1000);
     let v = report_json(&wax);
-    assert!(warning_count(&v, "unsupported_mimetype") > 0, "Wikipedia carries audio/video");
+    // Audio and video are carried since 2026-12-04, so a Wikipedia ZIM no
+    // longer has to skip anything (this line used to require skips, and so
+    // failed on ZIMs without media).
     assert_eq!(warning_count(&v, "redirect_cycle"), 0);
     let r = WaxReader::open(&wax).unwrap();
     let ep = r.manifest().get("entry_point").cloned().unwrap();
