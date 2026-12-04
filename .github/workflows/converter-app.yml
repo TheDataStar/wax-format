@@ -39,7 +39,8 @@ jobs:
         include:
           - name: windows
             os: windows-latest
-            args: "--bundles msi,nsis"
+            # every Windows bundle (msi and nsis); a comma here is split by cmd.exe
+            args: ""
             bundles: crates/wss-desktop-app/target/release/bundle
           - name: macos
             os: macos-latest
