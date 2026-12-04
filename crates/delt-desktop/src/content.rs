@@ -24,7 +24,8 @@
 use std::sync::Arc;
 
 use axum::body::Body;
-use axum::http::{header, HeaderMap, HeaderValue, Method, Response, StatusCode};
+pub use axum::http::{HeaderMap, Method};
+use axum::http::{header, HeaderValue, Response, StatusCode};
 use deltlib::hostname::PackHost;
 use deltlib::packzone::{self, ZoneConfig};
 use deltlib::{Identity, Library};

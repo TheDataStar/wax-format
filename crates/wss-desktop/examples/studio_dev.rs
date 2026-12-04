@@ -110,7 +110,7 @@ async fn fallback(State(app): State<App>, req: Request<Body>) -> Response<Body> 
 
 /// A preview request: the reader's pack zone, framed by this page's origin.
 async fn preview(app: &App, host: &str, method: Method, path: &str, headers: &HeaderMap) -> Response<Body> {
-    let served = app.studio.reader().serve_content(host, &method, path, headers).await;
+    let served = app.studio.serve_preview(host, &method, path, headers).await;
     let mut b = Response::builder().status(served.status);
     for (k, v) in served.headers {
         if k.eq_ignore_ascii_case("content-security-policy") {

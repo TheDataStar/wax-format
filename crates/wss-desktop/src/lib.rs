@@ -19,6 +19,7 @@
 pub mod job;
 pub mod options;
 pub mod project;
+pub mod review;
 
 /// The URL scheme the window loads previews from (the Delt reader's).
 pub use delt_desktop::content::SCHEME as PREVIEW_SCHEME;
@@ -44,6 +45,9 @@ pub struct Studio {
     /// Set by a host that serves the preview somewhere other than the
     /// `deltpack:` scheme (the development server): `http://{host}:port`.
     preview_base: RwLock<Option<String>>,
+    /// The page the preview frame showed last. The frame is another origin,
+    /// so the window cannot read its address; it asks for this instead.
+    last_preview: Mutex<Option<delt_desktop::content::Navigated>>,
 }
 
 fn arg<T: for<'de> Deserialize<'de>>(args: &Value, key: &str) -> Result<T> {
@@ -72,6 +76,7 @@ impl Studio {
             reader,
             jobs: Mutex::new(HashMap::new()),
             preview_base: RwLock::new(None),
+            last_preview: Mutex::new(None),
         })
     }
 
@@ -102,6 +107,23 @@ impl Studio {
             }
             None => origin.to_string(),
         }
+    }
+
+    /// Answer one preview request (the `deltpack:` scheme, or the
+    /// development server's pack hosts) through the reader's pack zone, and
+    /// remember the page it was.
+    pub async fn serve_preview(
+        &self,
+        host: &str,
+        method: &delt_desktop::content::Method,
+        path: &str,
+        headers: &delt_desktop::content::HeaderMap,
+    ) -> delt_desktop::content::Served {
+        let served = self.reader.serve_content(host, method, path, headers).await;
+        if let Some(n) = &served.navigated {
+            *self.last_preview.lock().unwrap_or_else(|p| p.into_inner()) = Some(n.clone());
+        }
+        served
     }
 
     fn jobs(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<Job>>> {
@@ -218,8 +240,46 @@ impl Studio {
                 })?;
                 self.project_json(&id)?
             }
+            "previewing" => serde_json::to_value(&*self.last_preview.lock().unwrap_or_else(|p| p.into_inner()))?,
+            "files" => {
+                let (pack, _) = self.pack_files(&arg::<String>(a, "id")?)?;
+                serde_json::to_value(review::files(&pack)?)?
+            }
+            "review" => {
+                let (pack, report) = self.pack_files(&arg::<String>(a, "id")?)?;
+                serde_json::to_value(review::review(&pack, Some(&report))?)?
+            }
+            "search" => {
+                let id: String = arg(a, "id")?;
+                let q: String = arg(a, "q")?;
+                let uuid = self
+                    .projects
+                    .get(&id)?
+                    .last_build
+                    .map(|b| b.archive_uuid)
+                    .ok_or_else(|| anyhow!("there is no pack to search yet"))?;
+                let (status, mut v) = tokio::runtime::Handle::current().block_on(self.reader.search(&q, 100, None));
+                if status != 200 {
+                    bail!("search answered {status}: {}", v.get("error").and_then(Value::as_str).unwrap_or(""));
+                }
+                if let Some(items) = v.get_mut("items").and_then(Value::as_array_mut) {
+                    items.retain(|it| it["pack"].as_str() == Some(uuid.as_str()));
+                }
+                v
+            }
             other => bail!("the window asked for {other:?}, which this version does not have"),
         })
+    }
+
+    /// The project's finished pack and its import report.
+    fn pack_files(&self, id: &str) -> Result<(PathBuf, PathBuf)> {
+        let b = self.projects.get(id)?.last_build.ok_or_else(|| anyhow!("there is no pack to look through yet"))?;
+        let pack = self.reader.library_dir().join(&b.pack_file);
+        if !pack.is_file() {
+            bail!("the pack file {} is no longer there", pack.display());
+        }
+        let report = self.projects.build_dir(id)?.join(format!("{}.wss-report.json", b.pack_file));
+        Ok((pack, report))
     }
 
     fn refuse_while_building(&self, id: &str) -> Result<()> {

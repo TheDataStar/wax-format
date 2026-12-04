@@ -194,8 +194,15 @@ fn fetch_robots(http: &Http, start: &Url) -> (Robots, bool) {
     ru.set_fragment(None);
     match http.get(&ru) {
         Ok(r) => {
+            // A site that answers every address with its app's page (a
+            // single-page app's fallback) sends HTML here: that is not a
+            // robots.txt, so it sets no rules.
+            let html = is_html_mime(&bare_mime(r.header("content-type").unwrap_or("")));
             let mut s = String::new();
             r.into_reader().take(512 * 1024).read_to_string(&mut s).ok();
+            if html || s.trim_start().starts_with('<') {
+                return (Robots::default(), false);
+            }
             (Robots::parse(&s), true)
         }
         Err(_) => (Robots::default(), false), // no robots.txt: nothing is disallowed
@@ -230,6 +237,17 @@ pub struct Probe {
     pub links_elsewhere: u64,
     /// When the start page cannot be fetched or is on another site.
     pub problem: Option<String>,
+}
+
+/// Whether a redirect target looks like a sign-in page, so the site check
+/// can say so in plain words rather than "redirects to another site".
+pub fn looks_like_sign_in(u: &Url) -> bool {
+    let host = u.host_str().unwrap_or("").to_ascii_lowercase();
+    let path = u.path().to_ascii_lowercase();
+    host.starts_with("accounts.") || host.starts_with("login.") || host.starts_with("auth.") || host.starts_with("sso.")
+        || ["/login", "/signin", "/sign-in", "/sign_in", "/auth", "/oauth", "/sso", "/users/sign_in", "/account/login"]
+            .iter()
+            .any(|p| path == *p || path.starts_with(&format!("{p}/")) || path.starts_with(&format!("{p}.")) || path.starts_with(&format!("{p}?")))
 }
 
 /// Check a site before capturing it: robots.txt and the start page only.
@@ -273,8 +291,12 @@ pub fn probe(start: &str, recipe: &Recipe) -> Result<Probe> {
     p.final_url = final_url.to_string();
     let mime = bare_mime(resp.header("content-type").unwrap_or(""));
     p.mime = if mime.is_empty() { super::guess_mime(final_url.path()) } else { mime };
-    if !same_site(&final_url, &start) {
-        p.problem = Some(format!("the start page redirects to another site, {final_url}"));
+    if !same_site(&final_url, &start) || looks_like_sign_in(&final_url) {
+        p.problem = Some(if looks_like_sign_in(&final_url) {
+            format!("the site sends visitors to a sign-in page ({final_url}); pages behind a sign-in can't be captured")
+        } else {
+            format!("the start page redirects to another site, {final_url}")
+        });
         return Ok(p);
     }
     let mut bytes = Vec::new();

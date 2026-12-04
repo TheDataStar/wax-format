@@ -70,6 +70,7 @@ function render(...nodes) {
 }
 
 function stopPolling() {
+  liveToken++;
   if (poll) clearTimeout(poll);
   poll = null;
 }
@@ -443,7 +444,7 @@ async function newFile(kind) {
 
 // ---------------------------------------------------------------- a pack's page
 
-async function projectPage(id, tab) {
+async function projectPage(id, tab, params = new URLSearchParams()) {
   await refreshSide();
   let data;
   try {
@@ -455,10 +456,10 @@ async function projectPage(id, tab) {
   const P = data.project;
   const running = data.job && data.job.status === "running";
   const status = running ? "building" : P.status;
-  const tabs = [["overview", "Overview"], ["preview", "Preview"], ["settings", "Settings"]];
+  const tabs = [["overview", "Overview"], ["pages", "Pages"], ["check", "Things to check"], ["search", "Search"], ["settings", "Settings"]];
   tab = tab || "overview";
   const tabBar = h("div.tabs", { role: "tablist" },
-    tabs.map(([t, label]) => h("button", { type: "button", role: "tab", "aria-selected": String(t === tab), disabled: t === "preview" && !data.pack, onclick: () => go(`#/p/${id}/${t}`) }, label)));
+    tabs.map(([t, label]) => h("button", { type: "button", role: "tab", "aria-selected": String(t === tab), disabled: ["pages", "check", "search"].includes(t) && !data.pack, onclick: () => go(`#/p/${id}/${t}`) }, label)));
 
   const actions = h("div.actions");
   if (running) actions.append(h("button.danger", { type: "button", id: "stop", onclick: async () => { await call("stop", { project: id }); toast("Stopping after the current page…"); } }, ic("stop"), "Stop"));
@@ -478,7 +479,9 @@ async function projectPage(id, tab) {
       actions),
     tabBar, body);
 
-  if (tab === "preview" && data.pack) return previewTab(body, data);
+  if (tab === "pages" && data.pack) return pagesTab(body, data, params);
+  if (tab === "check" && data.pack) return checkTab(body, data);
+  if (tab === "search" && data.pack) return searchTab(body, data, params);
   if (tab === "settings") return settingsTab(body, data);
   if (running) return liveTab(body, id, data);
   overviewTab(body, data);
@@ -497,8 +500,13 @@ function resultCell(r) {
   return h("td.r", h("span.res.skipped", ic("warn"), "Skipped"), h("span.why", r.reason));
 }
 
+let liveToken = 0;
+
 function liveTab(body, id, data) {
   const P = data.project;
+  // A newer screen replaces this one: its answers in flight are dropped.
+  const token = ++liveToken;
+  const jobStart = data.job?.started_at;
   let since = 0;
   let filter = "all";
   const rows = [];
@@ -528,10 +536,11 @@ function liveTab(body, id, data) {
     try {
       j = await call("job", { project: id, since });
     } catch {
-      poll = setTimeout(tick, 1000);
+      if (token === liveToken) poll = setTimeout(tick, 1000);
       return;
     }
-    if (!j) return;
+    if (!j || token !== liveToken || !$("#stop")) return;
+    if (jobStart && j.started_at !== jobStart) return;
     for (const r of j.rows) rows.push(r);
     if (rows.length > 2000) rows.splice(0, rows.length - 2000);
     since = j.last_seq;
@@ -600,7 +609,9 @@ function overviewTab(body, data) {
         ? h("ul.problems", problems.map((p) => h("li", ic("warn"), h("span.count", num(p.count)), h("span", sentence(p)))))
         : h("ul.problems", h("li.none", ic("check"), h("span", "No problems: everything that was found was saved."))),
       b.license_review_required ? h("ul.checks", h("li.warn", ic("info"), `You chose the licence (${b.license}) because the source doesn't state one we can read, so a person checks it before a box takes the pack.`)) : null),
-    data.pack ? h("div.bar", h("button.primary.big", { type: "button", onclick: () => go(`#/p/${P.id}/preview`) }, ic("eye"), "Preview the pack")) : null);
+    data.pack ? h("div.bar",
+      problems.length ? h("button.big", { type: "button", onclick: () => go(`#/p/${P.id}/check`) }, ic("warn"), "See every problem") : null,
+      h("button.primary.big", { type: "button", onclick: () => go(`#/p/${P.id}/pages`) }, ic("eye"), "Look through the pages")) : null);
 }
 
 /** Size against what was read, said honestly either way. */
@@ -625,22 +636,144 @@ function sentence(p) {
   }
 }
 
-function previewTab(body, data) {
+const FILE_KINDS = [
+  ["page", "Pages", "page"],
+  ["picture", "Pictures", "eye"],
+  ["all", "Everything", "list"],
+];
+const KIND_WORDS = { page: "Page", picture: "Picture", style: "Style", script: "Script", font: "Font", document: "Document", media: "Audio or video", alias: "Other name for a page", other: "File" };
+
+function packUrl(pack, path) {
+  return `${pack.origin}/${path.split("/").map(encodeURIComponent).join("/")}`;
+}
+
+/** Every file in the pack beside a preview of the one chosen. */
+async function pagesTab(body, data, params) {
   const pack = data.pack;
-  const start = pack.entry_point || "";
-  const frame = h("iframe", { title: "Pack page", sandbox: "allow-scripts allow-forms allow-same-origin", src: `${pack.origin}/${start}` });
-  const addr = h("span.addr", `/${start}`);
-  frame.addEventListener("load", () => {
-    try { addr.textContent = frame.contentWindow.location.pathname; } catch { /* another origin */ }
+  const P = data.project;
+  const files = await call("files", { id: P.id });
+  let kind = "page";
+  let query = "";
+  let current = params.get("path") || pack.entry_point || "";
+  const list = h("ul.filelist", { role: "listbox", "aria-label": "Files in the pack" });
+  const count = h("div.small.muted");
+  const find = h("input", { type: "search", placeholder: "Find a page by name or address", "aria-label": "Find a page" });
+  const chips = h("div.filters", { role: "group", "aria-label": "Show" },
+    FILE_KINDS.map(([k, label]) => h("button", { type: "button", "aria-pressed": String(k === kind), onclick: (e) => { kind = k; for (const b of chips.children) b.setAttribute("aria-pressed", String(b === e.currentTarget)); draw(); } }, label)));
+  const frame = h("iframe", { title: "Pack page", sandbox: "allow-scripts allow-forms allow-same-origin" });
+  const addr = h("span.addr");
+  const facts = h("span.small.muted");
+  const open = (path) => {
+    current = path;
+    frame.src = packUrl(pack, path);
+    addr.textContent = `/${path}`;
+    const f = files.find((x) => x.path === path);
+    facts.textContent = f ? `${KIND_WORDS[f.kind]} · ${bytes(f.bytes)}` : "";
+    for (const li of list.children) li.setAttribute("aria-selected", String(li.dataset.path === current));
+  };
+  // The frame is another origin, so its address can't be read here; the app
+  // remembers the last page it served to the preview instead.
+  frame.addEventListener("load", async () => {
+    const nav = await call("previewing").catch(() => null);
+    if (!nav || nav.pack !== pack.archive_uuid || nav.path === current) return;
+    current = nav.path;
+    addr.textContent = `/${nav.path}`;
+    for (const li of list.children) li.setAttribute("aria-selected", String(li.dataset.path === current));
   });
+  find.addEventListener("input", () => { query = find.value.trim().toLowerCase(); draw(); });
+
+  function draw() {
+    const shown = files.filter((f) =>
+      (kind === "all" || f.kind === kind) &&
+      (!query || f.path.toLowerCase().includes(query) || (f.title || "").toLowerCase().includes(query)));
+    count.textContent = `${num(shown.length)} of ${num(files.length)} files`;
+    list.replaceChildren(...shown.slice(0, 1500).map((f) =>
+      h("li", { role: "option", tabindex: "0", "data-path": f.path, "aria-selected": String(f.path === current),
+        onclick: () => open(f.path), onkeydown: (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), open(f.path)) },
+        h("span.t", f.title || f.path.split("/").pop() || f.path),
+        h("span.p", f.path, f.generated ? " · made by the builder" : ""))));
+    if (!shown.length) list.append(h("li.none", "Nothing matches."));
+  }
+  draw();
   body.replaceChildren(
-    h("p.muted", "This is the pack as a DeltOS box serves it: the same code shows it, with no internet. Click around to see what was saved."),
-    h("div.preview",
-      h("div.chrome",
-        h("button.quiet", { type: "button", "aria-label": "Back", onclick: () => frame.contentWindow.history.back() }, ic("back")),
-        h("button.quiet", { type: "button", "aria-label": "Start page", onclick: () => (frame.src = `${pack.origin}/${start}`) }, ic("home")),
-        addr),
-      frame));
+    h("div.review",
+      h("div.files", find, chips, count, list),
+      h("div.preview",
+        h("div.chrome",
+          h("button.quiet", { type: "button", "aria-label": "Back", onclick: () => frame.contentWindow.history.back() }, ic("back")),
+          h("button.quiet", { type: "button", "aria-label": "Start page", onclick: () => open(pack.entry_point || "") }, ic("home")),
+          addr, facts),
+        frame)),
+    h("p.small.muted", "Pages show exactly as a DeltOS box serves them, with no internet. Links that lead out of the pack won't open here either."));
+  open(current);
+}
+
+/** Every problem, grouped, each one something you can open and look at. */
+async function checkTab(body, data) {
+  const P = data.project;
+  body.replaceChildren(h("section.card", h("p.muted", "Checking every link on every page…"), h("div.progress.indet", h("div"))));
+  const r = await call("review", { id: P.id });
+  const openPage = (path) => go(`#/p/${P.id}/pages?path=${encodeURIComponent(path)}`);
+  const pagesOf = (row) => h("div.where",
+    h("span.small.muted", row.count === 1 ? "On " : `${num(row.count)} times, on `),
+    row.pages.map((pg, i) => [i ? ", " : "", h("button.link", { type: "button", onclick: () => openPage(pg) }, pg)]),
+    row.count > row.pages.length && row.pages.length >= 20 ? h("span.small.muted", " and more") : null);
+  const group = (title, help, g, rowFn, open = false) => g.count === 0 ? null :
+    h("details.group", { open },
+      h("summary", h("span.count", num(g.count)), h("span.gt", title), ic("down")),
+      h("p.small.muted", help),
+      h("ul.items", g.rows.map(rowFn)),
+      g.count > g.rows.length ? h("p.small.muted", `Showing the first ${num(g.rows.length)}. The full list is in the report beside the pack.`) : null);
+  const notCarriedHelp = {
+    uncaptured_page: ["Addresses not saved", "Pages and files the capture reached but did not keep. Each says why: the site's rules, an error from the site, or a limit you set."],
+    unsupported_type: ["Kinds of file packs can't carry yet", "Saved nowhere; listed so you know they existed."],
+    no_searchable_text: ["Files search can't read", "Kept in the pack, but search won't find them (a scanned PDF, say)."],
+    invalid_path: ["Names a pack can't use", "Files whose names can't be a path inside a pack."],
+    reserved_prefix: ["Names reserved inside packs", "Files in folders packs keep for themselves."],
+    not_expanded: ["Kept as downloads", "Files that are packs of their own (a ZIM, an EPUB) kept as downloads."],
+    obfuscated_font: ["Scrambled fonts", "The book scrambles these fonts, so another font shows instead."],
+  };
+  const groups = [
+    group("Links inside the pack that lead nowhere", "A page points at something that isn't in the pack. Pictures and styles come first: a page missing them looks broken. Open a page to see.", r.broken,
+      (row) => h("li", h("div.what", ic(row.resource ? "eye" : "link"), h("span.mono", `/${row.target}`), h("span.tag", row.resource ? "Picture or style" : "Link")), pagesOf(row)), true),
+    ...r.not_carried.map((g) => {
+      const [t, help] = notCarriedHelp[g.kind] || [g.kind, ""];
+      return group(t, help, g, (row) => h("li", h("div.what", ic("ban"), h("span.mono", row.item)), h("div.small.muted", row.detail)), g.kind === "uncaptured_page");
+    }),
+    group("Other sites linked to", "These links stay as they are. On a DeltOS box with no internet they won't open. If pictures come from one of these sites, they're missing from the pack.", r.elsewhere,
+      (row) => h("li", h("div.what", ic("ext"), h("span.mono", row.target), row.resource ? h("span.tag.warn", "Pictures or styles from here") : null), pagesOf(row))),
+  ].filter(Boolean);
+  body.replaceChildren(
+    h("section.card.tight",
+      h("div.done-hero", h("span.badge", ic(groups.length ? "warn" : "check")),
+        h("div", h("h2", groups.length ? "Things to check" : "Nothing to fix"),
+          h("p.muted", `Every link on all ${num(r.pages_checked)} pages was checked against what's in the pack.${r.has_report ? "" : " The build's report is missing, so things the capture skipped can't be listed."}`)))),
+    ...groups);
+}
+
+/** Search the pack exactly as DeltOS will. */
+function searchTab(body, data, params) {
+  const P = data.project;
+  const q = h("input", { type: "search", id: "q", placeholder: "Try a word people would look for", value: params.get("q") || "", "aria-label": "Search this pack" });
+  const out = h("div.stack");
+  const run = async () => {
+    const v = q.value.trim();
+    if (!v) return out.replaceChildren();
+    const r = await attempt(() => call("search", { id: P.id, q: v }));
+    const items = r.items || [];
+    out.replaceChildren(
+      h("p.small.muted", items.length ? `${num(items.length)} pages found` : "Nothing found. If people would search for this, the page may be missing or have no readable text."),
+      h("ul.hits", items.map((it) => h("li",
+        h("button.link.big", { type: "button", onclick: () => go(`#/p/${P.id}/pages?path=${encodeURIComponent(it.path)}`) }, it.title || it.path),
+        h("div.mono.small.muted", `/${it.path}`),
+        it.snippet ? h("p.snip", it.snippet) : null))));
+  };
+  q.addEventListener("keydown", (e) => e.key === "Enter" && run());
+  body.replaceChildren(
+    h("section.card", h("h2", "Search this pack"), h("p.muted", "This is DeltOS's own search, on this pack only. Try what a reader would type, to be sure the right pages come up."),
+      h("div.urlbar", { style: "margin-top:8px" }, q, h("button.primary", { type: "button", onclick: run }, ic("search"), "Search"))),
+    out);
+  if (q.value) run(); else q.focus();
 }
 
 function settingsTab(body, data) {
@@ -725,7 +858,7 @@ async function route() {
     if (!parts.length) return await home();
     if (parts[0] === "new" && parts[1] === "website") return await newWebsite(params);
     if (parts[0] === "new" && parts[1] === "file" && KIND[parts[2]]) return await newFile(parts[2]);
-    if (parts[0] === "p" && parts[1]) return await projectPage(parts[1], parts[2]);
+    if (parts[0] === "p" && parts[1]) return await projectPage(parts[1], parts[2], params);
     if (parts[0] === "settings") return await settingsPage();
     return await home();
   } catch (e) {

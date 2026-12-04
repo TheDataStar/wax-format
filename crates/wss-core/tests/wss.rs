@@ -776,3 +776,20 @@ fn a_site_check_reads_its_rules_and_start_page_only() {
     let gone = wss_core::importers::web::probe(&format!("{base}/nothing/"), &r).unwrap();
     assert!(gone.problem.unwrap().contains("404"));
 }
+
+#[test]
+fn a_site_check_reads_an_html_robots_txt_as_no_rules_and_names_sign_in_pages() {
+    let base = serve(vec![
+        ("/robots.txt", "text/html", b"<!doctype html><html><body>App</body></html>".to_vec()),
+        ("/app/", "text/html", br#"<html><head><title>App</title></head><body><a href="a.html">a</a></body></html>"#.to_vec()),
+        ("/private/", "redirect:/login?next=/private/", vec![]),
+        ("/login?next=/private/", "text/html", b"<form>sign in</form>".to_vec()),
+    ]);
+    let p = wss_core::importers::web::probe(&format!("{base}/app/"), &recipe()).unwrap();
+    assert!(!p.has_robots_txt && p.start_allowed && p.problem.is_none(), "{p:?}");
+    let s = wss_core::importers::web::probe(&format!("{base}/private/"), &recipe()).unwrap();
+    assert!(s.problem.unwrap().contains("sign-in page"));
+    let u = |s: &str| url::Url::parse(s).unwrap();
+    assert!(wss_core::importers::web::looks_like_sign_in(&u("https://accounts.google.com/o/oauth2")));
+    assert!(!wss_core::importers::web::looks_like_sign_in(&u("https://example.org/blog/login-tips.html")));
+}
