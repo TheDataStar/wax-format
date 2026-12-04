@@ -1,0 +1,94 @@
+# Installers for the converter app (Wax Service Shell for the desktop).
+#
+# Builds the Tauri window in crates/wss-desktop-app on Windows, macOS
+# (one app for Apple silicon and Intel Macs) and Linux, and keeps each
+# installer as a download on the run's page for 30 days.
+#
+# Runs when asked (Actions > Converter app installers > Run workflow), on a
+# tag named wss-v* (for example wss-v0.1.0), and on pull requests that touch
+# the app. The installers are not signed with an Apple or Microsoft
+# certificate yet, so each system warns the first time the app opens
+# (crates/wss-desktop-app/README.md says how to open it anyway).
+
+name: Converter app installers
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["wss-v*"]
+  pull_request:
+    paths:
+      - "crates/wss-desktop/**"
+      - "crates/wss-desktop-app/**"
+      - "crates/wss-core/**"
+      - "crates/delt-desktop/**"
+      - ".github/workflows/converter-app.yml"
+
+concurrency:
+  group: converter-app-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows
+            os: windows-latest
+            # every Windows bundle (msi and nsis); a comma here is split by cmd.exe
+            args: ""
+            bundles: crates/wss-desktop-app/target/release/bundle
+          - name: macos
+            os: macos-latest
+            args: "--target universal-apple-darwin --bundles dmg"
+            bundles: crates/wss-desktop-app/target/universal-apple-darwin/release/bundle
+          - name: linux
+            os: ubuntu-22.04
+            args: "--bundles deb,appimage"
+            bundles: crates/wss-desktop-app/target/release/bundle
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Linux libraries for the web view
+        if: matrix.name == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev patchelf
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.name == 'macos' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/wss-desktop-app
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Tauri command line
+        run: npm install --global @tauri-apps/cli@2
+
+      - name: Build the installers
+        working-directory: crates/wss-desktop-app
+        run: tauri build ${{ matrix.args }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wax-service-shell-${{ matrix.name }}
+          path: |
+            ${{ matrix.bundles }}/msi/*.msi
+            ${{ matrix.bundles }}/nsis/*.exe
+            ${{ matrix.bundles }}/dmg/*.dmg
+            ${{ matrix.bundles }}/deb/*.deb
+            ${{ matrix.bundles }}/appimage/*.AppImage
+          if-no-files-found: error
+          retention-days: 30
