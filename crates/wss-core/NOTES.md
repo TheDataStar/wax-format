@@ -72,7 +72,8 @@ a GUI would receive.
 * **PDF and EPUB files are stored verbatim** (`none`): both are mostly
   compressed already and the gain is unmeasured. Measure before changing.
 * **Crawl defaults** (no page or depth limit since 2026-12-04, 1 s between
-  requests, 30 s timeout, 256 MiB per response) are tool settings in the
+  requests, 30 s timeout, 256 MiB per page or stylesheet; other files of 8 MiB or more are
+  staged as files and streamed, with no size limit) are tool settings in the
   recipe, not contract values. The format sets no limit on a pack's size or
   entry count; the old 1,000-page / depth-8 default was a guard against
   crawler traps, replaced by a trap guard that always runs: a path's

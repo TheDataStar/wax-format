@@ -535,6 +535,30 @@ fn with_no_limits_a_crawl_reaches_deep_pages_and_stops_on_endless_addresses() {
     assert!(o.notes.notes.iter().any(|n| n.detail.contains("more than 3 clicks")), "a depth limit is reported, not silent");
 }
 
+#[test]
+fn big_files_stream_from_disk_on_a_website_and_in_a_folder() {
+    // past the size where a file is staged as a file, not held in memory
+    let big: Vec<u8> = (0..(wss_core::stage::FILE_AT as usize * 2 + 12345)).map(|i| (i * 31 % 251) as u8).collect();
+    let page = br#"<!doctype html><title>Lectures</title><video src="talk.webm"></video>"#.to_vec();
+    let base = serve(vec![("/index.html", "text/html", page.clone()), ("/talk.webm", "video/webm", big.clone())]);
+    let d = tempfile::tempdir().unwrap();
+    let mut r = recipe();
+    r.pack.name = Some("Lectures".into());
+    let out = d.path().join("w.wax");
+    convert(&format!("{base}/index.html"), &out, &r).unwrap();
+    let wr = WaxReader::open(&out).unwrap();
+    assert_eq!(wr.read("talk.webm").unwrap(), big, "the video, byte for byte");
+    assert_eq!(wr.entry("talk.webm").unwrap().compression, "none");
+    assert!(String::from_utf8(wr.read("index.html").unwrap()).unwrap().contains(r#"src="/talk.webm""#));
+
+    let src = d.path().join("folder");
+    write(&src, "index.html", std::str::from_utf8(&page).unwrap());
+    fs::write(src.join("talk.webm"), &big).unwrap();
+    let out = d.path().join("f.wax");
+    convert(src.to_str().unwrap(), &out, &recipe()).unwrap();
+    assert_eq!(WaxReader::open(&out).unwrap().read("talk.webm").unwrap(), big);
+}
+
 // ===========================================================================
 // editions: refresh, update, rollback, gc
 // ===========================================================================

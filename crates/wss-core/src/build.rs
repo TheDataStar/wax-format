@@ -225,6 +225,23 @@ pub fn build_staged_observed(
                 pack.add_redirect(item.path, to, item.title)?;
                 stats.redirects += 1;
             }
+            Body::File { file, codec } => {
+                let compression = match codec {
+                    Codec::Text if use_dict => Compression::ZstdDict,
+                    Codec::Text | Codec::Zstd => Compression::Zstd,
+                    Codec::None => Compression::None,
+                };
+                let mut meta = EntryMeta::new(item.path.clone()).compression(compression);
+                if let Some(m) = &item.mime {
+                    meta = meta.mime(m.clone());
+                }
+                if let Some(t) = &item.title {
+                    meta = meta.title(t.clone());
+                }
+                let mut f = std::fs::File::open(&file).with_context(|| format!("reading {}", file.display()))?;
+                pack.add_entry(meta, &mut f)?;
+                stats.entries += 1;
+            }
             Body::Data { bytes, codec } => {
                 let compression = match codec {
                     Codec::Text if use_dict => Compression::ZstdDict,

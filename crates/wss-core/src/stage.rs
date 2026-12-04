@@ -6,7 +6,10 @@
 //! (a filesystem walk, a zip directory, a crawl queue). Staging lives in a
 //! temporary SQLite file, not in memory, so a large source does not grow the
 //! heap (WSS spec: "memory stays bounded whatever the source size"; Track A
-//! §18). Each item's bytes are read back one at a time.
+//! §18). Each item's bytes are read back one at a time. A large file (a
+//! video, say) is not put in SQLite at all: it is kept as a file, either the
+//! source's own file or one the importer spooled to the staging folder, and
+//! streamed into the pack, so its size is limited only by the disk.
 
 use anyhow::{bail, Context, Result};
 use rusqlite::{params, OptionalExtension};
@@ -64,11 +67,21 @@ pub struct Item {
 #[derive(Debug, Clone)]
 pub enum Body {
     Data { bytes: Vec<u8>, codec: Codec },
+    /// Content kept as a file and streamed into the pack.
+    File { file: std::path::PathBuf, codec: Codec },
     Redirect { to: String },
 }
 
+/// Files at least this big are staged as files ([`Staging::add_file`]),
+/// not held in memory. Pages and stylesheets are always read whole (they are
+/// parsed), so this applies to pictures, sound, video and downloads.
+pub const FILE_AT: u64 = 8 * 1024 * 1024;
+
 pub struct Staging {
     _tmp: tempfile::NamedTempFile,
+    /// Where spooled files live; removed with the staging area.
+    dir: tempfile::TempDir,
+    spooled: std::cell::Cell<u64>,
     conn: rusqlite::Connection,
 }
 
@@ -78,6 +91,7 @@ const PAGE: i64 = 64;
 impl Staging {
     pub fn create() -> Result<Self> {
         let tmp = tempfile::Builder::new().prefix("wss-stage").suffix(".sqlite").tempfile()?;
+        let dir = tempfile::Builder::new().prefix("wss-stage-files").tempdir()?;
         let conn = rusqlite::Connection::open(tmp.path())?;
         conn.execute_batch(
             "PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;
@@ -87,10 +101,37 @@ impl Staging {
                  redirect_to TEXT,
                  codec INTEGER NOT NULL DEFAULT 2,
                  search INTEGER NOT NULL DEFAULT 0,
-                 bytes BLOB
+                 bytes BLOB,
+                 file TEXT
              ) WITHOUT ROWID;",
         )?;
-        Ok(Staging { _tmp: tmp, conn })
+        Ok(Staging { _tmp: tmp, dir, spooled: std::cell::Cell::new(0), conn })
+    }
+
+    /// A new, empty file in the staging folder for an importer to write a
+    /// large item into, then pass to [`add_file`](Self::add_file).
+    pub fn spool(&self) -> Result<(std::fs::File, std::path::PathBuf)> {
+        let n = self.spooled.get() + 1;
+        self.spooled.set(n);
+        let path = self.dir.path().join(format!("{n}.bin"));
+        Ok((std::fs::File::create(&path)?, path))
+    }
+
+    /// Stage content kept as a file (the source's own, or a spooled one); it
+    /// is read only when the pack is written. `false` as for [`add`](Self::add).
+    pub fn add_file(
+        &self,
+        path: &str,
+        mime: Option<&str>,
+        title: Option<&str>,
+        file: &std::path::Path,
+        codec: Codec,
+    ) -> Result<bool> {
+        let n = self.conn.execute(
+            "INSERT OR IGNORE INTO items (path, mime, title, codec, search, file) VALUES (?1, ?2, ?3, ?4, 0, ?5)",
+            params![path, mime, title, codec.as_i64(), file.to_string_lossy()],
+        )?;
+        Ok(n == 1)
     }
 
     /// Stage content. Returns `false` (and stages nothing) when `path` is
@@ -142,7 +183,7 @@ impl Staging {
         Ok(self
             .conn
             .query_row(
-                "SELECT path, mime, title, redirect_to, codec, search, bytes FROM items WHERE path = ?1",
+                "SELECT path, mime, title, redirect_to, codec, search, bytes, file FROM items WHERE path = ?1",
                 [path],
                 row_to_item,
             )
@@ -173,7 +214,7 @@ impl Staging {
         let mut first = true;
         loop {
             let mut st = self.conn.prepare_cached(
-                "SELECT path, mime, title, redirect_to, codec, search, bytes FROM items
+                "SELECT path, mime, title, redirect_to, codec, search, bytes, file FROM items
                  WHERE ?1 OR path > ?2 ORDER BY path LIMIT ?3",
             )?;
             let page: Vec<Item> = st
@@ -216,9 +257,11 @@ impl Staging {
 
 fn row_to_item(r: &rusqlite::Row) -> rusqlite::Result<Item> {
     let redirect: Option<String> = r.get(3)?;
-    let body = match redirect {
-        Some(to) => Body::Redirect { to },
-        None => Body::Data {
+    let file: Option<String> = r.get(7)?;
+    let body = match (redirect, file) {
+        (Some(to), _) => Body::Redirect { to },
+        (None, Some(f)) => Body::File { file: f.into(), codec: Codec::from_i64(r.get(4)?) },
+        (None, None) => Body::Data {
             bytes: r.get::<_, Option<Vec<u8>>>(6)?.unwrap_or_default(),
             codec: Codec::from_i64(r.get(4)?),
         },
