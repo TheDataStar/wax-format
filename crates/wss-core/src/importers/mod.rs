@@ -126,6 +126,24 @@ impl Staged {
         Ok(true)
     }
 
+    /// [`stage_file`](Self::stage_file) for content kept as a file (a large
+    /// one, streamed into the pack when it is written). Never searchable.
+    pub fn stage_big_file(&mut self, item: &str, path: &str, mime: &str, file: &std::path::Path) -> anyhow::Result<bool> {
+        let Some(path) = self.check_path(item, path) else {
+            return Ok(false);
+        };
+        let bare = bare_mime(mime);
+        if !is_carried_mime(&bare) {
+            self.skip(NoteKind::UnsupportedType, item, format!("type {bare}"));
+            return Ok(false);
+        }
+        if !self.staging.add_file(&path, Some(&bare), None, file, codec_for(&bare))? {
+            self.skip(NoteKind::InvalidPath, item, format!("{path} is already in the pack"));
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
     /// The pack path for `path`, or a skip note. Valid means SPEC §6.1's
     /// stored form, unchanged by normalisation, and not under `_assets/` or
     /// `_meta/` (which the pack reserves for what the builder generates).

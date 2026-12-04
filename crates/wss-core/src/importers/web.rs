@@ -37,7 +37,7 @@ use crate::report::NoteKind;
 use anyhow::{bail, Context, Result};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::time::{Duration, Instant};
 use url::Url;
 
@@ -46,7 +46,8 @@ use url::Url;
 pub const USER_AGENT: &str = concat!("wss/", env!("CARGO_PKG_VERSION"), " (DeltOS Wax Service Shell; offline archive builder)");
 /// The robots.txt group WSS answers to, besides `*`.
 pub const ROBOTS_TOKEN: &str = "wss";
-/// Largest response read; anything bigger is reported, not held in memory.
+/// Largest page or stylesheet read (they are held whole to find their
+/// links). Other files have no limit: big ones are streamed to disk.
 pub const MAX_RESPONSE_BYTES: u64 = 256 * 1024 * 1024;
 
 /// Longest page path followed. Real sites stay far below; a path that keeps
@@ -599,13 +600,39 @@ pub fn import_observed(start: &str, recipe: &Recipe, obs: &dyn Observer) -> Resu
         }
         let mime = bare_mime(resp.header("content-type").unwrap_or(""));
         let mime = if mime.is_empty() { super::guess_mime(final_url.path()) } else { mime };
+        let mut reader = resp.into_reader();
         let mut bytes = Vec::new();
-        resp.into_reader().take(MAX_RESPONSE_BYTES + 1).read_to_end(&mut bytes).ok();
-        if bytes.len() as u64 > MAX_RESPONSE_BYTES {
-            const WHY: &str = "larger than the 256 MiB a single capture may hold";
-            staged.skip(NoteKind::UncapturedPage, url.as_str(), WHY);
-            report(&url, depth, done, queue.len(), Fetch::Skipped { reason: WHY.into() });
-            continue;
+        (&mut reader).take(crate::stage::FILE_AT).read_to_end(&mut bytes).ok();
+        let mime = sniff(mime, &bytes);
+        // A big file that is not a page or a stylesheet (a video, say) goes
+        // straight to disk: its size is limited only by the disk.
+        let mut big: Option<std::path::PathBuf> = None;
+        let mut size = bytes.len() as u64;
+        if size == crate::stage::FILE_AT {
+            if is_html_mime(&mime) || mime == "text/css" {
+                (&mut reader).take(MAX_RESPONSE_BYTES + 1 - size).read_to_end(&mut bytes).ok();
+                size = bytes.len() as u64;
+                if size > MAX_RESPONSE_BYTES {
+                    const WHY: &str = "a page or stylesheet larger than 256 MiB, too big to read for its links";
+                    staged.skip(NoteKind::UncapturedPage, url.as_str(), WHY);
+                    report(&url, depth, done, queue.len(), Fetch::Skipped { reason: WHY.into() });
+                    continue;
+                }
+            } else {
+                let (mut f, file) = staged.staging.spool()?;
+                f.write_all(&bytes)?;
+                match std::io::copy(&mut reader, &mut f) {
+                    Ok(rest) => size += rest,
+                    Err(e) => {
+                        let why = format!("the download broke off after {size} bytes ({e})");
+                        staged.skip(NoteKind::UncapturedPage, url.as_str(), why.clone());
+                        report(&url, depth, done, queue.len(), Fetch::Skipped { reason: why });
+                        continue;
+                    }
+                }
+                bytes = Vec::new();
+                big = Some(file);
+            }
         }
         let stays = if home { same_site(&final_url, &start) } else { on_file_host(&final_url, &c.file_hosts) };
         if !stays {
@@ -614,7 +641,6 @@ pub fn import_observed(start: &str, recipe: &Recipe, obs: &dyn Observer) -> Resu
             report(&url, depth, done, queue.len(), Fetch::Skipped { reason: why });
             continue;
         }
-        let mime = sniff(mime, &bytes);
         if c.leave_out_scripts && is_script_mime(&mime) {
             const WHY: &str = "a script, and you chose to leave scripts out";
             staged.skip(NoteKind::LeftOut, url.as_str(), WHY);
@@ -642,7 +668,11 @@ pub fn import_observed(start: &str, recipe: &Recipe, obs: &dyn Observer) -> Resu
         }
         let title = is_html_mime(&mime).then(|| html_title(&String::from_utf8_lossy(&bytes))).flatten();
         let notes_before = staged.notes.notes.len();
-        if !staged.stage_file(&from, &path, &mime, title.as_deref(), &bytes)? {
+        let kept = match &big {
+            Some(file) => staged.stage_big_file(&from, &path, &mime, file)?,
+            None => staged.stage_file(&from, &path, &mime, title.as_deref(), &bytes)?,
+        };
+        if !kept {
             let reason = staged.notes.notes.get(notes_before).map(|n| format!("{}: {}", n.kind.plain(), n.detail));
             let reason = reason.unwrap_or_else(|| "not carried".into());
             report(&url, depth, done, queue.len(), Fetch::Skipped { reason });
@@ -712,7 +742,7 @@ pub fn import_observed(start: &str, recipe: &Recipe, obs: &dyn Observer) -> Resu
                 queue.push_back((target, next_depth, kind));
             }
         }
-        report(&url, depth, done, queue.len(), Fetch::Captured { path, mime, bytes: bytes.len() as u64 });
+        report(&url, depth, done, queue.len(), Fetch::Captured { path, mime, bytes: size });
     }
 
     if entry.is_none() {
