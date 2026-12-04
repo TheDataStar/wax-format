@@ -480,13 +480,59 @@ fn a_crawl_stops_at_its_page_limit_and_says_so() {
     let d = tempfile::tempdir().unwrap();
     let mut r = recipe();
     r.pack.name = Some("Limited".into());
-    r.crawl.max_pages = 2;
+    r.crawl.max_pages = Some(2);
     let o = convert(&format!("{base}/a.html"), &d.path().join("l.wax"), &r).unwrap();
     assert_eq!(o.entries, 3, "two pages plus the generated icon");
     assert!(o.notes.notes.iter().any(|n| n.detail.contains("page limit")));
     let v = build_report(&d.path().join("l.wax"));
     assert_eq!(warning(&v, "uncaptured_page"), 1, "c.html was never fetched");
     assert_eq!(v["skipped_count"], 1);
+}
+
+#[test]
+fn with_no_limits_a_crawl_reaches_deep_pages_and_stops_on_endless_addresses() {
+    let base = serve_fn(|target| {
+        let html = |b: String| Some(("text/html".to_string(), b.into_bytes()));
+        if target == "/index.html" {
+            return html(r#"<a href="list/p1.html">list</a> <a href="cal?m=1">calendar</a> <a href="loop/">loop</a>"#.into());
+        }
+        if let Some(n) = target.strip_prefix("/list/p").and_then(|t| t.strip_suffix(".html")).and_then(|n| n.parse::<u32>().ok()) {
+            let next = if n < 30 { format!(r#"<a href="p{}.html">next</a>"#, n + 1) } else { String::new() };
+            return html(format!("<h1>Page {n}</h1>{next}"));
+        }
+        if let Some(m) = target.strip_prefix("/cal?m=").and_then(|m| m.parse::<u32>().ok()) {
+            return html(format!(r#"<p>month {m}</p><a href="cal?m={}">next month</a>"#, m + 1));
+        }
+        if target.starts_with("/loop/") {
+            return html(r#"<p>deeper</p><a href="x/">again</a>"#.into());
+        }
+        None
+    });
+    let d = tempfile::tempdir().unwrap();
+    let mut r = recipe();
+    r.pack.name = Some("No limits".into());
+    assert_eq!((r.crawl.max_pages, r.crawl.max_depth), (None, None), "no limits unless set");
+    let out = d.path().join("n.wax");
+    let o = convert(&format!("{base}/index.html"), &out, &r).unwrap();
+    let wr = WaxReader::open(&out).unwrap();
+    assert!(wr.contains("list/p30.html").unwrap(), "30 clicks deep is still captured");
+    let cal = wr.entries().filter_map(|e| e.ok()).filter(|e| e.path.starts_with("cal")).count();
+    assert_eq!(cal, wss_core::importers::web::MAX_QUERY_VARIANTS, "a calendar is followed this far, then stopped");
+    assert!(wr.contains("loop/x/x/x/index.html").unwrap() || wr.entries().filter_map(|e| e.ok()).any(|e| e.path.starts_with("loop/x/x/x")));
+    assert!(!wr.entries().filter_map(|e| e.ok()).any(|e| e.path.starts_with("loop/x/x/x/x")), "a folder repeated a fourth time is not followed");
+    let said: Vec<&str> = o.notes.notes.iter().map(|n| n.detail.as_str()).collect();
+    assert!(said.iter().any(|d| d.contains("look like an endless set") && d.contains("/cal?")), "{said:?}");
+    assert!(said.iter().any(|d| d.contains("look like an endless set") && d.contains("/loop/")), "{said:?}");
+    assert!(!said.iter().any(|d| d.contains("page limit")));
+
+    // a depth set by the person is kept to, and said
+    let mut r = recipe();
+    r.pack.name = Some("Shallow".into());
+    r.crawl.max_depth = Some(3);
+    let o = convert(&format!("{base}/index.html"), &d.path().join("s.wax"), &r).unwrap();
+    let wr = WaxReader::open(d.path().join("s.wax")).unwrap();
+    assert!(wr.contains("list/p3.html").unwrap() && !wr.contains("list/p4.html").unwrap(), "p3 is 3 clicks away, p4 is 4");
+    assert!(o.notes.notes.iter().any(|n| n.detail.contains("more than 3 clicks")), "a depth limit is reported, not silent");
 }
 
 // ===========================================================================

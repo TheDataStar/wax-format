@@ -15,8 +15,12 @@
 //! * **Manners.** Every request names WSS in its `User-Agent`; `robots.txt`
 //!   is read first and obeyed (its `Crawl-delay` can only slow the crawl
 //!   down); requests are spaced by the recipe's delay.
-//! * **Limits.** `max_pages` URLs and `max_depth` links from the start page.
-//!   What a limit leaves out is reported.
+//! * **Limits.** None by default: everything inside the part of the site is
+//!   captured. `max_pages` URLs and `max_depth` links from the start page
+//!   can be set. A trap guard always runs instead: addresses that look
+//!   endless (one path with ever more query strings, a path that repeats a
+//!   folder or grows past [`MAX_PATH_LEN`]) stop being followed. What a
+//!   limit or the guard leaves out is reported, never dropped quietly.
 //! * **Offline result.** After the crawl, every reference to a captured URL
 //!   is rewritten to its pack path (root-relative, like zim2wax, since a pack
 //!   is served at its own hostname's root, contract §8). The URL → pack path
@@ -32,7 +36,7 @@ use crate::refs::{self, RefKind};
 use crate::report::NoteKind;
 use anyhow::{bail, Context, Result};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::Read;
 use std::time::{Duration, Instant};
 use url::Url;
@@ -44,6 +48,51 @@ pub const USER_AGENT: &str = concat!("wss/", env!("CARGO_PKG_VERSION"), " (DeltO
 pub const ROBOTS_TOKEN: &str = "wss";
 /// Largest response read; anything bigger is reported, not held in memory.
 pub const MAX_RESPONSE_BYTES: u64 = 256 * 1024 * 1024;
+
+/// Longest page path followed. Real sites stay far below; a path that keeps
+/// growing is a link loop (`a/b/a/b/…`).
+pub const MAX_PATH_LEN: usize = 1024;
+/// Most times one folder name may appear in a followed path.
+pub const MAX_SEGMENT_REPEATS: usize = 3;
+/// Most query-string versions of one path followed (`/calendar?month=…`).
+/// Real listings (`?page=2`) stay well under it; a calendar or a filter
+/// grid that makes up addresses as it goes does not.
+pub const MAX_QUERY_VARIANTS: usize = 500;
+
+/// The crawler's own guard against address spaces with no end. It replaces
+/// a fixed page limit: a site of any size is captured, but a calendar that
+/// links to next month forever is not.
+#[derive(Default)]
+struct TrapGuard {
+    variants: HashMap<String, usize>,
+}
+
+impl TrapGuard {
+    /// `Some(what)` names the address family when `url` should not be followed.
+    fn check(&mut self, url: &Url) -> Option<String> {
+        let path = url.path();
+        let family = format!("{}{}", url.origin().ascii_serialization(), path);
+        if path.len() > MAX_PATH_LEN {
+            return Some(format!("{}…", &family[..family.len().min(80)]));
+        }
+        let mut counts: HashMap<&str, usize> = HashMap::new();
+        for seg in path.split('/').filter(|s| !s.is_empty()) {
+            let n = counts.entry(seg).or_default();
+            *n += 1;
+            if *n > MAX_SEGMENT_REPEATS {
+                return Some(format!("{}…", &family[..family.len().min(80)]));
+            }
+        }
+        if url.query().is_some() {
+            let n = self.variants.entry(family.clone()).or_default();
+            *n += 1;
+            if *n > MAX_QUERY_VARIANTS {
+                return Some(format!("{family}?…"));
+            }
+        }
+        None
+    }
+}
 
 /// Parsed robots.txt rules for WSS.
 #[derive(Debug, Default, Clone)]
@@ -472,7 +521,7 @@ pub fn import_observed(start: &str, recipe: &Recipe, obs: &dyn Observer) -> Resu
             let wanted = same_site(&u, &start)
                 && u.path().starts_with(&prefix)
                 && !c.exclude.iter().any(|x| u.path().contains(x.as_str()));
-            if wanted && 1 <= c.max_depth && seen.insert(u.to_string()) {
+            if wanted && c.max_depth.is_none_or(|d| 1 <= d) && seen.insert(u.to_string()) {
                 queue.push_back((u, 1, RefKind::Link));
             }
         }
@@ -481,6 +530,9 @@ pub fn import_observed(start: &str, recipe: &Recipe, obs: &dyn Observer) -> Resu
     // robots.txt of each file host, read when it is first needed
     let mut host_robots: BTreeMap<String, Robots> = BTreeMap::new();
     let mut scripts_left = 0u64;
+    let mut too_deep = 0u64;
+    let mut trap = TrapGuard::default();
+    let mut trapped: BTreeMap<String, u64> = BTreeMap::new();
     let mut external: BTreeMap<String, u64> = BTreeMap::new();
     let mut fetched = 0usize;
     let mut last: Option<Instant> = None;
@@ -494,13 +546,13 @@ pub fn import_observed(start: &str, recipe: &Recipe, obs: &dyn Observer) -> Resu
     };
     while let Some((url, depth, _)) = queue.pop_front() {
         progress::check(obs)?;
-        if fetched >= c.max_pages {
+        if let Some(limit) = c.max_pages.filter(|&m| fetched >= m) {
             let left = queue.len() as u64 + 1;
-            obs.event(Event::LimitReached { limit: c.max_pages, left });
+            obs.event(Event::LimitReached { limit, left });
             staged.skip_n(
                 NoteKind::UncapturedPage,
                 url.as_str(),
-                format!("the page limit ({}) was reached; {left} queued URLs were not fetched", c.max_pages),
+                format!("the page limit you set ({limit}) was reached; {left} queued URLs were not fetched"),
                 left,
             );
             break;
@@ -634,11 +686,26 @@ pub fn import_observed(start: &str, recipe: &Recipe, obs: &dyn Observer) -> Resu
             }
             let target = key(&target);
             let in_scope = match kind {
-                RefKind::Link => target.path().starts_with(&prefix) && depth < c.max_depth,
+                RefKind::Link => target.path().starts_with(&prefix),
                 RefKind::Resource => true,
             };
             if !in_scope || c.exclude.iter().any(|x| target.path().contains(x.as_str())) {
                 continue;
+            }
+            if seen.contains(target.as_str()) {
+                continue;
+            }
+            if kind == RefKind::Link && c.max_depth.is_some_and(|d| depth >= d) {
+                seen.insert(target.to_string());
+                too_deep += 1;
+                continue;
+            }
+            if kind == RefKind::Link {
+                if let Some(why) = trap.check(&target) {
+                    seen.insert(target.to_string());
+                    *trapped.entry(why).or_default() += 1;
+                    continue;
+                }
             }
             if seen.insert(target.to_string()) {
                 let next_depth = if kind == RefKind::Link { depth + 1 } else { depth };
@@ -650,6 +717,23 @@ pub fn import_observed(start: &str, recipe: &Recipe, obs: &dyn Observer) -> Resu
 
     if entry.is_none() {
         bail!("nothing was captured from {start}; see the notes for why");
+    }
+    if too_deep > 0 {
+        let d = c.max_depth.unwrap_or_default();
+        staged.skip_n(
+            NoteKind::UncapturedPage,
+            "pages further from the start page",
+            format!("{too_deep} pages more than {d} clicks from the start page were not followed, as you set"),
+            too_deep,
+        );
+    }
+    for (what, n) in trapped {
+        staged.skip_n(
+            NoteKind::UncapturedPage,
+            &what,
+            format!("{n} addresses under {what} were not followed: they look like an endless set the site makes up as you go (a calendar, filters, repeated folders)"),
+            n,
+        );
     }
     if scripts_left > 0 {
         staged.note_n(

@@ -85,9 +85,12 @@ try {
   ok(await p.isVisible("text=The site lists 2 pages here in its sitemap"), "the site's sitemap is noticed");
   await shot("02-site-check");
 
+  ok(await p.isVisible("text=every page in this part of the site, with no limit"), "there is no page limit unless one is set");
   await p.click("summary:has-text(\"Change what's captured\")");
+  ok(await p.inputValue("#c-pages") === "" && await p.inputValue("#c-depth") === "", "the page and depth limits start empty");
   await p.fill("#c-delay", "0.2");
   await p.fill("#c-pages", "40");
+  await p.fill("#c-depth", "8");
   await shot("03-what-is-captured", true);
   await p.click("text=Check again with these settings");
   await p.waitForSelector("text=One request every 0.2 s");

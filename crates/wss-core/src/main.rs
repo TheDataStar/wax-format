@@ -160,10 +160,10 @@ struct RecipeArgs {
     /// The previous edition, whose dictionary is carried forward.
     #[arg(long)]
     carry_dictionary_from: Option<PathBuf>,
-    /// Website capture: stop after this many URLs.
+    /// Website capture: stop after this many URLs (default: no limit).
     #[arg(long)]
     max_pages: Option<usize>,
-    /// Website capture: links followed from the start page.
+    /// Website capture: links followed from the start page (default: no limit).
     #[arg(long)]
     max_depth: Option<usize>,
     /// Website capture: only follow pages under this path.
@@ -242,11 +242,11 @@ impl RecipeArgs {
         set!(b.sign_key, self.sign_key);
         set!(b.carry_dictionary_from, self.carry_dictionary_from);
         let c = &mut r.crawl;
-        if let Some(v) = self.max_pages {
-            c.max_pages = v;
+        if self.max_pages.is_some() {
+            c.max_pages = self.max_pages;
         }
-        if let Some(v) = self.max_depth {
-            c.max_depth = v;
+        if self.max_depth.is_some() {
+            c.max_depth = self.max_depth;
         }
         set!(c.path_prefix, self.path_prefix);
         c.exclude.extend(self.exclude);

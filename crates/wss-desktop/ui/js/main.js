@@ -266,12 +266,20 @@ function aboutForm(init, { needsLicence = true } = {}) {
   return { el, read };
 }
 
+/** When a capture stops, in words. No limit unless the person set one. */
+function stopsAfter(c) {
+  const parts = [];
+  if (c.max_pages) parts.push(`${num(c.max_pages)} pages`);
+  if (c.max_depth != null) parts.push(`at most ${c.max_depth} ${c.max_depth === 1 ? "click" : "clicks"} from the start page`);
+  return parts.length ? parts.join(", ") : "Nothing left to find: every page in this part of the site, with no limit. Addresses that never end, like a calendar's next month, are noticed and not followed.";
+}
+
 /** The crawl settings, behind "Change what's captured". */
 function crawlForm(c, probe) {
   const f = (id, label, input, hint) => h("div.field", h("label", { for: id }, label), input, hint ? h("div.hint", hint) : null);
   const prefix = h("input", { type: "text", id: "c-prefix", value: c.path_prefix ?? probe?.path_prefix ?? "/", spellcheck: "false" });
-  const pages = h("input", { type: "number", id: "c-pages", min: "1", value: c.max_pages });
-  const depth = h("input", { type: "number", id: "c-depth", min: "0", value: c.max_depth });
+  const pages = h("input", { type: "number", id: "c-pages", min: "1", value: c.max_pages ?? "", placeholder: "No limit" });
+  const depth = h("input", { type: "number", id: "c-depth", min: "0", value: c.max_depth ?? "", placeholder: "No limit" });
   const delay = h("input", { type: "number", id: "c-delay", min: "0", step: "0.1", value: c.delay_ms / 1000 });
   const excl = h("textarea", { id: "c-excl", rows: 3, spellcheck: "false", placeholder: "/login\n/search" }, (c.exclude || []).join("\n"));
   const hosts = h("textarea", { id: "c-hosts", rows: 2, spellcheck: "false", placeholder: "images.example.org" }, (c.file_hosts || []).join("\n"));
@@ -288,8 +296,8 @@ function crawlForm(c, probe) {
   const el = h("div",
     f("c-prefix", "Stay inside this part of the site", prefix, "Only pages whose address starts with this are followed. Pictures and styles they use are saved from anywhere on the same site."),
     h("div.row3",
-      f("c-pages", "Most pages to save", pages),
-      f("c-depth", "How many clicks deep", depth, "Counted from the start page."),
+      f("c-pages", "Most pages to save", pages, "Leave empty to save the whole part of the site."),
+      f("c-depth", "How many clicks deep", depth, "Counted from the start page. Leave empty for no limit."),
       f("c-delay", "Pause between requests (seconds)", delay, "Kinder to the site. Its robots.txt can only make this longer.")),
     f("c-excl", "Skip addresses containing", excl, "One per line, like /login or /search."),
     h("div.field", noScriptsEl, sitemapEl),
@@ -298,8 +306,8 @@ function crawlForm(c, probe) {
     el,
     read() {
       return {
-        max_pages: Math.max(1, parseInt(pages.value, 10) || c.max_pages),
-        max_depth: Math.max(0, parseInt(depth.value, 10) || 0),
+        max_pages: pages.value.trim() === "" ? null : Math.max(1, parseInt(pages.value, 10) || 1),
+        max_depth: depth.value.trim() === "" ? null : Math.max(0, parseInt(depth.value, 10) || 0),
         path_prefix: prefix.value.trim() || null,
         exclude: excl.value.split("\n").map((s) => s.trim()).filter(Boolean),
         delay_ms: Math.max(0, Math.round(Number(delay.value) * 1000) || 0),
@@ -365,7 +373,7 @@ async function newWebsite(params) {
     const scope = h("dl.scope",
       h("dt", "Start page"), h("dd.mono", p.final_url),
       h("dt", "Follows links in"), h("dd", h("span.mono", `${new URL(p.final_url).host}${p.path_prefix}`), " and below"),
-      h("dt", "Stops after"), h("dd", `${num(crawl.max_pages)} pages, at most ${crawl.max_depth} clicks from the start page`),
+      h("dt", "Stops after"), h("dd", stopsAfter(crawl)),
       h("dt", "Pace"), h("dd", `One request every ${sec(p.delay_ms)} s`, p.site_delay_ms && p.site_delay_ms > crawl.delay_ms ? " (the site asks for this)" : ""));
     const checks = h("ul.checks",
       p.has_robots_txt
@@ -579,7 +587,8 @@ function liveTab(body, id, data) {
       bar.firstChild.style.width = `${Math.round((100 * j.built[0]) / Math.max(1, j.built[1]))}%`;
       line.replaceChildren(h("span", `Compressing and indexing: ${num(j.built[0])} of ${num(j.built[1])} files`), h("span", duration(elapsed)));
     } else if (capture && P.kind === "website") {
-      const total = Math.min(c.done + c.queued, data.project.recipe.crawl.max_pages);
+      const cap = data.project.recipe.crawl.max_pages;
+      const total = cap ? Math.min(c.done + c.queued, cap) : c.done + c.queued;
       bar.className = c.done ? "progress" : "progress indet";
       bar.firstChild.style.width = `${Math.round((100 * c.done) / Math.max(1, total))}%`;
       line.replaceChildren(h("span", `${num(c.done)} addresses checked of ${num(total)} found so far`), h("span", duration(elapsed)));
@@ -772,7 +781,7 @@ function sizeStat(b) {
 function sentence(p) {
   const n = p.count;
   switch (p.kind) {
-    case "uncaptured_page": return `${n === 1 ? "address was" : "addresses were"} not saved: blocked by the site's rules, missing, or past the page limit.`;
+    case "uncaptured_page": return `${n === 1 ? "address was" : "addresses were"} not saved: blocked by the site's rules, missing, past a limit you set, or part of an endless set of addresses.`;
     case "external_reference": return `${n === 1 ? "site is" : "other sites are"} linked to. Those links stay as they are and won't open offline.`;
     case "unsupported_type": return `${n === 1 ? "file is" : "files are"} a kind packs can't carry yet.`;
     case "no_searchable_text": return `${n === 1 ? "file has" : "files have"} no text search can read, such as a scanned PDF.`;
@@ -874,7 +883,7 @@ async function checkTab(body, data) {
       h("ul.items", g.rows.map(rowFn)),
       g.count > g.rows.length ? h("p.small.muted", `Showing the first ${num(g.rows.length)}. The full list is in the report beside the pack.`) : null);
   const notCarriedHelp = {
-    uncaptured_page: ["Addresses not saved", "Pages and files the capture reached but did not keep. Each says why: the site's rules, an error from the site, or a limit you set."],
+    uncaptured_page: ["Addresses not saved", "Pages and files the capture reached but did not keep. Each says why: the site's rules, an error from the site, a limit you set, or addresses that never end (a calendar that always links to next month)."],
     unsupported_type: ["Kinds of file packs can't carry yet", "Saved nowhere; listed so you know they existed."],
     no_searchable_text: ["Files search can't read", "Kept in the pack, but search won't find them (a scanned PDF, say)."],
     invalid_path: ["Names a pack can't use", "Files whose names can't be a path inside a pack."],

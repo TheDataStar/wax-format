@@ -109,10 +109,13 @@ impl Default for BuildSettings {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields, default)]
 pub struct CrawlSettings {
-    /// Stop after this many fetched URLs.
-    pub max_pages: usize,
-    /// Links followed away from the start page.
-    pub max_depth: usize,
+    /// Stop after this many fetched URLs. `None` (the default): no limit,
+    /// the whole part of the site is captured.
+    pub max_pages: Option<usize>,
+    /// Links followed away from the start page. `None` (the default): no
+    /// limit. Endless address spaces are caught by the crawler's own trap
+    /// guard (`importers::web`), not by this.
+    pub max_depth: Option<usize>,
     /// Only URLs whose path starts with this are captured. Default: the
     /// directory of the start URL.
     pub path_prefix: Option<String>,
@@ -139,8 +142,8 @@ pub struct CrawlSettings {
 impl Default for CrawlSettings {
     fn default() -> Self {
         CrawlSettings {
-            max_pages: 1000,
-            max_depth: 8,
+            max_pages: None,
+            max_depth: None,
             path_prefix: None,
             exclude: Vec::new(),
             delay_ms: 1000,
