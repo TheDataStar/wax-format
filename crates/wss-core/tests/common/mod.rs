@@ -146,6 +146,12 @@ pub fn epub(title: &str, rights: Option<&str>, chapters: &[(&str, &str)], extra:
 /// Serve `site` (path → (content type, body)) on a local port until the test
 /// ends. Unknown paths are 404. Returns the base URL.
 pub fn serve(site: Vec<(&'static str, &'static str, Vec<u8>)>) -> String {
+    serve_fn(move |target| site.iter().find(|(p, _, _)| *p == target).map(|(_, c, b)| (c.to_string(), b.clone())))
+}
+
+/// Like [`serve`], with every answer made by `answer(path and query)`:
+/// `Some((content type, body))`, or `None` for a 404.
+pub fn serve_fn(answer: impl Fn(&str) -> Option<(String, Vec<u8>)> + Send + 'static) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     std::thread::spawn(move || {
@@ -163,7 +169,7 @@ pub fn serve(site: Vec<(&'static str, &'static str, Vec<u8>)>) -> String {
                 }
             }
             let target = line.split_whitespace().nth(1).unwrap_or("/").to_string();
-            let resp = match site.iter().find(|(p, _, _)| *p == target) {
+            let resp = match answer(&target).as_ref().map(|(c, b)| (&(), c.as_str(), b)) {
                 Some((_, ctype, body)) if ctype.starts_with("redirect:") => format!(
                     "HTTP/1.1 301 Moved\r\nLocation: {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
                     &ctype["redirect:".len()..]
