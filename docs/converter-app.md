@@ -191,8 +191,10 @@ the source and licence when they live on another page.
   capture, no page errors. `SHOTS=<folder>` also saves screenshots.
 * The Tauri window builds on Linux (WebKitGTK), and `.deb` installers build
   there. Windows and macOS installers come from
-  `.github/workflows/converter-app.yml` (stage 5); see the first run's
-  results before saying they work.
+  `.github/workflows/converter-app.yml` (stage 5): its first full run
+  (2026-12-04, run 47289997116) built all three, Windows `.msi`/`.exe`
+  12 MB, macOS `.dmg` 13 MB, Linux `.deb`/`.AppImage` 92 MB zipped. Not yet
+  opened on a real Windows PC or Mac.
 
 ## 7. Installers (stage 5)
 
