@@ -123,6 +123,17 @@ pub struct CrawlSettings {
     pub delay_ms: u64,
     /// Per-request timeout, in seconds.
     pub timeout_secs: u64,
+    /// Leave every script out: `<script>` elements are removed from pages
+    /// (a `<noscript>` fallback is shown instead) and script files are not
+    /// fetched. For sites whose pages show their content without scripts.
+    pub leave_out_scripts: bool,
+    /// Also start from the pages the site lists in its sitemap (named in
+    /// robots.txt, else `/sitemap.xml`), within the same part of the site.
+    pub use_sitemap: bool,
+    /// Other sites whose files a page needs to show properly (pictures,
+    /// styles, fonts) are fetched from too, e.g. `images.example.org`.
+    /// Pages there are never followed.
+    pub file_hosts: Vec<String>,
 }
 
 impl Default for CrawlSettings {
@@ -134,6 +145,9 @@ impl Default for CrawlSettings {
             exclude: Vec::new(),
             delay_ms: 1000,
             timeout_secs: 30,
+            leave_out_scripts: false,
+            use_sitemap: false,
+            file_hosts: Vec::new(),
         }
     }
 }

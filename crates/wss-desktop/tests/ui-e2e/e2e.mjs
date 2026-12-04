@@ -28,8 +28,17 @@ function ok(cond, what) {
 const birds = ["robin", "wren", "blackbird", "blue tit", "goldfinch", "magpie", "sparrow", "starling", "jay", "dunnock", "nuthatch", "chaffinch"];
 const slug = (b) => b.replace(/ /g, "-");
 const page = (title, body) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title><link rel="stylesheet" href="/guide/style.css"></head><body><nav><a href="/guide/">Home</a> <a href="/guide/birds.html">Birds</a></nav>${body}<footer>CC BY 4.0, Garden Club. <a href="https://forum.example.net/">Forum</a></footer></body></html>`;
+// a second site the pages take pictures from
+const pics = createServer((req, res) => {
+  if (req.url === "/robin.png") { res.writeHead(200, { "content-type": "image/png" }); return res.end(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64")); }
+  res.writeHead(404); res.end();
+}).listen(0, "127.0.0.1");
+await new Promise((r) => pics.once("listening", r));
+const PICS = `http://127.0.0.1:${pics.address().port}`;
+
 const site = {
   "/robots.txt": ["text/plain", "User-agent: *\nDisallow: /guide/staff/\n"],
+  "/sitemap.xml": ["application/xml", `<urlset><url><loc>/guide/</loc></url><url><loc>/guide/birds.html</loc></url></urlset>`],
   "/guide/": ["text/html", page("Garden Bird Guide", `<h1>Garden Bird Guide</h1><p>Birds seen from the classroom window.</p><a href="birds.html">All birds</a> <a href="staff/notes.html">Staff notes</a> <a href="poster.pdf">Poster</a> <a href="https://video.example.com/">Video</a>`)],
   "/guide/style.css": ["text/css", "body{font-family:Georgia,serif;max-width:700px;margin:auto;background:#fbf8f1}h1{color:#2f5d37}"],
   "/guide/birds.html": ["text/html", page("All birds", birds.map((b) => `<p><a href="b/${slug(b)}.html">${b}</a></p>`).join(""))],
@@ -70,6 +79,7 @@ try {
   ok(await p.isVisible("text=It links to 2 pages we'll follow."), "the site check counts the links it will follow");
   ok(await p.isVisible("text=1 links go to other sites") || await p.isVisible("text=links go to other sites"), "links to other sites are called out");
   ok(await p.isVisible("text=One request every 1 s"), "the pace is shown");
+  ok(await p.isVisible("text=The site lists 2 pages here in its sitemap"), "the site's sitemap is noticed");
   await shot("02-site-check");
 
   await p.click("summary:has-text(\"Change what's captured\")");
@@ -179,6 +189,7 @@ try {
   site["/guide/b/robin.html"] = ["text/html", page("robin", "<h1>robin</h1><p>The robin sings all winter.</p>")];
   site["/guide/b/owl.html"] = ["text/html", page("owl", "<h1>owl</h1><p>The tawny owl calls at night.</p>")];
   site["/guide/birds.html"][1] += `<p><a href="b/owl.html">owl</a></p>`;
+  site["/guide/b/robin.html"][1] = site["/guide/b/robin.html"][1].replace("</h1>", `</h1><img src="${PICS}/robin.png" alt="">`);
   await p.click("#nav-home");
   await p.click(".packcard");
   await p.waitForSelector("#editions");
@@ -208,6 +219,26 @@ try {
   ok(ex.includes("Saved") && ex.includes("Not signed"), "the pack is saved to a folder, said plainly unsigned");
   await shot("13-save-for-a-box", true);
 
+  // pictures from another site, and a page only scripts would fill
+  site["/guide/app.html"] = ["text/html", `<!doctype html><html><head><title>Bird app</title><script src="app.js"></script></head><body><div id="root"></div><noscript>You need to enable JavaScript to run this app.</noscript></body></html>`];
+  site["/guide/birds.html"][1] += `<p><a href="app.html">app</a></p>`;
+  await p.click("text=Capture again");
+  await p.waitForSelector("text=Updated. Have a look at what changed", { timeout: 30000 });
+  await p.click('role=tab[name="Things to check"]');
+  await p.waitForSelector("details.group");
+  ok(await p.isVisible('details.group:has-text("Pages that show almost nothing")'), "a page only scripts would fill is called out");
+  await p.click('details.group:has-text("Other sites linked to") summary');
+  await p.click(`li:has-text("${PICS}") .add-host`);
+  await p.waitForSelector("text=Added. Capture again to save them.");
+  await shot("14-other-sites", true);
+  await p.click("text=Capture again");
+  await p.waitForSelector("text=Updated. Have a look at what changed", { timeout: 30000 });
+  ok((await p.textContent("#editions")).includes("1 new"), "the other site's picture is saved on the next capture");
+  await p.click('role=tab[name="Pages"]');
+  await p.click('.filters button:has-text("Pictures")').catch(() => p.click('button:has-text("Pictures")'));
+  await p.waitForSelector(".filelist li:has-text(\"_sites/\")");
+  ok(true, "the picture is kept in the pack, apart from the site's own files");
+
   // a second capture, stopped halfway
   await p.click("#nav-home");
   await p.click(".packcard");
@@ -228,4 +259,5 @@ try {
 } finally {
   await browser.close();
   server.close();
+  pics.close();
 }

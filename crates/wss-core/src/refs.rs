@@ -213,6 +213,74 @@ pub fn rewrite_css(css: &str, f: &mut dyn FnMut(RefKind, &str) -> Option<String>
     out
 }
 
+/// Remove every script from a page: `<script>` elements (data blocks such
+/// as `application/ld+json` are kept), `<link>` tags that preload scripts,
+/// and the `<noscript>` tags themselves, so their fallback content shows.
+/// Comments are left as they are. Returns the page and how many scripts
+/// went.
+pub fn strip_scripts(html: &str) -> (String, usize) {
+    let lower = html.to_ascii_lowercase();
+    let b = lower.as_bytes();
+    let mut out = String::with_capacity(html.len());
+    let mut i = 0;
+    let mut n = 0;
+    let tag_at = |at: usize, name: &str| {
+        lower[at..].starts_with(name) && matches!(b.get(at + name.len()), Some(c) if c.is_ascii_whitespace() || *c == b'>' || *c == b'/')
+    };
+    let tag_end = |at: usize| -> usize {
+        // the `>` that closes the tag, outside quoted values
+        let mut q: Option<u8> = None;
+        let mut j = at;
+        while j < b.len() {
+            match (q, b[j]) {
+                (None, b'"' | b'\'') => q = Some(b[j]),
+                (Some(c), x) if x == c => q = None,
+                (None, b'>') => return j + 1,
+                _ => {}
+            }
+            j += 1;
+        }
+        b.len()
+    };
+    while let Some(off) = lower[i..].find('<') {
+        let at = i + off;
+        out.push_str(&html[i..at]);
+        if lower[at..].starts_with("<!--") {
+            let end = lower[at..].find("-->").map(|e| at + e + 3).unwrap_or(b.len());
+            out.push_str(&html[at..end]);
+            i = end;
+        } else if tag_at(at, "<script") {
+            let open_end = tag_end(at);
+            let open = &lower[at..open_end];
+            let close = lower[open_end..].find("</script").map(|e| open_end + e).unwrap_or(b.len());
+            let end = if close < b.len() { tag_end(close) } else { b.len() };
+            if ["application/ld+json", "application/json"].iter().any(|t| open.contains(t)) {
+                out.push_str(&html[at..end]);
+            } else {
+                n += 1;
+            }
+            i = end;
+        } else if tag_at(at, "<noscript") || tag_at(at, "</noscript") {
+            i = tag_end(at);
+        } else if tag_at(at, "<link") {
+            let end = tag_end(at);
+            let t = &lower[at..end];
+            let script = t.contains("modulepreload") || (t.contains("preload") && (t.contains("as=script") || t.contains("as=\"script\"") || t.contains("as='script'")));
+            if script {
+                n += 1;
+            } else {
+                out.push_str(&html[at..end]);
+            }
+            i = end;
+        } else {
+            out.push('<');
+            i = at + 1;
+        }
+    }
+    out.push_str(&html[i..]);
+    (out, n)
+}
+
 /// Collect every reference without changing anything.
 pub fn collect_html(html: &str) -> Vec<(RefKind, String)> {
     let mut v = Vec::new();
@@ -264,6 +332,18 @@ mod tests {
             out,
             r#"<div style="background-image:url('/pack//img/a.png')">x</div><p style='background:url("/pack/b.png") no-repeat'></p><i style="background:url(&quot;/pack/c.png&quot;)"></i><b style="color:red"></b>"#
         );
+    }
+
+    #[test]
+    fn scripts_are_stripped_and_noscript_fallbacks_shown() {
+        let h = r#"<head><script src="app.js"></script><SCRIPT type="module">import "./x.js"; if (a < b) {}</SCRIPT><script type="application/ld+json">{"a":1}</script><link rel="modulepreload" href="m.js"><link rel=preload as=script href=p.js><link rel="stylesheet" href="s.css"></head><body><!-- <script>kept</script> --><noscript><p>Turn on scripts</p></noscript><p data-x='>'>Text</p><scripted-thing>ok</scripted-thing></body>"#;
+        let (out, n) = strip_scripts(h);
+        assert_eq!(n, 4);
+        assert_eq!(
+            out,
+            r#"<head><script type="application/ld+json">{"a":1}</script><link rel="stylesheet" href="s.css"></head><body><!-- <script>kept</script> --><p>Turn on scripts</p><p data-x='>'>Text</p><scripted-thing>ok</scripted-thing></body>"#
+        );
+        assert_eq!(strip_scripts("<p>none</p>"), ("<p>none</p>".to_string(), 0));
     }
 
     #[test]

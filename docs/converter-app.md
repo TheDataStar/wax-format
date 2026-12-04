@@ -63,6 +63,8 @@ wss-desktop::Studio
 | Editions (stage 3) | Every edition since the pack was last built from nothing, newest first, each with its number and what changed ("2 files changed, 1 new; a box that has the last edition downloads 54 KB"). The newest update can be undone (pressed twice), which puts the pack back byte for byte, with that edition's report and number. |
 | Save for a box (stage 3) | Copies the pack to a folder or USB drive, signed first when a signing key (a minisign key file, its password typed each time and never kept) is chosen; says plainly when it is unsigned, since a box takes only signed packs from a drive. Warns when the pack is not marked reviewed. |
 | Your notes (stage 3) | Free text per pack, saved as it is typed. |
+| Capture settings (stage 4) | Under "Change what's captured", besides the part of the site, limits, pace and skipped addresses: **Leave out scripts** (scripts taken out of pages, their `<noscript>` fallback shown, script files not fetched), **Also start from the site's page list** (its sitemap, within the same part of the site; the site check says how many pages it lists) and **Also save pictures and styles from these sites** (named file hosts; their files are kept under `_sites/<host>/`, their own robots.txt obeyed, their pages never followed). |
+| Things to check, stage 4 | Each other site that pages load files from has **Save files from this site too**, which adds it to the file hosts for the next capture. **Pages that show almost nothing**: fewer than 8 words, or a page that says it needs JavaScript, so its content is built by scripts and the pack holds an empty shell. |
 | Settings (per pack) | The same form plus the crawl settings, the path of the recipe file, delete. |
 | Settings | Dark (default), light or match the computer; colour-blind colours; where packs are kept. |
 
@@ -144,6 +146,16 @@ stages 2–3**, confirmed with `wss` on `main` against a local mock site:
 * Real first targets suggested: a design gallery under MIT and a
   cheat-sheet site under GPL-3.0; a PhET ZIM through the ZIM import.
 
+**Closed in stage 4 (2026-12-04):** leave out scripts; named extra hosts
+for pictures, offered from the other sites pages load files from; a
+redirect to a sign-in page anywhere in a crawl is skipped and said plainly
+(the start page stops the capture); a page served as plain text or bytes is
+read as a page; starting from `sitemap.xml` (or robots.txt's `Sitemap:`
+lines, following sitemap indexes, compressed ones not read) with the page
+count shown first. **Still open from the review:** "save the page as I see
+it" through a headless browser, scripts an app loads later, and entering
+the source and licence when they live on another page.
+
 ## 5. Open, not invented
 
 * **The icon set** (contract §13.2): the window uses the WebOS shell's
@@ -172,8 +184,10 @@ stages 2–3**, confirmed with `wss` on `main` against a local mock site:
 * `cargo test -p wss-core`: observed builds write the same bytes, every URL
   is reported, a stopped build leaves nothing, the site check.
 * `crates/wss-desktop/tests/ui-e2e/run.sh`: the real page in Chromium through
-  the development server, 41 checks from an empty home through Pages,
+  the development server, 45 checks from an empty home through Pages,
   Things to check and Search, a changed site captured again as an update and
-  undone, notes, saving for a box, to a stopped capture, no page errors. `SHOTS=<folder>` also saves screenshots.
+  undone, notes, saving for a box, the sitemap noticed, a page only scripts
+  would fill, pictures from another site added and captured, to a stopped
+  capture, no page errors. `SHOTS=<folder>` also saves screenshots.
 * The Tauri window builds on Linux (WebKitGTK); not yet run on Windows or
   macOS.

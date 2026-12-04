@@ -830,3 +830,57 @@ fn a_site_check_reads_an_html_robots_txt_as_no_rules_and_names_sign_in_pages() {
     assert!(wss_core::importers::web::looks_like_sign_in(&u("https://accounts.google.com/o/oauth2")));
     assert!(!wss_core::importers::web::looks_like_sign_in(&u("https://example.org/blog/login-tips.html")));
 }
+
+#[test]
+fn a_capture_can_leave_scripts_out_fetch_named_file_hosts_and_start_from_the_sitemap() {
+    let pics = serve(vec![
+        ("/robots.txt", "text/plain", b"User-agent: *\nDisallow: /private/\n".to_vec()),
+        ("/img/heron.png", "image/png", png()),
+        ("/private/x.png", "image/png", png()),
+        ("/page.html", "text/html", b"<p>never followed</p>".to_vec()),
+    ]);
+    let pics_host = pics.trim_start_matches("http://").to_string();
+    let base = serve(vec![
+        ("/robots.txt", "text/plain", b"User-agent: *\nAllow: /\nSitemap: /maps/site.xml\n".to_vec()),
+        ("/maps/site.xml", "application/xml", br#"<?xml version="1.0"?><sitemapindex><sitemap><loc>/maps/pages.xml</loc></sitemap></sitemapindex>"#.to_vec()),
+        ("/maps/pages.xml", "application/xml", br#"<urlset><url><loc>/wiki/hidden.html</loc></url><url><loc>/other/out.html</loc></url></urlset>"#.to_vec()),
+        ("/wiki/", "text/html", format!(r#"<html><head><title>Wetlands</title><script src="/js/app.js"></script><link rel="modulepreload" href="/js/m.js"></head><body><h1>Wetlands</h1><noscript><p>Shown without scripts</p></noscript><img src="{pics}/img/heron.png"><img src="{pics}/private/x.png"><a href="{pics}/page.html">pics page</a><a href="login-only.html">members</a><script>document.write("x")</script></body></html>"#).into_bytes()),
+        ("/wiki/hidden.html", "text/plain", b"<!doctype html><html><head><title>Hidden</title></head><body><p>Only the sitemap lists this marsh page.</p></body></html>".to_vec()),
+        ("/wiki/login-only.html", "redirect:/users/sign_in", vec![]),
+        ("/users/sign_in", "text/html", b"<form>sign in</form>".to_vec()),
+        ("/other/out.html", "text/html", b"<p>outside the part captured</p>".to_vec()),
+        ("/js/app.js", "text/javascript", b"console.log(1)".to_vec()),
+    ]);
+    let d = tempfile::tempdir().unwrap();
+    let out = d.path().join("w.wax");
+    let mut r = recipe();
+    r.crawl.leave_out_scripts = true;
+    r.crawl.use_sitemap = true;
+    r.crawl.file_hosts = vec![pics_host.clone()];
+    let probe = wss_core::importers::web::probe(&format!("{base}/wiki/"), &r).unwrap();
+    assert_eq!(probe.sitemap_pages, Some(1), "the sitemap index is followed; only the part captured counts");
+
+    let o = convert(&format!("{base}/wiki/"), &out, &r).unwrap();
+    let rd = WaxReader::open(&out).unwrap();
+    let home = String::from_utf8(rd.read("wiki/index.html").unwrap()).unwrap();
+    assert!(!home.contains("<script") && !home.contains("modulepreload"), "{home}");
+    assert!(home.contains("<p>Shown without scripts</p>") && !home.contains("noscript"), "{home}");
+    assert!(!rd.contains("js/app.js").unwrap());
+    let heron = format!("_sites/{}/img/heron.png", pics_host.replace(':', "_"));
+    assert!(rd.contains(&heron).unwrap(), "a named file host's picture is kept");
+    assert!(home.contains(&format!("src=\"/{heron}\"")), "{home}");
+    assert!(!rd.paths().any(|p| p.unwrap().contains("private")), "the file host's robots.txt is obeyed");
+    assert!(!rd.paths().any(|p| p.unwrap().ends_with("page.html")), "pages on a file host are never followed");
+    assert!(home.contains(&format!("{pics}/page.html")));
+    assert!(!rd.contains("users/sign_in").unwrap(), "a sign-in page is not captured");
+    let sign_in = o.notes.notes.iter().find(|n| n.item.ends_with("login-only.html")).expect("the sign-in redirect is reported");
+    assert!(sign_in.detail.contains("sign-in page"), "{}", sign_in.detail);
+    let left = o.notes.notes.iter().find(|n| n.kind == NoteKind::LeftOut).expect("scripts left out are reported");
+    assert!(left.detail.starts_with("3 scripts"), "{}", left.detail);
+    assert!(rd.contains("wiki/hidden.html").unwrap(), "a page only the sitemap lists is captured");
+    assert!(!rd.contains("other/out.html").unwrap(), "sitemap pages outside the part captured are not");
+    let hidden = rd.entry("wiki/hidden.html").unwrap();
+    assert_eq!(hidden.mime.as_deref(), Some("text/html"), "a page served as plain text is still a page");
+    assert_eq!(hidden.title.as_deref(), Some("Hidden"));
+    assert_only_contract_codes(&build_report(&out));
+}

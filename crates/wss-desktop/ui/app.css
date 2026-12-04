@@ -311,3 +311,10 @@ button.link.big:hover { text-decoration: underline; }
 .snip { margin: 6px 0 0; font-size: 14px; color: var(--ink-2); }
 .card.tight { padding: 16px 20px; }
 @media (max-width: 1100px) { .review { grid-template-columns: 1fr; } .filelist { height: 260px; } }
+
+/* tick boxes with a line of help (crawl settings) */
+label.tick { display: flex; gap: 12px; align-items: flex-start; min-height: 44px; padding: 8px 0; cursor: pointer; }
+label.tick input { width: 20px; height: 20px; margin: 2px 0 0; flex: none; }
+label.tick .t { display: block; font-weight: 600; }
+label.tick .hint { display: block; }
+.what .add-host { margin-left: auto; }

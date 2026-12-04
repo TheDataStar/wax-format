@@ -274,13 +274,26 @@ function crawlForm(c, probe) {
   const depth = h("input", { type: "number", id: "c-depth", min: "0", value: c.max_depth });
   const delay = h("input", { type: "number", id: "c-delay", min: "0", step: "0.1", value: c.delay_ms / 1000 });
   const excl = h("textarea", { id: "c-excl", rows: 3, spellcheck: "false", placeholder: "/login\n/search" }, (c.exclude || []).join("\n"));
+  const hosts = h("textarea", { id: "c-hosts", rows: 2, spellcheck: "false", placeholder: "images.example.org" }, (c.file_hosts || []).join("\n"));
+  const tick = (id, checked, label, hint) => {
+    const box = h("input", { type: "checkbox", id });
+    box.checked = !!checked;
+    return [box, h("label.tick", { for: id }, box, h("span", h("span.t", label), h("span.hint", hint)))];
+  };
+  const [noScripts, noScriptsEl] = tick("c-noscripts", c.leave_out_scripts, "Leave out scripts",
+    "Pages are saved without their scripts, showing what they show with scripts off. Good for sites whose pages already show their text; Things to check lists any page left almost empty.");
+  const [sitemap, sitemapEl] = tick("c-sitemap", c.use_sitemap,
+    probe && probe.sitemap_pages ? `Also start from the site's page list (${num(probe.sitemap_pages)} ${probe.sitemap_pages === 1 ? "page" : "pages"} here)` : "Also start from the site's page list",
+    "Many sites list their pages in a sitemap. Pages there are saved even when no link leads to them, still inside this part of the site.");
   const el = h("div",
     f("c-prefix", "Stay inside this part of the site", prefix, "Only pages whose address starts with this are followed. Pictures and styles they use are saved from anywhere on the same site."),
     h("div.row3",
       f("c-pages", "Most pages to save", pages),
       f("c-depth", "How many clicks deep", depth, "Counted from the start page."),
       f("c-delay", "Pause between requests (seconds)", delay, "Kinder to the site. Its robots.txt can only make this longer.")),
-    f("c-excl", "Skip addresses containing", excl, "One per line, like /login or /search."));
+    f("c-excl", "Skip addresses containing", excl, "One per line, like /login or /search."),
+    h("div.field", noScriptsEl, sitemapEl),
+    f("c-hosts", "Also save pictures and styles from these sites", hosts, "One per line, like images.example.org. Only files pages need are saved from them, never their pages."));
   return {
     el,
     read() {
@@ -291,6 +304,9 @@ function crawlForm(c, probe) {
         exclude: excl.value.split("\n").map((s) => s.trim()).filter(Boolean),
         delay_ms: Math.max(0, Math.round(Number(delay.value) * 1000) || 0),
         timeout_secs: c.timeout_secs,
+        leave_out_scripts: noScripts.checked,
+        use_sitemap: sitemap.checked,
+        file_hosts: hosts.value.split("\n").map((s) => s.trim()).filter(Boolean),
       };
     },
   };
@@ -360,7 +376,10 @@ async function newWebsite(params) {
         : h("li.ok", ic("check"), `The start page opens${p.title ? `: “${p.title}”` : ""}.`),
       okToGo && h("li", { class: p.links_in_scope ? "ok" : "warn" }, ic(p.links_in_scope ? "check" : "warn"),
         p.links_in_scope ? `It links to ${num(p.links_in_scope)} pages we'll follow.` : "It links to no pages we would follow. Only this page would be saved; try a page higher up the site."),
-      okToGo && p.links_elsewhere > 0 && h("li.warn", ic("ext"), `${num(p.links_elsewhere)} links go to other sites. Those stay as links and won't open offline.`));
+      okToGo && p.links_elsewhere > 0 && h("li.warn", ic("ext"), `${num(p.links_elsewhere)} links go to other sites. Those stay as links and won't open offline.`),
+      okToGo && p.sitemap_pages && h("li", { class: crawl.use_sitemap ? "ok" : "" }, ic(crawl.use_sitemap ? "check" : "info"),
+        `The site lists ${num(p.sitemap_pages)} ${p.sitemap_pages === 1 ? "page" : "pages"} here in its sitemap. ${crawl.use_sitemap ? "We'll start from those too." : "Under “Change what's captured” you can start from that list too."}`),
+      crawl.leave_out_scripts && h("li", ic("info"), "Scripts will be left out."));
 
     const cf = crawlForm(crawl, p);
     const apply = h("button", { type: "button", onclick: () => { crawl = cf.read(); check(); } }, ic("reload"), "Check again with these settings");
@@ -840,16 +859,33 @@ async function checkTab(body, data) {
     reserved_prefix: ["Names reserved inside packs", "Files in folders packs keep for themselves."],
     not_expanded: ["Kept as downloads", "Files that are packs of their own (a ZIM, an EPUB) kept as downloads."],
     obfuscated_font: ["Scrambled fonts", "The book scrambles these fonts, so another font shows instead."],
+    left_out: ["Left out, as you chose", "Things you asked the capture to leave out, such as scripts."],
+  };
+  const hostOfOrigin = (o) => { try { const u = new URL(o); return u.host; } catch { return o; } };
+  const fileHosts = new Set((P.recipe.crawl.file_hosts || []).map((x) => x.trim().toLowerCase()));
+  const addHost = async (origin, btn) => {
+    const host = hostOfOrigin(origin);
+    const recipe = { ...P.recipe, crawl: { ...P.recipe.crawl, file_hosts: [...(P.recipe.crawl.file_hosts || []), host] } };
+    const ok = await attempt(() => call("save_project", { id: P.id, name: P.name, recipe }));
+    if (!ok) return;
+    P.recipe = ok.project.recipe;
+    fileHosts.add(host.toLowerCase());
+    btn.replaceWith(h("span.small.muted", ic("check"), " Added. Capture again to save them."));
   };
   const groups = [
     group("Links inside the pack that lead nowhere", "A page points at something that isn't in the pack. Pictures and styles come first: a page missing them looks broken. Open a page to see.", r.broken,
-      (row) => h("li", h("div.what", ic(row.resource ? "eye" : "link"), h("span.mono", `/${row.target}`), h("span.tag", row.resource ? "Picture or style" : "Link")), pagesOf(row)), true),
+      (row) => h("li", h("div.what", ic(row.resource ? "eye" : "link"), h("span.mono", `/${row.target}`), h("span.tag", row.resource ? "File the page loads" : "Link")), pagesOf(row)), true),
     ...r.not_carried.map((g) => {
       const [t, help] = notCarriedHelp[g.kind] || [g.kind, ""];
       return group(t, help, g, (row) => h("li", h("div.what", ic("ban"), h("span.mono", row.item)), h("div.small.muted", row.detail)), g.kind === "uncaptured_page");
     }),
     group("Other sites linked to", "These links stay as they are. On a DeltOS box with no internet they won't open. If pictures come from one of these sites, they're missing from the pack.", r.elsewhere,
-      (row) => h("li", h("div.what", ic("ext"), h("span.mono", row.target), row.resource ? h("span.tag.warn", "Pictures or styles from here") : null), pagesOf(row))),
+      (row) => h("li", h("div.what", ic("ext"), h("span.mono", row.target), row.resource ? h("span.tag.warn", "Files pages load come from here") : null,
+        row.resource && P.kind === "website" && !fileHosts.has(hostOfOrigin(row.target).toLowerCase())
+          ? h("button.link.add-host", { type: "button", onclick: (e) => addHost(row.target, e.currentTarget) }, "Save files from this site too") : null), pagesOf(row))),
+    group("Pages that show almost nothing", "These pages have almost no words, or say they need JavaScript. Their content is probably built by scripts in the browser, so the pack holds an empty page. Open one to see.", r.quiet,
+      (row) => h("li", h("div.what", ic("page"), h("button.link", { type: "button", onclick: () => openPage(row.path) }, row.path),
+        h("span.tag", row.asks_for_scripts ? "Says it needs JavaScript" : `${num(row.words)} ${row.words === 1 ? "word" : "words"}`)))),
   ].filter(Boolean);
   body.replaceChildren(
     h("section.card.tight",
