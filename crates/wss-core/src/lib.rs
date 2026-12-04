@@ -34,5 +34,5 @@ pub mod refs;
 pub mod report;
 pub mod stage;
 
-pub use engine::{convert, convert_observed, detect, refresh, refresh_observed, ConvertOutcome, RefreshOutcome, SourceKind};
+pub use engine::{convert, convert_observed, detect, refresh, refresh_as, refresh_observed, ConvertOutcome, RefreshOutcome, SourceKind};
 pub use recipe::Recipe;

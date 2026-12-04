@@ -11,7 +11,7 @@
 //! `http://pack-<i>-g<g>.localhost:<port>/` (browsers send `*.localhost` to
 //! this computer) through the same pack zone as the window's `deltpack:`
 //! scheme. File pickers answer with `$WSS_DEV_PICK_<KIND>` (ZIM, EPUB, PDF,
-//! FOLDER), since a browser page cannot open the computer's own dialog.
+//! FOLDER, KEY), since a browser page cannot open the computer's own dialog.
 //!
 //! Listens on 127.0.0.1 only.
 

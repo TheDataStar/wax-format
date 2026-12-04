@@ -264,6 +264,20 @@ pub fn refresh(pack: &Path, source: &str, recipe: &Recipe) -> Result<RefreshOutc
 /// [`refresh`], observed as [`convert_observed`] is. Stopping before the
 /// update is appended leaves the pack untouched.
 pub fn refresh_observed(pack: &Path, source: &str, recipe: &Recipe, obs: &dyn Observer) -> Result<RefreshOutcome> {
+    refresh_as(pack, source, recipe, obs, None)
+}
+
+/// [`refresh_observed`], naming the edition the update becomes when the
+/// source changed (see [`manage::update_as`]). The candidate's import report
+/// replaces the pack's own (`<pack>.wss-report.json`), so it describes what
+/// the pack now holds.
+pub fn refresh_as(
+    pack: &Path,
+    source: &str,
+    recipe: &Recipe,
+    obs: &dyn Observer,
+    next_version: Option<&str>,
+) -> Result<RefreshOutcome> {
     let r = wax_core::WaxReader::open(pack).with_context(|| format!("opening {}", pack.display()))?;
     let uuid = wax_builder::uuid_text(&r.header().archive_uuid);
     drop(r);
@@ -282,6 +296,11 @@ pub fn refresh_observed(pack: &Path, source: &str, recipe: &Recipe, obs: &dyn Ob
     let cand = dir.path().join("candidate.wax");
     let candidate = convert_observed(source, &cand, &cand_recipe, obs)?;
     progress::check(obs)?;
-    let update = manage::update(pack, &cand, recipe.build.zstd_level, recipe.created_at(), recipe.sign_key().as_deref())?;
+    let update =
+        manage::update_as(pack, &cand, recipe.build.zstd_level, recipe.created_at(), recipe.sign_key().as_deref(), next_version)?;
+    let report = crate::report::path_for(&cand);
+    if update.appended && report.is_file() {
+        let _ = std::fs::copy(&report, crate::report::path_for(pack));
+    }
     Ok(RefreshOutcome { candidate, update })
 }

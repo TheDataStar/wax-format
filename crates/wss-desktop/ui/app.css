@@ -91,7 +91,7 @@ button.quiet:hover:not(:disabled) { color: var(--ink); background: var(--raised)
 button.danger { color: var(--error); border-color: color-mix(in srgb, var(--error) 50%, transparent); background: none; }
 label { display: block; font-size: 14px; font-weight: 600; margin-bottom: 6px; }
 .hint { font-size: 13px; color: var(--ink-2); margin-top: 6px; font-weight: 400; }
-input[type="text"], input[type="url"], input[type="number"], select, textarea {
+input[type="text"], input[type="url"], input[type="number"], input[type="password"], select, textarea {
   width: 100%; min-height: 44px; padding: 0 12px; border-radius: var(--r-sm);
   border: 1px solid var(--line-strong); background: var(--sunk);
 }

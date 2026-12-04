@@ -175,6 +175,39 @@ try {
   ok(true, "light, dark and colour-blind looks switch and are kept");
   await p.click("#s-cb");
 
+  // the site changes: capture again as an update, then undo it
+  site["/guide/b/robin.html"] = ["text/html", page("robin", "<h1>robin</h1><p>The robin sings all winter.</p>")];
+  site["/guide/b/owl.html"] = ["text/html", page("owl", "<h1>owl</h1><p>The tawny owl calls at night.</p>")];
+  site["/guide/birds.html"][1] += `<p><a href="b/owl.html">owl</a></p>`;
+  await p.click("#nav-home");
+  await p.click(".packcard");
+  await p.waitForSelector("#editions");
+  await p.click("text=Capture again");
+  await p.waitForSelector("text=Updated. Have a look at what changed", { timeout: 30000 });
+  const eds = await p.textContent("#editions");
+  ok((await p.$$("#editions .items li")).length === 2 && eds.includes("1 new") && eds.includes("2 files changed"), `capturing again adds only what changed, as a new edition (${eds})`);
+  ok(await p.isVisible(".chip.needs_review"), "an update needs another look");
+  await shot("12-updated", true);
+  await p.click("text=Capture again");
+  await p.waitForSelector("text=Nothing changed since the last capture", { timeout: 30000 });
+  ok((await p.$$("#editions .items li")).length === 2, "capturing an unchanged site leaves the pack as it was");
+  await p.click("#undo-update");
+  await p.click("#undo-update");
+  await p.waitForFunction(() => document.querySelectorAll("#editions .items li").length === 1);
+  ok(true, "the update can be undone");
+
+  // notes, and saving the pack for a box
+  await p.fill("#notes", "Ask the Garden Club about the poster.");
+  await p.waitForSelector("text=Saved.");
+  await p.reload();
+  await p.waitForSelector("#notes");
+  ok((await p.inputValue("#notes")) === "Ask the Garden Club about the poster.", "notes are kept");
+  await p.click("#export");
+  await p.waitForSelector("#export-card li.ok");
+  const ex = await p.textContent("#export-card");
+  ok(ex.includes("Saved") && ex.includes("Not signed"), "the pack is saved to a folder, said plainly unsigned");
+  await shot("13-save-for-a-box", true);
+
   // a second capture, stopped halfway
   await p.click("#nav-home");
   await p.click(".packcard");

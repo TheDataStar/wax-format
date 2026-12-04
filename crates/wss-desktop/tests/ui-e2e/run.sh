@@ -13,7 +13,8 @@ root="$(cd "$here/../../../.." && pwd)"
 cargo build -q --manifest-path "$root/Cargo.toml" -p wss-desktop --example studio_dev
 data="$(mktemp -d)"
 port="${PORT:-8765}"
-"$root/target/debug/examples/studio_dev" "$data" "$port" 2>"$data/server.log" &
+mkdir -p "$data/drive"
+WSS_DEV_PICK_FOLDER="$data/drive" "$root/target/debug/examples/studio_dev" "$data/app" "$port" 2>"$data/server.log" &
 server=$!
 trap 'kill $server 2>/dev/null; rm -rf "$data"' EXIT
 for _ in $(seq 50); do curl -sf "http://127.0.0.1:$port/" >/dev/null && break; sleep 0.1; done

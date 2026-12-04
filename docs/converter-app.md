@@ -60,6 +60,9 @@ wss-desktop::Studio
 | Pages (stage 2) | Every file in the pack beside the preview: Pages, Pictures or Everything, a find box, each row with its title and address; the preview shows the chosen page through the pack zone, with the address it is on now (from the reader's own record of what it served, since a frame on another origin cannot be read). |
 | Things to check (stage 2) | Every link and file each page uses, checked against the pack as the pack zone serves it (root-relative at the pack's own host, contract §8): links inside the pack that lead nowhere (pictures and styles first), each address the capture reached but did not keep with its reason from the import report, and other sites linked to, most-linked first. Each lists the pages that hold it (up to 20, the count exact), and a page opens in Pages. |
 | Search (stage 2) | The pack searched the way DeltOS searches it (the reader's own search over this pack only), each hit opening in Pages. |
+| Editions (stage 3) | Every edition since the pack was last built from nothing, newest first, each with its number and what changed ("2 files changed, 1 new; a box that has the last edition downloads 54 KB"). The newest update can be undone (pressed twice), which puts the pack back byte for byte, with that edition's report and number. |
+| Save for a box (stage 3) | Copies the pack to a folder or USB drive, signed first when a signing key (a minisign key file, its password typed each time and never kept) is chosen; says plainly when it is unsigned, since a box takes only signed packs from a drive. Warns when the pack is not marked reviewed. |
+| Your notes (stage 3) | Free text per pack, saved as it is typed. |
 | Settings (per pack) | The same form plus the crawl settings, the path of the recipe file, delete. |
 | Settings | Dark (default), light or match the computer; colour-blind colours; where packs are kept. |
 
@@ -95,15 +98,28 @@ targets (Fitts's law). Look and tokens are the WebOS shell's.
   so a stopped or failed build keeps the last good pack.
 * **A project left "Building" by a closed app is marked Stopped** when the
   app opens again.
+* **"Capture again" is an update of the pack** (`wss refresh`): only what
+  changed is appended, a box downloads just that, and it can be undone. An
+  unchanged source writes nothing and keeps the review. "Build from nothing"
+  (in the pack's Settings) rebuilds in full but **keeps the pack's identity**
+  (its `archive_uuid`), so a box takes it as a newer edition of the same pack;
+  it is also used automatically when the pack holds the most parts a pack can
+  (64, SPEC §5.1).
+* **Editions are numbered for the person**: an edition that changes anything
+  gets the next CalVer number (`2026.12.1` → `2026.12.2`, a new month starts
+  at `.1`), shown in the form, unless they already typed a newer one.
+* **Signing happens when the pack is saved for a box**, not at every build,
+  and the key's password is asked each time and never stored. Updates and
+  undo remove the old signature, which no longer matches.
 
 ## 4. Stages
 
 1. **Website first (done, PR #55).**
-2. **Review (done, this stage):** every page and file in the pack, filterable and searchable;
+2. **Review (done, PR #56):** every page and file in the pack, filterable and searchable;
    problems you can click through (each address not saved with its reason,
    links to other sites with the pages that hold them, links inside the pack
    that lead nowhere); search the pack as DeltOS will; notes per pack.
-3. **Manage packs:** capture again as an *update* (`wss refresh`: only what
+3. **Manage packs (done, this stage):** capture again as an *update* (`wss refresh`: only what
    changed, undo), sign, export to a folder or drive for a box, and the file
    sources' own screens (ZIM, EPUB, PDF, folder already build through the
    same form).
@@ -132,9 +148,14 @@ stages 2–3**, confirmed with `wss` on `main` against a local mock site:
 
 * **The icon set** (contract §13.2): the window uses the WebOS shell's
   placeholder line icons and the Delt reader's placeholder app icon.
-* **Signing**: no pack key exists yet, so packs are built unsigned; a box
-  refuses unsigned packs from a drive (`docs/shelld.md`). Stage 3 adds signing
-  once a key is decided.
+* **Which key boxes trust**: the app signs with any minisign key the person
+  chooses, but no pack key that boxes trust exists yet, so a real box still
+  refuses every pack from a drive (`docs/shelld.md`). Who holds that key, and
+  whether the app should make one, is not decided here.
+* **An update's fixed cost**: each appended update carries its own index and
+  search tables, about 50 KB whatever changed. Nothing on a large pack; on a
+  very small site an update can be most of the pack's size. Measured on the
+  browser check's 16-file site, not on real sites yet.
 * **Pages built by scripts in the browser and sites behind a login** are not
   captured (`wss-core` NOTES, "Not yet"); the check and the problems list say
   what was missed.
@@ -145,11 +166,14 @@ stages 2–3**, confirmed with `wss` on `main` against a local mock site:
   against a local site (check, refuse an incomplete recipe, build, live
   rows, result, preview through the pack zone, reviewed, build again,
   delete), looking through a finished pack (files, the link check, the
-  report, search), stopping halfway, a closed app's build, bad ids and calls.
+  report, search), capturing again as an update, an unchanged site, undo,
+  building from nothing as the same pack, saving signed and unsigned, notes,
+  stopping halfway, a closed app's build, bad ids and calls.
 * `cargo test -p wss-core`: observed builds write the same bytes, every URL
   is reported, a stopped build leaves nothing, the site check.
 * `crates/wss-desktop/tests/ui-e2e/run.sh`: the real page in Chromium through
-  the development server, 35 checks from an empty home through Pages,
-  Things to check and Search to a stopped second capture, no page errors. `SHOTS=<folder>` also saves screenshots.
+  the development server, 41 checks from an empty home through Pages,
+  Things to check and Search, a changed site captured again as an update and
+  undone, notes, saving for a box, to a stopped capture, no page errors. `SHOTS=<folder>` also saves screenshots.
 * The Tauri window builds on Linux (WebKitGTK); not yet run on Windows or
   macOS.

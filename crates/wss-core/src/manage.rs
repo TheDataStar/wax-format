@@ -190,6 +190,20 @@ pub struct UpdateReport {
 /// different pack identity or a different search tokenizer. Those need a new
 /// base edition, which boxes download in full.
 pub fn update(pack: &Path, candidate: &Path, zstd_level: i32, created_at: Option<u64>, sign_key: Option<&Path>) -> Result<UpdateReport> {
+    update_as(pack, candidate, zstd_level, created_at, sign_key, None)
+}
+
+/// [`update`], naming the edition this update becomes when something
+/// changed and the candidate's own `version` is not already newer than the
+/// pack's. Nothing changed: nothing is written and the version stays.
+pub fn update_as(
+    pack: &Path,
+    candidate: &Path,
+    zstd_level: i32,
+    created_at: Option<u64>,
+    sign_key: Option<&Path>,
+    next_version: Option<&str>,
+) -> Result<UpdateReport> {
     let cur = WaxReader::open(pack).with_context(|| format!("opening {}", pack.display()))?;
     let cand = WaxReader::open(candidate).with_context(|| format!("opening {}", candidate.display()))?;
     if cur.header().archive_uuid != cand.header().archive_uuid {
@@ -200,7 +214,24 @@ pub fn update(pack: &Path, candidate: &Path, zstd_level: i32, created_at: Option
             wax_builder::uuid_text(&cur.header().archive_uuid)
         );
     }
-    let d = diff(pack, candidate)?;
+    let mut d = diff(pack, candidate)?;
+    let mut cand_manifest = cand.manifest().clone();
+    if let Some(v) = next_version {
+        let old_v = cur.manifest().get("version").cloned();
+        let newer = matches!(
+            (old_v.as_deref().and_then(calver), cand_manifest.get("version").and_then(|v| calver(v))),
+            (Some(o), Some(n)) if n > o
+        );
+        let other_changes = d.manifest_changes.keys().any(|k| k != "version");
+        if !newer && (!d.is_empty() || other_changes) {
+            cand_manifest.insert("version".into(), v.to_string());
+            if old_v.as_deref() == Some(v) {
+                d.manifest_changes.remove("version");
+            } else {
+                d.manifest_changes.insert("version".into(), (old_v, Some(v.to_string())));
+            }
+        }
+    }
     let mut cautions = Vec::new();
     // An appended edition may carry a whole new manifest (SPEC v0.13
     // §5.6.1). Like `wax-builder append`, a changed manifest must move its
@@ -209,8 +240,8 @@ pub fn update(pack: &Path, candidate: &Path, zstd_level: i32, created_at: Option
     let new_manifest = if d.manifest_changes.is_empty() {
         None
     } else {
-        check_version_advances(cur.manifest().get("version"), cand.manifest().get("version"), &d)?;
-        Some(cand.manifest().clone())
+        check_version_advances(cur.manifest().get("version"), cand_manifest.get("version"), &d)?;
+        Some(cand_manifest)
     };
     if cur.search_tokenizer().is_some() && cand.search_tokenizer().is_some() && cur.search_tokenizer() != cand.search_tokenizer() {
         bail!(
@@ -318,6 +349,32 @@ pub fn update(pack: &Path, candidate: &Path, zstd_level: i32, created_at: Option
         signature_sidecar: sidecar,
         cautions,
     })
+}
+
+/// The edition after `current` made at `now` (Unix seconds): the next number
+/// in the same month, else this month's first (CalVer `YYYY.MM.N`, contract
+/// §11). Always newer than `current`, even when the clock is behind it.
+pub fn next_edition(current: Option<&str>, now: u64) -> String {
+    let (y, m) = year_month(now);
+    let this = (y, m, 1);
+    let next = match current.and_then(calver) {
+        Some((cy, cm, n)) if (cy, cm) >= (y, m) => (cy, cm, n + 1),
+        _ => this,
+    };
+    format!("{}.{:02}.{}", next.0, next.1, next.2)
+}
+
+/// Year and month of Unix seconds, in UTC (days to civil date, H. Hinnant).
+fn year_month(secs: u64) -> (u32, u32) {
+    let z = (secs / 86_400) as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    (y as u32, m as u32)
 }
 
 /// CalVer `YYYY.MM.N` as a comparable triple.

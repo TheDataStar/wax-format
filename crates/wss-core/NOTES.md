@@ -87,7 +87,13 @@ a GUI would receive.
    it into the update, and refuse unless its CalVer version is newer than the
    pack's (a changed manifest is a newer edition). The new icon and entry
    point must resolve in the merged pack. `rollback` restores the previous
-   manifest with the previous segment.
+   manifest with the previous segment. Since 2026-12-04 `refresh_as` /
+   `manage::update_as` can also name the edition an update becomes
+   (`manage::next_edition`: the next number this month, else this month's
+   `.1`), used only when something changed and the recipe's own version is
+   not already newer, so the converter app numbers editions for the person.
+   A refresh that appends also replaces the pack's import report with the
+   candidate's.
 2. **Warning codes for the new importers: proposed in this PR** as a
    contract §11 amendment: `uncaptured_page`, `external_reference`,
    `no_searchable_text`, `kept_unopened`. Every note kind now maps to a closed
