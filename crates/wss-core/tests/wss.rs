@@ -689,3 +689,90 @@ fn signed_builds_and_updates_verify() {
     assert!(wax_builder::sign::sidecar_path(&zp).is_file());
     assert!(manage::verify(&zp, Some(&key), true).unwrap().ok);
 }
+
+// ===========================================================================
+// live progress, stopping and the site check (for the desktop app)
+// ===========================================================================
+
+fn small_site() -> String {
+    serve(vec![
+        ("/robots.txt", "text/plain", b"User-agent: *\nDisallow: /docs/private/\nCrawl-delay: 0\n".to_vec()),
+        ("/docs/", "text/html", br#"<html lang="en"><head><title>Field Guide</title></head><body><a href="a.html">a</a> <a href="b.html">b</a> <a href="private/x.html">x</a> <a href="https://elsewhere.example/">e</a> <a href="missing.html">m</a></body></html>"#.to_vec()),
+        ("/docs/a.html", "text/html", b"<html><head><title>A</title></head><body><p>Alpha page</p></body></html>".to_vec()),
+        ("/docs/b.html", "text/html", b"<html><head><title>B</title></head><body><p>Beta page</p></body></html>".to_vec()),
+    ])
+}
+
+struct Recorder {
+    events: std::sync::Mutex<Vec<wss_core::progress::Event>>,
+    stop_after: Option<usize>,
+}
+
+impl wss_core::progress::Observer for Recorder {
+    fn event(&self, e: wss_core::progress::Event) {
+        self.events.lock().unwrap().push(e);
+    }
+    fn cancelled(&self) -> bool {
+        let fetched = self.events.lock().unwrap().iter().filter(|e| matches!(e, wss_core::progress::Event::Fetched { .. })).count();
+        self.stop_after.is_some_and(|n| fetched >= n)
+    }
+}
+
+#[test]
+fn an_observed_capture_reports_every_url_and_writes_the_same_bytes() {
+    use wss_core::progress::{Event, Fetch, Phase};
+    let base = small_site();
+    let d = tempfile::tempdir().unwrap();
+    let plain = d.path().join("plain.wax");
+    convert(&format!("{base}/docs/"), &plain, &recipe()).unwrap();
+    let rec = Recorder { events: Default::default(), stop_after: None };
+    let watched = d.path().join("watched.wax");
+    wss_core::convert_observed(&format!("{base}/docs/"), &watched, &recipe(), &rec).unwrap();
+    assert_eq!(sha256_file(&plain), sha256_file(&watched), "observing changes nothing written");
+
+    let ev = rec.events.into_inner().unwrap();
+    let phases: Vec<Phase> = ev.iter().filter_map(|e| match e { Event::Phase { phase } => Some(*phase), _ => None }).collect();
+    assert_eq!(phases, [Phase::Checking, Phase::Capturing, Phase::Linking, Phase::Building]);
+    let fetched: Vec<(&str, &Fetch)> =
+        ev.iter().filter_map(|e| match e { Event::Fetched { url, result, .. } => Some((url.as_str(), result)), _ => None }).collect();
+    assert_eq!(fetched.len(), 5, "start, a, b, the robots-blocked page and the missing one: {fetched:?}");
+    assert!(matches!(fetched[0].1, Fetch::Captured { path, .. } if path == "docs/index.html"));
+    assert!(fetched.iter().any(|(u, f)| u.ends_with("private/x.html") && matches!(f, Fetch::Skipped { reason } if reason.contains("robots.txt"))));
+    assert!(fetched.iter().any(|(u, f)| u.ends_with("missing.html") && matches!(f, Fetch::Skipped { reason } if reason.contains("404"))));
+    match ev.iter().filter_map(|e| match e { Event::Fetched { done, queued, .. } => Some((*done, *queued)), _ => None }).last() {
+        Some((done, queued)) => assert_eq!((done, queued), (5, 0)),
+        None => unreachable!(),
+    }
+    assert!(matches!(ev.last(), Some(Event::Built { written, total }) if written == total && *total > 0));
+}
+
+#[test]
+fn a_stopped_capture_leaves_nothing_behind() {
+    let base = small_site();
+    let d = tempfile::tempdir().unwrap();
+    let out = d.path().join("stopped.wax");
+    let rec = Recorder { events: Default::default(), stop_after: Some(2) };
+    let e = wss_core::convert_observed(&format!("{base}/docs/"), &out, &recipe(), &rec).unwrap_err();
+    assert!(wss_core::progress::is_cancelled(&e), "{e:#}");
+    let left: Vec<_> = fs::read_dir(d.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert!(left.is_empty(), "nothing at or beside the output: {left:?}");
+}
+
+#[test]
+fn a_site_check_reads_its_rules_and_start_page_only() {
+    let base = small_site();
+    let mut r = recipe();
+    r.crawl.delay_ms = 500;
+    let p = wss_core::importers::web::probe(&format!("{base}/docs/"), &r).unwrap();
+    assert_eq!(p.title.as_deref(), Some("Field Guide"));
+    assert_eq!(p.language.as_deref(), Some("en"));
+    assert_eq!(p.path_prefix, "/docs/");
+    assert!(p.has_robots_txt && p.start_allowed && p.problem.is_none());
+    assert_eq!((p.site_delay_ms, p.delay_ms), (Some(0), 500));
+    assert_eq!(p.links_in_scope, 3, "a, b and missing; the private page is disallowed");
+    assert_eq!(p.links_elsewhere, 1);
+    let blocked = wss_core::importers::web::probe(&format!("{base}/docs/private/x.html"), &r).unwrap();
+    assert!(!blocked.start_allowed && blocked.problem.unwrap().contains("robots.txt"));
+    let gone = wss_core::importers::web::probe(&format!("{base}/nothing/"), &r).unwrap();
+    assert!(gone.problem.unwrap().contains("404"));
+}

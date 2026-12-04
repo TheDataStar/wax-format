@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Wax Service Shell</title>
+  <style id="tokens"></style>
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="js/main.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <div class="app">
+    <nav class="side" aria-label="Wax Service Shell">
+      <div class="brand"><span class="logo" data-icon="logo"></span><span>Wax Service Shell</span></div>
+      <button class="primary new" id="nav-new" type="button"><span data-icon="plus"></span>New pack</button>
+      <a class="nav" href="#/" id="nav-home"><span data-icon="home"></span>Home</a>
+      <div class="navhead" id="packs-head">Your packs</div>
+      <ul class="navlist" id="nav-projects"></ul>
+      <div class="grow"></div>
+      <a class="nav" href="#/settings" id="nav-settings"><span data-icon="gear"></span>Settings</a>
+    </nav>
+    <main id="main" tabindex="-1"></main>
+  </div>
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

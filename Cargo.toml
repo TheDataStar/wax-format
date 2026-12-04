@@ -11,10 +11,11 @@ members = [
     "crates/deltos-backup",
     "crates/delt-desktop",
     "crates/wss-core",
+    "crates/wss-desktop",
     "crates/deltos-apps",
     "crates/deltos-shelld",
 ]
-exclude = ["fuzz", "crates/delt-desktop-app"]
+exclude = ["fuzz", "crates/delt-desktop-app", "crates/wss-desktop-app"]
 resolver = "2"
 
 # The backup's scrypt (2^18, docs/box-backup.md §4) takes minutes unoptimised;

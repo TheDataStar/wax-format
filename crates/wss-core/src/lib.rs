@@ -11,6 +11,8 @@
 //!
 //! * [`Recipe`] — every choice that shapes a pack, serialisable as TOML.
 //! * [`detect`] / [`convert`] — recognise a source and build a pack.
+//! * [`convert_observed`] / [`refresh_observed`] — the same, with live
+//!   [`progress`] events and a way to stop.
 //! * [`refresh`] — re-convert a source as the next edition of a pack and
 //!   append only what changed.
 //! * [`manage`] — [`inspect`](manage::inspect), [`diff`](manage::diff),
@@ -26,10 +28,11 @@ pub mod build;
 pub mod engine;
 pub mod importers;
 pub mod manage;
+pub mod progress;
 pub mod recipe;
 pub mod refs;
 pub mod report;
 pub mod stage;
 
-pub use engine::{convert, detect, refresh, ConvertOutcome, RefreshOutcome, SourceKind};
+pub use engine::{convert, convert_observed, detect, refresh, refresh_observed, ConvertOutcome, RefreshOutcome, SourceKind};
 pub use recipe::Recipe;

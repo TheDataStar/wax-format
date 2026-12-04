@@ -6,7 +6,8 @@
 //! refresh(pack, source, recipe)  same source, newer content → appended update
 //! ```
 
-use crate::build::{build_staged, DictionaryOutcome};
+use crate::build::{build_staged_observed, DictionaryOutcome};
+use crate::progress::{self, Event, Observer, Phase};
 use crate::importers;
 use crate::manage::{self, UpdateReport};
 use crate::recipe::Recipe;
@@ -18,7 +19,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// What kind of source a path or URL is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SourceKind {
     Zim,
@@ -104,9 +105,19 @@ pub struct ConvertOutcome {
 
 /// Convert `source` into a pack at `output`.
 pub fn convert(source: &str, output: &Path, recipe: &Recipe) -> Result<ConvertOutcome> {
+    convert_observed(source, output, recipe, &progress::Silent)
+}
+
+/// [`convert`], telling `obs` what is happening and stopping when it asks
+/// (between pages of a crawl and between entries of a build). A stopped
+/// conversion ends with [`progress::Cancelled`] and leaves nothing at
+/// `output`. The bytes written are the same observed or not.
+pub fn convert_observed(source: &str, output: &Path, recipe: &Recipe, obs: &dyn Observer) -> Result<ConvertOutcome> {
     let kind = detect(source)?;
     recipe.validate()?;
     if kind == SourceKind::Zim {
+        // zim2wax converts in one call; it is reported as one step.
+        obs.event(Event::Phase { phase: Phase::Building });
         let r = importers::zim::convert(Path::new(source), output, recipe)?;
         let notes = Notes::default();
         let empty = BTreeMap::new();
@@ -145,13 +156,17 @@ pub fn convert(source: &str, output: &Path, recipe: &Recipe) -> Result<ConvertOu
         });
     }
 
+    if kind != SourceKind::Website {
+        obs.event(Event::Phase { phase: Phase::Reading });
+    }
     let staged = match kind {
         SourceKind::Folder => importers::html::import(Path::new(source), recipe)?,
         SourceKind::Epub => importers::epub::import(Path::new(source), recipe)?,
         SourceKind::Pdf => importers::pdf::import(Path::new(source), recipe)?,
-        SourceKind::Website => importers::web::import(source, recipe)?,
+        SourceKind::Website => importers::web::import_observed(source, recipe, obs)?,
         SourceKind::Zim => unreachable!(),
     };
+    progress::check(obs)?;
     // Build through `<output>.partial` and rename only on success (as
     // zim2wax does): a failed or killed build never leaves something at the
     // output path that looks like a pack.
@@ -161,7 +176,7 @@ pub fn convert(source: &str, output: &Path, recipe: &Recipe) -> Result<ConvertOu
     let partial_report = wax_builder::BuildReport::path_for(&partial);
     let _ = std::fs::remove_file(&partial);
     let _ = std::fs::remove_file(&partial_report);
-    let (mut w, stats, staged) = match build_staged(staged, &partial, recipe) {
+    let (mut w, stats, staged) = match build_staged_observed(staged, &partial, recipe, obs) {
         Ok(v) => v,
         Err(e) => {
             let _ = std::fs::remove_file(&partial);
@@ -243,6 +258,12 @@ pub struct RefreshOutcome {
 /// the pack's identity and its dictionary carried forward (SPEC §5.9), in a
 /// temporary file beside the pack, which is removed afterwards.
 pub fn refresh(pack: &Path, source: &str, recipe: &Recipe) -> Result<RefreshOutcome> {
+    refresh_observed(pack, source, recipe, &progress::Silent)
+}
+
+/// [`refresh`], observed as [`convert_observed`] is. Stopping before the
+/// update is appended leaves the pack untouched.
+pub fn refresh_observed(pack: &Path, source: &str, recipe: &Recipe, obs: &dyn Observer) -> Result<RefreshOutcome> {
     let r = wax_core::WaxReader::open(pack).with_context(|| format!("opening {}", pack.display()))?;
     let uuid = wax_builder::uuid_text(&r.header().archive_uuid);
     drop(r);
@@ -259,7 +280,8 @@ pub fn refresh(pack: &Path, source: &str, recipe: &Recipe) -> Result<RefreshOutc
         .prefix(".wss-candidate")
         .tempdir_in(pack.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new(".")))?;
     let cand = dir.path().join("candidate.wax");
-    let candidate = convert(source, &cand, &cand_recipe)?;
+    let candidate = convert_observed(source, &cand, &cand_recipe, obs)?;
+    progress::check(obs)?;
     let update = manage::update(pack, &cand, recipe.build.zstd_level, recipe.created_at(), recipe.sign_key().as_deref())?;
     Ok(RefreshOutcome { candidate, update })
 }
