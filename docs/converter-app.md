@@ -1,0 +1,149 @@
+# The converter app (Wax Service Shell for the desktop)
+
+The point-and-click front end of the Wax Service Shell (WSS): capture a
+website or convert a ZIM, EPUB, PDF or folder of web pages into a `.wax`
+pack, watch it happen, look through the result the way a DeltOS box will
+show it, and keep packs ready for DeltOS. Commander, 2026-12-04: websites
+first, so clean packs and content are ready to review on DeltOS once it is
+done; the converter UI is expected to be the bigger, more used piece.
+
+Built in `crates/wss-desktop` (everything the window does, tested) and
+`crates/wss-desktop-app` (the Tauri window, outside the workspace like the
+Delt reader's). The engine is `crates/wss-core` unchanged in what it writes:
+the same recipe through the window and through `wss --recipe` gives the same
+bytes.
+
+## 1. How it is put together
+
+```text
+window (ui/: plain HTML/CSS/JS, no build step)
+  │ call(cmd, args) ── Tauri invoke, or POST /call/<cmd> on the dev server
+  ▼
+wss-desktop::Studio
+  ├─ projects/<id>/project.json, wss.toml (the CLI's own recipe), build/
+  ├─ builds on their own thread, observed through wss_core::progress
+  └─ library/ ── an embedded Delt reader (delt-desktop) whose library
+                 folder holds the finished packs; previews go through
+                 deltlib's pack zone on the deltpack: scheme, as on a box
+```
+
+* **One command surface.** The window calls `Studio::call` with a command
+  name and JSON arguments; errors come back as plain sentences. The Tauri
+  window adds only the file dialogs and the `deltpack:` scheme. The
+  development server (`examples/studio_dev.rs`) forwards the same calls over
+  HTTP on 127.0.0.1, so the real page runs in a browser for screenshots and
+  the browser check.
+* **Live progress without changing the output.** `wss-core` gained
+  `convert_observed` / `refresh_observed` and `importers::web::probe`
+  (`src/progress.rs`): phase changes, one event per URL taken off the crawl
+  queue (saved, already saved, or skipped with the reason also written to
+  the report), page-limit reached, and entries written while building. An
+  observer can stop the conversion between pages or entries; nothing is left
+  at the output path. Observed or not, the pack's bytes are identical
+  (tested). The window polls a few times a second and receives only rows
+  newer than the last one it has.
+* **Review is the box's own serving.** A finished pack is moved into the
+  embedded reader's library folder and previewed through
+  `deltlib::packzone::serve`, the code `deltd` runs, with the same headers
+  and sandbox. What looks right here is what a box serves.
+
+## 2. Screens (stage 1)
+
+| Screen | What it does |
+|---|---|
+| Home | A web address bar first (the main job), then four tiles for files (ZIM, EPUB, PDF, folder), then every pack with its state. |
+| Capture a website: 1 Check the site | Reads robots.txt and the start page only and says, in words, what will be captured: start page, the part of the site followed, page and depth limits, pace, whether the site has crawler rules, how many links will be followed and how many go to other sites. "Change what's captured" opens the crawl settings (part of the site, most pages, clicks deep, pause, addresses to skip) and checks again. |
+| 2 About the pack | Name (starts as the site's title), kind of content (the six contract categories in plain words), licence (the builder's allowlist in plain words, or typed in), credit line, edition (CalVer), language (starts as the site's own), which boxes can use it. Nothing required is pre-chosen: the form refuses until category, licence and credit are given. |
+| 3 Capture | Live: the four steps (site rules, capture pages, fix links, compress and index), a progress bar, pages saved / waiting / skipped / downloaded, and the newest addresses with their result, filterable to saved or skipped. Stop at any time. |
+| A pack's Overview | Searchable pages, files, pack size and how it compares with what was read (said honestly when a small site grows from the search index and dictionary), and "Things to check": every kind of item not carried or not working offline, counted, in plain words. Mark as reviewed; capture or build again. |
+| Preview | The pack in a sandboxed frame through the pack zone, with back and start-page buttons and the current address. |
+| Settings (per pack) | The same form plus the crawl settings, the path of the recipe file, delete. |
+| Settings | Dark (default), light or match the computer; colour-blind colours; where packs are kept. |
+
+Pack states, each with a dot and a word: Not built yet, Building, Needs
+review, Ready for DeltOS, Didn't finish, Stopped.
+
+Laws of UX applied on purpose: one obvious first action (Hick's law); a URL
+bar and file tiles people already know (Jakob's law); numbered steps and a
+phase bar (goal-gradient); an answer to every action within a few hundred
+milliseconds and the work shown as it happens (Doherty threshold); the crawl
+settings behind a disclosure (Tesler's law, progressive disclosure); 44 px
+targets (Fitts's law). Look and tokens are the WebOS shell's.
+
+## 3. Decisions made here (under delegation, reversible)
+
+* **A separate app, sharing the reader underneath.** The converter is its
+  own window (`lan.deltos.wss`, "Wax Service Shell"), not a mode of the Delt
+  reader: the two serve different people (makers versus readers). It embeds
+  the reader's core for previews, so there is one serving path.
+* **The "reading pack" requirement preset: 64 MiB memory, 64 MiB free space
+  beside the pack, any processor.** Contract §2.3 makes these required with
+  no default, and no source states them. 64 MiB is what every real pack in
+  the box end-to-end check was built with (`docs/e2e-check-2026-11-29.md`);
+  static pages need no running service of their own, so this never shuts a
+  box out. The contract's minimum spec (2 GB / 32 GB) was **not** used: `min_storage_bytes` is
+  space needed *beyond* the pack, which `deltos-shelld` compares with free
+  space (`docs/shelld.md` §7.2), so 32 GB would refuse the pack almost
+  everywhere. "Set it myself" gives the three fields directly.
+* **Edition starts as this month's `.1`** (`YYYY.MM.1`), visible and
+  editable; a newer edition needs a higher number (contract §11).
+* **One pack per project, named by the project's id**, in the library
+  folder; building again replaces it only once the new build has finished,
+  so a stopped or failed build keeps the last good pack.
+* **A project left "Building" by a closed app is marked Stopped** when the
+  app opens again.
+
+## 4. Stages
+
+1. **Website first (this stage):** everything above.
+2. **Review:** every page and file in the pack, filterable and searchable;
+   problems you can click through (each address not saved with its reason,
+   links to other sites with the pages that hold them, links inside the pack
+   that lead nowhere); search the pack as DeltOS will; notes per pack.
+3. **Manage packs:** capture again as an *update* (`wss refresh`: only what
+   changed, undo), sign, export to a folder or drive for a box, and the file
+   sources' own screens (ZIM, EPUB, PDF, folder already build through the
+   same form).
+
+**Capture gaps found by the website review thread (2026-12-04), to fold into
+stages 2–3**, confirmed with `wss` on `main` against a local mock site:
+
+* Pictures in inline `style="background-image:url(…)"` are neither captured
+  nor rewritten (`wss-core/src/refs.rs` reads no `style` attribute).
+* Scripts an app loads later (dynamic `import()`, bundler chunks) are not
+  captured, only those named in the HTML.
+* Wanted, in order: a "leave out scripts" option with a check that pages
+  still show their content; "save the page as I see it" through a headless
+  browser (including `#…` views); named extra hosts for pictures (offered
+  from the report's most-linked other sites as tick boxes); a plain stop when
+  a crawl is redirected to a sign-in page; a `robots.txt` served as an HTML
+  page treated as no rules, and content sniffed when a type label is wrong;
+  starting from `sitemap.xml` with the page count shown first; entering the
+  source and licence when they live on another page.
+* Real first targets suggested: a design gallery under MIT and a
+  cheat-sheet site under GPL-3.0; a PhET ZIM through the ZIM import.
+
+## 5. Open, not invented
+
+* **The icon set** (contract §13.2): the window uses the WebOS shell's
+  placeholder line icons and the Delt reader's placeholder app icon.
+* **Signing**: no pack key exists yet, so packs are built unsigned; a box
+  refuses unsigned packs from a drive (`docs/shelld.md`). Stage 3 adds signing
+  once a key is decided.
+* **Pages built by scripts in the browser and sites behind a login** are not
+  captured (`wss-core` NOTES, "Not yet"); the check and the problems list say
+  what was missed.
+
+## 6. Checks
+
+* `cargo test -p wss-desktop`: the whole website flow through `Studio::call`
+  against a local site (check, refuse an incomplete recipe, build, live
+  rows, result, preview through the pack zone, reviewed, build again,
+  delete), stopping halfway, a closed app's build, bad ids and calls.
+* `cargo test -p wss-core`: observed builds write the same bytes, every URL
+  is reported, a stopped build leaves nothing, the site check.
+* `crates/wss-desktop/tests/ui-e2e/run.sh`: the real page in Chromium through
+  the development server, 25 checks from an empty home to a stopped second
+  capture, no page errors. `SHOTS=<folder>` also saves screenshots.
+* The Tauri window builds on Linux (WebKitGTK); not yet run on Windows or
+  macOS.

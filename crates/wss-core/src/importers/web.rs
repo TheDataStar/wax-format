@@ -21,6 +21,7 @@
 //! scripts at view time (a headless browser), logins.
 
 use super::{bare_mime, html_title, is_html_mime, Staged};
+use crate::progress::{self, Event, Fetch, Observer, Phase};
 use crate::recipe::{CrawlSettings, Recipe};
 use crate::refs::{self, RefKind};
 use crate::report::NoteKind;
@@ -176,33 +177,155 @@ impl Http {
     }
 }
 
+/// The folder a crawl stays inside when the recipe names none: the start
+/// URL's own folder.
+pub fn default_prefix(start: &Url) -> String {
+    match start.path().rsplit_once('/') {
+        Some((dir, _)) => format!("{dir}/"),
+        None => "/".into(),
+    }
+}
+
+/// Read the site's robots.txt: `(rules, whether the site has one)`.
+fn fetch_robots(http: &Http, start: &Url) -> (Robots, bool) {
+    let mut ru = start.clone();
+    ru.set_path("/robots.txt");
+    ru.set_query(None);
+    ru.set_fragment(None);
+    match http.get(&ru) {
+        Ok(r) => {
+            let mut s = String::new();
+            r.into_reader().take(512 * 1024).read_to_string(&mut s).ok();
+            (Robots::parse(&s), true)
+        }
+        Err(_) => (Robots::default(), false), // no robots.txt: nothing is disallowed
+    }
+}
+
+/// What a front end shows before a capture starts: what the site says about
+/// itself and how the crawl will behave there. Nothing is stored.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Probe {
+    /// The start URL as given (fragment removed).
+    pub start_url: String,
+    /// Where the start page really is, after redirects.
+    pub final_url: String,
+    /// The start page's `<title>`, when it is a web page.
+    pub title: Option<String>,
+    /// The start page's declared language, when well-formed.
+    pub language: Option<String>,
+    pub mime: String,
+    /// The folder pages are followed inside.
+    pub path_prefix: String,
+    pub has_robots_txt: bool,
+    /// Whether robots.txt lets WSS fetch the start page at all.
+    pub start_allowed: bool,
+    /// The site's own `Crawl-delay`, in milliseconds, when it states one.
+    pub site_delay_ms: Option<u64>,
+    /// The pause the crawl will really keep between requests.
+    pub delay_ms: u64,
+    /// Links on the start page the crawl would follow (in scope, allowed).
+    pub links_in_scope: u64,
+    /// Links on the start page to other sites (never contacted).
+    pub links_elsewhere: u64,
+    /// When the start page cannot be fetched or is on another site.
+    pub problem: Option<String>,
+}
+
+/// Check a site before capturing it: robots.txt and the start page only.
+pub fn probe(start: &str, recipe: &Recipe) -> Result<Probe> {
+    let start = key(&Url::parse(start.trim()).with_context(|| format!("{start:?} is not a web address"))?);
+    if !matches!(start.scheme(), "http" | "https") {
+        bail!("only http and https addresses can be captured, not {}", start.scheme());
+    }
+    let c = &recipe.crawl;
+    let prefix = c.path_prefix.clone().unwrap_or_else(|| default_prefix(&start));
+    let http = Http::new(Duration::from_secs(c.timeout_secs.max(1)));
+    let (robots, has_robots_txt) = fetch_robots(&http, &start);
+    let site_delay_ms = robots.crawl_delay.map(|d| d.as_millis() as u64);
+    let mut p = Probe {
+        start_url: start.to_string(),
+        final_url: start.to_string(),
+        title: None,
+        language: None,
+        mime: String::new(),
+        path_prefix: prefix.clone(),
+        has_robots_txt,
+        start_allowed: robots.allows(start.path()),
+        site_delay_ms,
+        delay_ms: c.delay_ms.max(site_delay_ms.unwrap_or(0)),
+        links_in_scope: 0,
+        links_elsewhere: 0,
+        problem: None,
+    };
+    if !p.start_allowed {
+        p.problem = Some("the site's robots.txt asks crawlers not to fetch this page".into());
+        return Ok(p);
+    }
+    let resp = match http.get(&start) {
+        Ok(r) => r,
+        Err(why) => {
+            p.problem = Some(format!("the start page {why}"));
+            return Ok(p);
+        }
+    };
+    let final_url = Url::parse(resp.get_url()).map(|u| key(&u)).unwrap_or_else(|_| start.clone());
+    p.final_url = final_url.to_string();
+    let mime = bare_mime(resp.header("content-type").unwrap_or(""));
+    p.mime = if mime.is_empty() { super::guess_mime(final_url.path()) } else { mime };
+    if !same_site(&final_url, &start) {
+        p.problem = Some(format!("the start page redirects to another site, {final_url}"));
+        return Ok(p);
+    }
+    let mut bytes = Vec::new();
+    resp.into_reader().take(16 * 1024 * 1024).read_to_end(&mut bytes).ok();
+    if is_html_mime(&p.mime) {
+        let text = String::from_utf8_lossy(&bytes);
+        p.title = html_title(&text);
+        p.language = super::html_lang(&text).filter(|l| super::valid_language(l));
+        // the start page itself (a "Home" link) is not a page to follow
+        let mut seen = HashSet::from([start.to_string(), final_url.to_string()]);
+        for (kind, raw) in refs::collect_html(&text) {
+            let raw = raw.trim();
+            if kind != RefKind::Link || raw.is_empty() || raw.starts_with('#') || raw.starts_with("javascript:") || raw.starts_with("mailto:") {
+                continue;
+            }
+            let Ok(t) = final_url.join(raw) else { continue };
+            if !matches!(t.scheme(), "http" | "https") || !seen.insert(key(&t).to_string()) {
+                continue;
+            }
+            if !same_site(&t, &start) {
+                p.links_elsewhere += 1;
+            } else if t.path().starts_with(&prefix)
+                && robots.allows(t.path())
+                && !c.exclude.iter().any(|x| t.path().contains(x.as_str()))
+            {
+                p.links_in_scope += 1;
+            }
+        }
+    }
+    Ok(p)
+}
+
 pub fn import(start: &str, recipe: &Recipe) -> Result<Staged> {
+    import_observed(start, recipe, &progress::Silent)
+}
+
+/// [`import`], telling `obs` about every URL and stopping when it asks.
+pub fn import_observed(start: &str, recipe: &Recipe, obs: &dyn Observer) -> Result<Staged> {
     let start = Url::parse(start).with_context(|| format!("{start:?} is not a URL"))?;
     if !matches!(start.scheme(), "http" | "https") {
         bail!("only http and https URLs can be captured, not {}", start.scheme());
     }
     let c: &CrawlSettings = &recipe.crawl;
-    let prefix = c.path_prefix.clone().unwrap_or_else(|| match start.path().rsplit_once('/') {
-        Some((dir, _)) => format!("{dir}/"),
-        None => "/".into(),
-    });
+    let prefix = c.path_prefix.clone().unwrap_or_else(|| default_prefix(&start));
     let http = Http::new(Duration::from_secs(c.timeout_secs.max(1)));
     let mut staged = Staged::new("web")?;
 
-    let robots = {
-        let mut ru = start.clone();
-        ru.set_path("/robots.txt");
-        ru.set_query(None);
-        ru.set_fragment(None);
-        match http.get(&ru) {
-            Ok(r) => {
-                let mut s = String::new();
-                r.into_reader().take(512 * 1024).read_to_string(&mut s).ok();
-                Robots::parse(&s)
-            }
-            Err(_) => Robots::default(), // no robots.txt: nothing is disallowed
-        }
-    };
+    obs.event(Event::Phase { phase: Phase::Checking });
+    let (robots, _) = fetch_robots(&http, &start);
+    progress::check(obs)?;
+    obs.event(Event::Phase { phase: Phase::Capturing });
     let delay = Duration::from_millis(c.delay_ms).max(robots.crawl_delay.unwrap_or_default());
 
     let mut queue: VecDeque<(Url, usize, RefKind)> = VecDeque::from([(key(&start), 0, RefKind::Link)]);
@@ -214,9 +337,15 @@ pub fn import(start: &str, recipe: &Recipe) -> Result<Staged> {
     // pack path → the URL it was fetched from, for the rewrite pass
     let mut origin_of: BTreeMap<String, Url> = BTreeMap::new();
 
+    let mut done = 0u64;
+    let report = |url: &Url, depth: usize, done: u64, queued: usize, result: Fetch| {
+        obs.event(Event::Fetched { url: url.to_string(), depth, done, queued: queued as u64, result });
+    };
     while let Some((url, depth, _)) = queue.pop_front() {
+        progress::check(obs)?;
         if fetched >= c.max_pages {
             let left = queue.len() as u64 + 1;
+            obs.event(Event::LimitReached { limit: c.max_pages, left });
             staged.skip_n(
                 NoteKind::UncapturedPage,
                 url.as_str(),
@@ -225,8 +354,11 @@ pub fn import(start: &str, recipe: &Recipe) -> Result<Staged> {
             );
             break;
         }
+        done += 1;
         if !robots.allows(url.path()) {
-            staged.skip(NoteKind::UncapturedPage, url.as_str(), "robots.txt asks crawlers not to fetch it");
+            const WHY: &str = "robots.txt asks crawlers not to fetch it";
+            staged.skip(NoteKind::UncapturedPage, url.as_str(), WHY);
+            report(&url, depth, done, queue.len(), Fetch::Skipped { reason: WHY.into() });
             continue;
         }
         if let Some(t) = last {
@@ -240,7 +372,8 @@ pub fn import(start: &str, recipe: &Recipe) -> Result<Staged> {
         let resp = match http.get(&url) {
             Ok(r) => r,
             Err(why) => {
-                staged.skip(NoteKind::UncapturedPage, url.as_str(), why);
+                staged.skip(NoteKind::UncapturedPage, url.as_str(), why.clone());
+                report(&url, depth, done, queue.len(), Fetch::Skipped { reason: why });
                 continue;
             }
         };
@@ -251,11 +384,15 @@ pub fn import(start: &str, recipe: &Recipe) -> Result<Staged> {
         let mut bytes = Vec::new();
         resp.into_reader().take(MAX_RESPONSE_BYTES + 1).read_to_end(&mut bytes).ok();
         if bytes.len() as u64 > MAX_RESPONSE_BYTES {
-            staged.skip(NoteKind::UncapturedPage, url.as_str(), "larger than the 256 MiB a single capture may hold");
+            const WHY: &str = "larger than the 256 MiB a single capture may hold";
+            staged.skip(NoteKind::UncapturedPage, url.as_str(), WHY);
+            report(&url, depth, done, queue.len(), Fetch::Skipped { reason: WHY.into() });
             continue;
         }
         if !same_site(&final_url, &start) {
-            staged.skip(NoteKind::UncapturedPage, url.as_str(), format!("redirects off the site, to {final_url}"));
+            let why = format!("redirects off the site, to {final_url}");
+            staged.skip(NoteKind::UncapturedPage, url.as_str(), why.clone());
+            report(&url, depth, done, queue.len(), Fetch::Skipped { reason: why });
             continue;
         }
         let path = pack_path(&final_url);
@@ -268,11 +405,16 @@ pub fn import(start: &str, recipe: &Recipe) -> Result<Staged> {
             seen.insert(final_url.to_string());
         }
         if staged.staging.contains(&path)? {
-            staged.url_map.insert(from, path);
+            staged.url_map.insert(from, path.clone());
+            report(&url, depth, done, queue.len(), Fetch::Duplicate { path });
             continue;
         }
         let title = is_html_mime(&mime).then(|| html_title(&String::from_utf8_lossy(&bytes))).flatten();
+        let notes_before = staged.notes.notes.len();
         if !staged.stage_file(&from, &path, &mime, title.as_deref(), &bytes)? {
+            let reason = staged.notes.notes.get(notes_before).map(|n| format!("{}: {}", n.kind.plain(), n.detail));
+            let reason = reason.unwrap_or_else(|| "not carried".into());
+            report(&url, depth, done, queue.len(), Fetch::Skipped { reason });
             continue;
         }
         staged.url_map.insert(from.clone(), path.clone());
@@ -323,6 +465,7 @@ pub fn import(start: &str, recipe: &Recipe) -> Result<Staged> {
                 queue.push_back((target, next_depth, kind));
             }
         }
+        report(&url, depth, done, queue.len(), Fetch::Captured { path, mime, bytes: bytes.len() as u64 });
     }
 
     if entry.is_none() {
@@ -338,6 +481,8 @@ pub fn import(start: &str, recipe: &Recipe) -> Result<Staged> {
     }
 
     // Point every captured reference at its pack path.
+    progress::check(obs)?;
+    obs.event(Event::Phase { phase: Phase::Linking });
     let captured: BTreeMap<String, String> =
         staged.url_map.iter().filter(|(_, p)| !p.is_empty()).map(|(u, p)| (u.clone(), p.clone())).collect();
     for (path, base) in &origin_of {

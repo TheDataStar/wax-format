@@ -1,0 +1,241 @@
+//! The converter's core, end to end: a website project from set-up to a pack
+//! the preview serves, through the same calls the window makes.
+
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
+use std::sync::Arc;
+use std::time::Duration;
+use wss_desktop::Studio;
+
+/// Serve `site` on a local port; `slow` adds a pause per request so a test
+/// can stop a build halfway.
+fn serve(site: Vec<(&'static str, &'static str, Vec<u8>)>, slow: Duration) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut s) = stream else { continue };
+            let mut line = String::new();
+            let mut r = BufReader::new(s.try_clone().unwrap());
+            if r.read_line(&mut line).is_err() {
+                continue;
+            }
+            loop {
+                let mut h = String::new();
+                if r.read_line(&mut h).unwrap_or(0) == 0 || h == "\r\n" || h == "\n" {
+                    break;
+                }
+            }
+            std::thread::sleep(slow);
+            let target = line.split_whitespace().nth(1).unwrap_or("/").to_string();
+            let resp = match site.iter().find(|(p, _, _)| *p == target) {
+                Some((_, ctype, body)) => {
+                    let mut v = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    )
+                    .into_bytes();
+                    v.extend_from_slice(body);
+                    v
+                }
+                None => b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
+            };
+            let _ = s.write_all(&resp);
+        }
+    });
+    format!("http://{addr}")
+}
+
+fn garden(slow: Duration) -> String {
+    let mut site = vec![
+        ("/robots.txt", "text/plain", b"User-agent: *\nDisallow: /garden/private/\n".to_vec()),
+        ("/garden/", "text/html", br#"<html lang="en"><head><title>Garden Guide</title></head><body><h1>Garden Guide</h1><p>Growing vegetables at school.</p><a href="beans.html">Beans</a> <a href="tomatoes.html">Tomatoes</a> <a href="private/x.html">x</a> <a href="gone.html">gone</a> <a href="https://elsewhere.example/">e</a></body></html>"#.to_vec()),
+        ("/garden/beans.html", "text/html", b"<html><head><title>Beans</title></head><body><h2>Planting</h2><p>Beans climb poles in summer.</p></body></html>".to_vec()),
+        ("/garden/tomatoes.html", "text/html", b"<html><head><title>Tomatoes</title></head><body><p>Tomatoes need sun.</p></body></html>".to_vec()),
+    ];
+    if !slow.is_zero() {
+        for i in 0..20 {
+            let path: &'static str = Box::leak(format!("/garden/p{i}.html").into_boxed_str());
+            site.push((path, "text/html", format!("<p>page {i}</p>").into_bytes()));
+        }
+        let links: String = (0..20).map(|i| format!(r#"<a href="p{i}.html">{i}</a>"#)).collect();
+        site[1].2 = format!("<html><head><title>Garden Guide</title></head><body>{links}</body></html>").into_bytes();
+    }
+    serve(site, slow)
+}
+
+fn recipe() -> Value {
+    json!({
+        "pack": {
+            "category": "education", "arch": "any",
+            "min_ram_bytes": 67108864, "min_storage_bytes": 67108864,
+            "version": "2026.12.1", "license": "CC-BY-4.0", "attribution": "Garden Club"
+        },
+        "crawl": { "delay_ms": 0, "max_pages": 100, "max_depth": 8, "exclude": [], "timeout_secs": 10 }
+    })
+}
+
+async fn call(s: &Arc<Studio>, cmd: &str, args: Value) -> Value {
+    s.call(cmd, args).await.unwrap_or_else(|e| panic!("{cmd}: {e}"))
+}
+
+async fn wait(s: &Arc<Studio>, project: &str) -> Value {
+    for _ in 0..600 {
+        let j = call(s, "job", json!({ "project": project })).await;
+        if j["status"] != "running" {
+            return j;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the build never finished");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_website_goes_from_address_to_a_pack_the_preview_serves() {
+    let base = garden(Duration::ZERO);
+    let d = tempfile::tempdir().unwrap();
+    let s = Arc::new(Studio::open(d.path()).unwrap());
+
+    // the site check, before anything is made
+    let probe = call(&s, "check_site", json!({ "url": format!("{base}/garden/") })).await;
+    assert_eq!(probe["title"], "Garden Guide");
+    assert_eq!(probe["path_prefix"], "/garden/");
+    assert_eq!(probe["links_in_scope"], 3);
+
+    // a recipe missing a required fact is refused with the reason
+    let mut bad = recipe();
+    bad["pack"].as_object_mut().unwrap().remove("category");
+    let e = s.call("create_project", json!({ "name": "Garden", "source": format!("{base}/garden/"), "recipe": bad })).await.unwrap_err();
+    assert!(e.contains("category is required"), "{e}");
+
+    let p = call(&s, "create_project", json!({ "name": "Garden Guide", "source": format!("{base}/garden/"), "recipe": recipe() })).await;
+    let id = p["id"].as_str().unwrap().to_string();
+    assert_eq!(p["kind"], "website");
+    assert_eq!(p["status"], "new");
+    assert_eq!(p["recipe"]["pack"]["name"], "Garden Guide");
+    // the recipe on disk is the command line's own file
+    let toml = std::fs::read_to_string(d.path().join("projects").join(&id).join("wss.toml")).unwrap();
+    assert!(wss_core::Recipe::from_toml(&toml).unwrap().validate().is_ok());
+
+    call(&s, "build", json!({ "id": id })).await;
+    let j = wait(&s, &id).await;
+    assert_eq!(j["status"], "done", "{j}");
+    assert_eq!(j["counts"]["captured"], 3);
+    assert_eq!(j["counts"]["pages"], 3);
+    assert_eq!(j["counts"]["skipped"], 2, "robots.txt and the missing page");
+    assert_eq!(j["phase"], "building");
+    let urls: Vec<&str> = j["rows"].as_array().unwrap().iter().map(|r| r["url"].as_str().unwrap()).collect();
+    assert_eq!(urls.len(), 5, "{urls:?}");
+
+    let sum = &j["summary"];
+    assert!(sum["pack_bytes"].as_u64().unwrap() > 0);
+    assert!(sum["source_bytes"].as_u64().unwrap() > 0);
+    assert_eq!(sum["indexed"], 3);
+    let kinds: Vec<&str> = sum["problems"].as_array().unwrap().iter().map(|p| p["kind"].as_str().unwrap()).collect();
+    assert_eq!(kinds, ["uncaptured_page", "external_reference"]);
+
+    let pj = call(&s, "project", json!({ "id": id })).await;
+    assert_eq!(pj["project"]["status"], "needs_review");
+    let pack = &pj["pack"];
+    assert_eq!(pack["name"], "Garden Guide");
+    assert_eq!(pack["entry_point"], "garden/index.html");
+    assert!(pack["origin"].as_str().unwrap().starts_with("deltpack://pack-"));
+
+    // the preview: deltlib's pack zone, as on a box
+    let host = pack["origin"].as_str().unwrap().trim_start_matches("deltpack://").to_string();
+    let served = s
+        .reader()
+        .serve_content(&host, &axum::http::Method::GET, "/garden/beans.html", &axum::http::HeaderMap::new())
+        .await;
+    assert_eq!(served.status, 200);
+    assert!(String::from_utf8_lossy(&served.body).contains("Beans climb poles"));
+
+    // reviewed, then the overview lists it
+    let r = call(&s, "mark_reviewed", json!({ "id": id, "reviewed": true })).await;
+    assert_eq!(r["project"]["status"], "reviewed");
+    let o = call(&s, "overview", json!({})).await;
+    assert_eq!(o["projects"][0]["project"]["id"], id.as_str());
+    assert_eq!(o["projects"][0]["pack_on_disk"], true);
+
+    // building again replaces the pack; the project goes back to "needs review"
+    call(&s, "build", json!({ "id": id })).await;
+    assert_eq!(wait(&s, &id).await["status"], "done");
+    let packs = std::fs::read_dir(s.reader().library_dir()).unwrap().filter(|e| {
+        e.as_ref().unwrap().path().extension().is_some_and(|x| x == "wax")
+    }).count();
+    assert_eq!(packs, 1, "one pack per project");
+    assert_eq!(call(&s, "project", json!({ "id": id })).await["project"]["status"], "needs_review");
+
+    // deleting removes the project and its pack
+    call(&s, "delete_project", json!({ "id": id })).await;
+    assert!(s.reader().packs().is_empty());
+    assert_eq!(call(&s, "overview", json!({})).await["projects"].as_array().unwrap().len(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stopping_a_build_leaves_no_pack_and_says_so() {
+    let base = garden(Duration::from_millis(40));
+    let d = tempfile::tempdir().unwrap();
+    let s = Arc::new(Studio::open(d.path()).unwrap());
+    let p = call(&s, "create_project", json!({ "name": "Slow", "source": format!("{base}/garden/"), "recipe": recipe() })).await;
+    let id = p["id"].as_str().unwrap().to_string();
+    call(&s, "build", json!({ "id": id })).await;
+    let e = s.call("build", json!({ "id": id })).await.unwrap_err();
+    assert!(e.contains("already being built"), "{e}");
+    let e = s.call("save_project", json!({ "id": id, "name": "x", "recipe": recipe() })).await.unwrap_err();
+    assert!(e.contains("being built"), "{e}");
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    call(&s, "stop", json!({ "project": id })).await;
+    let j = wait(&s, &id).await;
+    assert_eq!(j["status"], "stopped");
+    assert!(j["counts"]["done"].as_u64().unwrap() < 20);
+    let pj = call(&s, "project", json!({ "id": id })).await;
+    assert_eq!(pj["project"]["status"], "stopped");
+    assert!(pj["pack"].is_null());
+    assert!(s.reader().packs().is_empty());
+    let left: Vec<_> = std::fs::read_dir(d.path().join("projects").join(&id).join("build")).unwrap().collect();
+    assert!(left.is_empty(), "nothing half-built is left");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_live_list_sends_only_new_rows() {
+    let base = garden(Duration::ZERO);
+    let d = tempfile::tempdir().unwrap();
+    let s = Arc::new(Studio::open(d.path()).unwrap());
+    let p = call(&s, "create_project", json!({ "name": "Rows", "source": format!("{base}/garden/"), "recipe": recipe() })).await;
+    let id = p["id"].as_str().unwrap().to_string();
+    call(&s, "build", json!({ "id": id })).await;
+    let j = wait(&s, &id).await;
+    let last = j["last_seq"].as_u64().unwrap();
+    assert_eq!(last, 5);
+    let again = call(&s, "job", json!({ "project": id, "since": 3 })).await;
+    let seqs: Vec<u64> = again["rows"].as_array().unwrap().iter().map(|r| r["seq"].as_u64().unwrap()).collect();
+    assert_eq!(seqs, [4, 5]);
+}
+
+#[test]
+fn a_build_left_running_by_a_closed_app_is_marked_stopped() {
+    let d = tempfile::tempdir().unwrap();
+    let id = {
+        let s = Studio::open(d.path()).unwrap();
+        let mut r: wss_core::Recipe = serde_json::from_value(recipe()).unwrap();
+        r.pack.name = Some("Left".into());
+        let v = s.projects().create("Left", wss_core::SourceKind::Website, "http://127.0.0.1:9/", &r).unwrap();
+        s.projects().update(&v.project.id, |p| p.status = wss_desktop::project::Status::Building).unwrap();
+        v.project.id
+    };
+    let s = Studio::open(d.path()).unwrap();
+    let p = s.projects().get(&id).unwrap();
+    assert_eq!(p.status, wss_desktop::project::Status::Stopped);
+    assert!(p.last_error.unwrap().contains("closed"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unknown_calls_and_bad_ids_are_refused_plainly() {
+    let d = tempfile::tempdir().unwrap();
+    let s = Arc::new(Studio::open(d.path()).unwrap());
+    assert!(s.call("format_disk", json!({})).await.unwrap_err().contains("does not have"));
+    assert!(s.call("project", json!({ "id": "../../etc" })).await.is_err());
+    assert!(call(&s, "job", json!({ "project": "nobody" })).await.is_null());
+}

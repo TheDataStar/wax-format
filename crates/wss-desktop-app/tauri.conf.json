@@ -1,0 +1,33 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Wax Service Shell",
+  "version": "0.1.0",
+  "identifier": "lan.deltos.wss",
+  "build": {
+    "frontendDist": "../wss-desktop/ui"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Wax Service Shell",
+        "width": 1280,
+        "height": 840,
+        "minWidth": 900,
+        "minHeight": 560
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src deltpack: http://*.localhost https://*.localhost; connect-src ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.png", "icons/icon.ico", "icons/icon.icns"],
+    "category": "Education",
+    "shortDescription": "Turn websites, books and documents into DeltOS packs",
+    "longDescription": "Wax Service Shell captures websites and converts ZIM files, EPUB books, PDFs and folders of web pages into .wax packs for DeltOS, shows the capture as it happens, and lets you look through each pack the way a DeltOS box will show it."
+  }
+}

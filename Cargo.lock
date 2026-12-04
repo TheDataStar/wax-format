@@ -3672,6 +3672,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "wss-desktop"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "delt-desktop",
+ "getrandom 0.3.4",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "wax-builder",
+ "wax-core",
+ "wss-core",
+]
+
+[[package]]
 name = "x25519-dalek"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

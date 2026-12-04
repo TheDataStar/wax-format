@@ -18,3 +18,4 @@
 
 # Tauri generates these when the desktop window is built
 /crates/delt-desktop-app/gen
+/crates/wss-desktop-app/gen

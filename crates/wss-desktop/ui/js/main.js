@@ -1,0 +1,746 @@
+// Wax Service Shell for the desktop: the window.
+// Screens: Home (start a pack, your packs), New website (check the site,
+// say what the pack is, start), New from a file, a pack's page (live
+// capture, result, preview, settings) and Settings.
+// Laws of UX followed on purpose: one obvious first action (Hick), a URL
+// bar and file tiles people already know (Jakob), steps that show how far
+// along you are (goal gradient), answers within a few hundred milliseconds
+// with the work shown as it happens (Doherty), the detailed crawl settings
+// tucked away until wanted (progressive disclosure, Tesler).
+import { call, pick } from "./bridge.js";
+import { h, ic, $, bytes, num, ago, duration } from "./dom.js";
+import { icon } from "./icons.js";
+
+let OPTIONS = null;
+let poll = null;
+
+const KIND = {
+  website: { icon: "globe", label: "Website" },
+  zim: { icon: "archive", label: "ZIM file" },
+  epub: { icon: "book", label: "EPUB book" },
+  pdf: { icon: "pdf", label: "PDF" },
+  folder: { icon: "folder", label: "Folder of web pages" },
+};
+
+const STATUS = {
+  new: "Not built yet",
+  building: "Building",
+  needs_review: "Needs review",
+  reviewed: "Ready for DeltOS",
+  failed: "Didn't finish",
+  stopped: "Stopped",
+};
+
+const PHASES = [
+  ["checking", "Check the site's rules"],
+  ["capturing", "Capture pages"],
+  ["linking", "Fix links"],
+  ["building", "Compress and index"],
+];
+
+// ---------------------------------------------------------------- helpers
+
+function toast(msg, bad = false) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.className = "toast" + (bad ? " bad" : "");
+  t.hidden = false;
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => (t.hidden = true), bad ? 7000 : 3500);
+}
+
+async function attempt(f) {
+  try {
+    return await f();
+  } catch (e) {
+    toast(String(e.message || e), true);
+    throw e;
+  }
+}
+
+function chip(status) {
+  return h("span.chip", { class: status }, STATUS[status] || status);
+}
+
+function render(...nodes) {
+  stopPolling();
+  const m = $("#main");
+  m.replaceChildren(h("div.page", ...nodes));
+  m.scrollTop = 0;
+}
+
+function stopPolling() {
+  if (poll) clearTimeout(poll);
+  poll = null;
+}
+
+function go(hash) {
+  if (location.hash === hash) route();
+  else location.hash = hash;
+}
+
+function hostOf(u) {
+  try {
+    const x = new URL(u);
+    return x.host + (x.pathname === "/" ? "" : x.pathname);
+  } catch {
+    return u;
+  }
+}
+
+function defaultVersion() {
+  const d = new Date();
+  return `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, "0")}.1`;
+}
+
+// ---------------------------------------------------------------- sidebar
+
+async function refreshSide() {
+  const o = await call("overview");
+  const list = $("#nav-projects");
+  list.replaceChildren(
+    ...o.projects.map(({ project: p, running }) =>
+      h("li", h("a.nav", { href: `#/p/${p.id}`, "data-id": p.id, title: `${p.name} · ${STATUS[running ? "building" : p.status]}` },
+        h("span.dot", { class: running ? "building" : p.status }),
+        h("span.name", p.name)))
+    )
+  );
+  if (!o.projects.length) list.append(h("li.navempty", "Packs you make show up here."));
+  markNav();
+  return o;
+}
+
+function markNav() {
+  const hash = location.hash || "#/";
+  for (const a of document.querySelectorAll(".side a.nav")) {
+    const here = a.getAttribute("href") === hash || (a.dataset.id && hash.startsWith(`#/p/${a.dataset.id}`));
+    if (here) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
+  }
+}
+
+// ---------------------------------------------------------------- home
+
+async function home() {
+  const o = await refreshSide();
+  const url = h("input", { type: "url", id: "home-url", placeholder: "https://example.org/guide/", "aria-label": "Website address", autocomplete: "off", spellcheck: "false" });
+  const start = () => {
+    const v = url.value.trim();
+    if (!v) return url.focus();
+    go(`#/new/website?url=${encodeURIComponent(v)}`);
+  };
+  url.addEventListener("keydown", (e) => e.key === "Enter" && start());
+
+  const tile = (kind, help) =>
+    h("button.tile", { type: "button", onclick: () => go(`#/new/file/${kind}`) },
+      h("span.ic", ic(KIND[kind].icon)), h("strong", KIND[kind].label), h("span.small", help));
+
+  const cards = o.projects.map(({ project: p, running, pack_on_disk }) => {
+    const b = p.last_build;
+    const st = running ? "building" : p.status;
+    return h("a.packcard", { href: `#/p/${p.id}` },
+      h("div.top", h("span.kind", ic(KIND[p.kind].icon)),
+        h("div", { style: "min-width:0;flex:1" }, h("div.name", p.name), h("div.src", hostOf(p.source)))),
+      h("div", chip(st)),
+      h("div.facts",
+        b ? h("span", `${num(b.entries)} files`) : null,
+        b && pack_on_disk ? h("span", bytes(b.pack_bytes)) : null,
+        h("span", `Changed ${ago(p.updated_at)}`)));
+  });
+
+  render(
+    h("section.hero",
+      h("h1", "Capture a website"),
+      h("p.muted", "Type a web address. We'll check what can be saved, then turn the site into a pack that works with no internet."),
+      h("div.urlbar", url, h("button.primary.big", { type: "button", onclick: start }, ic("search"), "Check site")),
+      h("div.examples", "Tip: start from the page that links to everything you want, like a guide's contents page.")),
+    h("section",
+      h("div.sectionhead", h("h2", "Or convert a file")),
+      h("div.tiles",
+        tile("zim", "An offline Wikipedia or other Kiwix file."),
+        tile("epub", "An e-book."),
+        tile("pdf", "A document or worksheet."),
+        tile("folder", "A saved website or a folder of pages."))),
+    h("section",
+      h("div.sectionhead", h("h2", "Your packs"), h("span.muted.small", o.projects.length ? `${o.projects.length} in all` : "")),
+      cards.length ? h("div.grid", cards) : h("div.empty", "Nothing here yet. Capture a website or convert a file to make your first pack."))
+  );
+  if (!o.projects.length) url.focus();
+}
+
+// ---------------------------------------------------------------- the pack form
+
+/** "About this pack": name, kind, licence, credit, edition, who can run it. */
+function aboutForm(init, { needsLicence = true } = {}) {
+  const pack = init.pack || {};
+  const name = h("input", { type: "text", id: "f-name", value: init.name || "", autocomplete: "off" });
+
+  const cat = h("div.choices", { role: "radiogroup", "aria-labelledby": "f-cat-l" },
+    OPTIONS.categories.map((c) =>
+      h("label.choice", h("input", { type: "radio", name: "category", value: c.value, checked: pack.category === c.value }),
+        h("strong", c.label), h("span", c.help))));
+
+  const lic = h("select", { id: "f-lic" },
+    h("option", { value: "" }, "Choose the licence the site states…"),
+    OPTIONS.licenses.map((l) => h("option", { value: l.value, selected: pack.license === l.value }, `${l.label}`)),
+    h("option", { value: "other", selected: pack.license && !OPTIONS.licenses.some((l) => l.value === pack.license) }, "Something else (type it)"));
+  const licOther = h("input", { type: "text", id: "f-lic-other", placeholder: "For example: © Garden Club, shared with permission", value: pack.license && !OPTIONS.licenses.some((l) => l.value === pack.license) ? pack.license : "" });
+  const licHelp = h("div.hint");
+  const syncLic = () => {
+    licOther.hidden = lic.value !== "other";
+    const l = OPTIONS.licenses.find((x) => x.value === lic.value);
+    licHelp.textContent = l ? l.help : lic.value === "other" ? "Packs with a licence typed in are checked by a person before a box takes them." : "Look for it at the bottom of the site's pages. We never guess it for you.";
+  };
+  lic.addEventListener("change", syncLic);
+  syncLic();
+
+  const attr = h("input", { type: "text", id: "f-attr", value: pack.attribution || "", placeholder: "For example: Garden Club of Springfield, garden.example.org" });
+  const version = h("input", { type: "text", id: "f-ver", value: pack.version || defaultVersion(), placeholder: "2026.12.1", inputmode: "numeric" });
+  const langs = h("input", { type: "text", id: "f-lang", value: pack.languages || "", placeholder: "en" });
+
+  const preset = OPTIONS.presets[0];
+  const isPreset = !pack.min_ram_bytes || (pack.min_ram_bytes === preset.min_ram_bytes && pack.min_storage_bytes === preset.min_storage_bytes && pack.arch === preset.arch);
+  const mib = (b) => (b ? Math.round(b / 1048576) : "");
+  const ram = h("input", { type: "number", id: "f-ram", min: "1", value: mib(pack.min_ram_bytes ?? preset.min_ram_bytes) });
+  const sto = h("input", { type: "number", id: "f-sto", min: "1", value: mib(pack.min_storage_bytes ?? preset.min_storage_bytes) });
+  const arch = h("select", { id: "f-arch" }, OPTIONS.arches.map((a) => h("option", { value: a.value, selected: (pack.arch || "any") === a.value }, a.label)));
+  const custom = h("div.row3",
+    h("div", h("label", { for: "f-ram" }, "Memory it needs (MiB)"), ram),
+    h("div", h("label", { for: "f-sto" }, "Free space beside it (MiB)"), sto),
+    h("div", h("label", { for: "f-arch" }, "Processor"), arch));
+  const reqs = h("div.choices", { role: "radiogroup", "aria-label": "Which boxes can use it", style: "grid-template-columns:1fr 1fr" },
+    h("label.choice", h("input", { type: "radio", name: "req", value: "preset", checked: isPreset }), h("strong", preset.label), h("span", preset.help)),
+    h("label.choice", h("input", { type: "radio", name: "req", value: "custom", checked: !isPreset }), h("strong", "Set it myself"), h("span", "For packs that hold programs or very large media.")));
+  const syncReq = () => (custom.hidden = reqs.querySelector("input:checked").value !== "custom");
+  reqs.addEventListener("change", syncReq);
+  syncReq();
+
+  const errs = {};
+  const err = (k) => (errs[k] = h("div.err", { role: "alert", hidden: true }));
+  const el = h("div",
+    h("div.field", h("label", { for: "f-name" }, "Name"), name, h("div.hint", "What people see in the DeltOS library."), err("name")),
+    h("div.field", h("label", { id: "f-cat-l" }, "What kind of content is it?"), cat, err("category")),
+    h("div.row2",
+      h("div.field", h("label", { for: "f-lic" }, needsLicence ? "Licence" : "Licence, if the file doesn't say"), lic, licOther, licHelp, err("license")),
+      h("div.field", h("label", { for: "f-attr" }, needsLicence ? "Credit line" : "Credit line, if the file doesn't say"), attr, h("div.hint", "Who made it, shown with the pack. Required by most licences."), err("attribution"))),
+    h("div.row2",
+      h("div.field", h("label", { for: "f-ver" }, "Edition"), version, h("div.hint", "Year, month and a number: the first edition this month is .1. A newer edition needs a higher one."), err("version")),
+      h("div.field", h("label", { for: "f-lang" }, "Language"), langs, h("div.hint", "Language code, like en or es. Left empty, the site's own is used."))),
+    h("div.field", h("label", "Which DeltOS boxes can use it"), reqs, custom, err("req")));
+
+  function read() {
+    for (const e of Object.values(errs)) e.hidden = true;
+    let ok = true;
+    const bad = (k, msg) => { errs[k].textContent = msg; errs[k].hidden = false; ok = false; };
+    const v = (x) => x.value.trim();
+    const category = el.querySelector("input[name=category]:checked")?.value;
+    if (!v(name)) bad("name", "Give the pack a name.");
+    if (!category) bad("category", "Choose what kind of content it is. We never pick one for you.");
+    const license = lic.value === "other" ? v(licOther) : lic.value;
+    if (needsLicence && !license) bad("license", "Choose the licence the site states, or type it.");
+    if (needsLicence && !v(attr)) bad("attribution", "Say who made it.");
+    if (!/^\d{4}\.(0[1-9]|1[0-2])\.[1-9]\d*$/.test(v(version))) bad("version", "Write it as year.month.number, like 2026.12.1.");
+    const useCustom = reqs.querySelector("input:checked").value === "custom";
+    const r = useCustom ? Math.round(Number(ram.value) * 1048576) : preset.min_ram_bytes;
+    const s = useCustom ? Math.round(Number(sto.value) * 1048576) : preset.min_storage_bytes;
+    if (!(r > 0 && s > 0)) bad("req", "Memory and free space must be more than zero.");
+    if (!ok) {
+      el.querySelector(".err:not([hidden])")?.closest(".field")?.scrollIntoView({ block: "center", behavior: "smooth" });
+      return null;
+    }
+    return {
+      name: v(name),
+      pack: {
+        category,
+        license: license || null,
+        attribution: v(attr) || null,
+        version: v(version),
+        languages: v(langs) || null,
+        min_ram_bytes: r,
+        min_storage_bytes: s,
+        arch: useCustom ? arch.value : preset.arch,
+      },
+    };
+  }
+  return { el, read };
+}
+
+/** The crawl settings, behind "Change what's captured". */
+function crawlForm(c, probe) {
+  const f = (id, label, input, hint) => h("div.field", h("label", { for: id }, label), input, hint ? h("div.hint", hint) : null);
+  const prefix = h("input", { type: "text", id: "c-prefix", value: c.path_prefix ?? probe?.path_prefix ?? "/", spellcheck: "false" });
+  const pages = h("input", { type: "number", id: "c-pages", min: "1", value: c.max_pages });
+  const depth = h("input", { type: "number", id: "c-depth", min: "0", value: c.max_depth });
+  const delay = h("input", { type: "number", id: "c-delay", min: "0", step: "0.1", value: c.delay_ms / 1000 });
+  const excl = h("textarea", { id: "c-excl", rows: 3, spellcheck: "false", placeholder: "/login\n/search" }, (c.exclude || []).join("\n"));
+  const el = h("div",
+    f("c-prefix", "Stay inside this part of the site", prefix, "Only pages whose address starts with this are followed. Pictures and styles they use are saved from anywhere on the same site."),
+    h("div.row3",
+      f("c-pages", "Most pages to save", pages),
+      f("c-depth", "How many clicks deep", depth, "Counted from the start page."),
+      f("c-delay", "Pause between requests (seconds)", delay, "Kinder to the site. Its robots.txt can only make this longer.")),
+    f("c-excl", "Skip addresses containing", excl, "One per line, like /login or /search."));
+  return {
+    el,
+    read() {
+      return {
+        max_pages: Math.max(1, parseInt(pages.value, 10) || c.max_pages),
+        max_depth: Math.max(0, parseInt(depth.value, 10) || 0),
+        path_prefix: prefix.value.trim() || null,
+        exclude: excl.value.split("\n").map((s) => s.trim()).filter(Boolean),
+        delay_ms: Math.max(0, Math.round(Number(delay.value) * 1000) || 0),
+        timeout_secs: c.timeout_secs,
+      };
+    },
+  };
+}
+
+function steps(now) {
+  const names = ["Check the site", "About the pack", "Capture"];
+  return h("ol.steps", { "aria-label": "Steps" },
+    names.map((n, i) => h("li", { class: i < now ? "done" : i === now ? "now" : "", "aria-current": i === now ? "step" : null },
+      h("span.n", i < now ? ic("check") : String(i + 1)), n)));
+}
+
+// ---------------------------------------------------------------- new website
+
+async function newWebsite(params) {
+  await refreshSide();
+  const url = h("input", { type: "url", id: "w-url", value: params.get("url") || "", placeholder: "https://example.org/guide/", "aria-label": "Website address", spellcheck: "false" });
+  const checkBtn = h("button.primary.big", { type: "button" }, ic("search"), "Check site");
+  const result = h("div.stack", { "aria-live": "polite" });
+  const stepsBox = h("div", steps(0));
+  let crawl = { ...OPTIONS.crawl_defaults };
+  let probe = null;
+
+  render(
+    h("div.head", h("div.titles",
+      h("div.crumb", h("a", { href: "#/" }, "Home"), h("span", "/"), h("span", "New website pack")),
+      h("h1", "Capture a website"))),
+    stepsBox,
+    h("section.card",
+      h("label", { for: "w-url" }, "Website address"),
+      h("div.urlbar", { style: "margin-top:0" }, url, checkBtn)),
+    result);
+
+  async function check() {
+    const v = url.value.trim();
+    if (!v) return url.focus();
+    checkBtn.disabled = true;
+    result.replaceChildren(h("section.card", h("p.muted", "Checking the site's rules and reading its start page…"), h("div.progress.indet", h("div"))));
+    try {
+      probe = await call("check_site", { url: v, crawl });
+    } catch (e) {
+      result.replaceChildren(h("section.card", h("ul.checks", h("li.bad", ic("warn"), h("span", String(e.message || e))))));
+      return;
+    } finally {
+      checkBtn.disabled = false;
+    }
+    showProbe();
+  }
+  checkBtn.addEventListener("click", check);
+  url.addEventListener("keydown", (e) => e.key === "Enter" && check());
+
+  function showProbe() {
+    const p = probe;
+    const okToGo = !p.problem;
+    const sec = (ms) => (ms % 1000 ? (ms / 1000).toFixed(1) : ms / 1000);
+    const scope = h("dl.scope",
+      h("dt", "Start page"), h("dd.mono", p.final_url),
+      h("dt", "Follows links in"), h("dd", h("span.mono", `${new URL(p.final_url).host}${p.path_prefix}`), " and below"),
+      h("dt", "Stops after"), h("dd", `${num(crawl.max_pages)} pages, at most ${crawl.max_depth} clicks from the start page`),
+      h("dt", "Pace"), h("dd", `One request every ${sec(p.delay_ms)} s`, p.site_delay_ms && p.site_delay_ms > crawl.delay_ms ? " (the site asks for this)" : ""));
+    const checks = h("ul.checks",
+      p.has_robots_txt
+        ? h("li.ok", ic("check"), "The site has a robots.txt with crawler rules. We follow them.")
+        : h("li.ok", ic("check"), "The site sets no crawler rules (no robots.txt)."),
+      p.problem
+        ? h("li.bad", ic("warn"), `Can't start: ${p.problem}.`)
+        : h("li.ok", ic("check"), `The start page opens${p.title ? `: “${p.title}”` : ""}.`),
+      okToGo && h("li", { class: p.links_in_scope ? "ok" : "warn" }, ic(p.links_in_scope ? "check" : "warn"),
+        p.links_in_scope ? `It links to ${num(p.links_in_scope)} pages we'll follow.` : "It links to no pages we would follow. Only this page would be saved; try a page higher up the site."),
+      okToGo && p.links_elsewhere > 0 && h("li.warn", ic("ext"), `${num(p.links_elsewhere)} links go to other sites. Those stay as links and won't open offline.`));
+
+    const cf = crawlForm(crawl, p);
+    const apply = h("button", { type: "button", onclick: () => { crawl = cf.read(); check(); } }, ic("reload"), "Check again with these settings");
+    const more = h("details.more", h("summary", ic("fwd"), "Change what's captured"), h("div.body", cf.el, h("div.bar", apply)));
+
+    const next = h("button.primary.big", { type: "button", disabled: !okToGo }, "Continue", ic("fwd"));
+    result.replaceChildren(
+      h("section.card",
+        h("div.sitehead", h("span.globe", ic("globe")),
+          h("div", h("h2", p.title || new URL(p.final_url).host), h("div.muted.small", "This is what will be captured"))),
+        scope, checks, more),
+      h("div.bar", next));
+    next.addEventListener("click", () => { crawl = cf.read(); about(); });
+    next.focus();
+  }
+
+  function about() {
+    stepsBox.replaceChildren(steps(1));
+    const form = aboutForm({ name: probe.title || new URL(probe.final_url).host, pack: { languages: probe.language } });
+    const startBtn = h("button.primary.big", { type: "button" }, ic("play"), "Start capture");
+    const back = h("button.quiet", { type: "button", onclick: () => { stepsBox.replaceChildren(steps(0)); showProbe(); } }, ic("back"), "Back");
+    result.replaceChildren(
+      h("section.card", h("h2", "About this pack"), h("p.muted", "DeltOS shows this with the pack. Nothing here is guessed for you: a website doesn't say what licence it uses in a way we can read, so you choose it."), form.el),
+      h("div.bar", back, h("span.grow"), startBtn));
+    $("#f-name").focus();
+    startBtn.addEventListener("click", async () => {
+      const f = form.read();
+      if (!f) return;
+      startBtn.disabled = true;
+      try {
+        const p = await attempt(() => call("create_project", { name: f.name, source: probe.final_url, recipe: { pack: f.pack, crawl } }));
+        await attempt(() => call("build", { id: p.id }));
+        go(`#/p/${p.id}`);
+      } catch {
+        startBtn.disabled = false;
+      }
+    });
+  }
+
+  if (url.value) check();
+  else url.focus();
+}
+
+// ---------------------------------------------------------------- new from a file
+
+async function newFile(kind) {
+  await refreshSide();
+  const k = KIND[kind];
+  const chosen = h("div");
+  let source = null;
+  const choose = h("button.primary.big", { type: "button" }, ic(k.icon), kind === "folder" ? "Choose a folder…" : `Choose a ${k.label}…`);
+  render(
+    h("div.head", h("div.titles",
+      h("div.crumb", h("a", { href: "#/" }, "Home"), h("span", "/"), h("span", `New pack from a ${k.label.toLowerCase()}`)),
+      h("h1", `Convert a ${k.label.toLowerCase()}`))),
+    h("section.card", h("p.muted", kind === "zim"
+      ? "A ZIM file already says its name, licence and edition, so you only choose what kind of content it is and which boxes can use it."
+      : "Pick the file. Then say what the pack is, and we'll build it."), choose, chosen));
+  choose.addEventListener("click", async () => {
+    source = await attempt(() => pick(kind));
+    if (!source) return;
+    const name = source.split(/[\\/]/).pop().replace(/\.(zim|epub|pdf)$/i, "").replace(/[_-]+/g, " ");
+    const form = aboutForm({ name }, { needsLicence: false });
+    const startBtn = h("button.primary.big", { type: "button" }, ic("play"), "Build the pack");
+    chosen.replaceChildren(h("p.mono", { style: "margin-top:12px" }, source), h("hr", { style: "border:0;border-top:1px solid var(--line);margin:16px 0" }), form.el, h("div.bar", { style: "margin-top:16px" }, startBtn));
+    startBtn.addEventListener("click", async () => {
+      const f = form.read();
+      if (!f) return;
+      if (kind === "zim") { delete f.pack.version; delete f.pack.license; delete f.pack.attribution; delete f.pack.languages; }
+      startBtn.disabled = true;
+      try {
+        const p = await attempt(() => call("create_project", { name: f.name, source, recipe: { pack: f.pack } }));
+        await attempt(() => call("build", { id: p.id }));
+        go(`#/p/${p.id}`);
+      } catch {
+        startBtn.disabled = false;
+      }
+    });
+  });
+}
+
+// ---------------------------------------------------------------- a pack's page
+
+async function projectPage(id, tab) {
+  await refreshSide();
+  let data;
+  try {
+    data = await call("project", { id });
+  } catch (e) {
+    render(h("div.empty", String(e.message || e)));
+    return;
+  }
+  const P = data.project;
+  const running = data.job && data.job.status === "running";
+  const status = running ? "building" : P.status;
+  const tabs = [["overview", "Overview"], ["preview", "Preview"], ["settings", "Settings"]];
+  tab = tab || "overview";
+  const tabBar = h("div.tabs", { role: "tablist" },
+    tabs.map(([t, label]) => h("button", { type: "button", role: "tab", "aria-selected": String(t === tab), disabled: t === "preview" && !data.pack, onclick: () => go(`#/p/${id}/${t}`) }, label)));
+
+  const actions = h("div.actions");
+  if (running) actions.append(h("button.danger", { type: "button", id: "stop", onclick: async () => { await call("stop", { project: id }); toast("Stopping after the current page…"); } }, ic("stop"), "Stop"));
+  else {
+    if (data.pack && P.status === "needs_review") actions.append(h("button.primary", { type: "button", onclick: async () => { await attempt(() => call("mark_reviewed", { id, reviewed: true })); toast("Marked ready for DeltOS."); projectPage(id, tab); } }, ic("check"), "Mark as reviewed"));
+    if (P.status === "reviewed") actions.append(h("button", { type: "button", onclick: async () => { await call("mark_reviewed", { id, reviewed: false }); projectPage(id, tab); } }, "Needs another look"));
+    actions.append(h("button", { type: "button", onclick: async () => { await attempt(() => call("build", { id })); go(`#/p/${id}`); } }, ic("reload"), P.last_build ? (P.kind === "website" ? "Capture again" : "Build again") : "Build"));
+  }
+
+  const body = h("div.stack");
+  render(
+    h("div.head",
+      h("div.titles",
+        h("div.crumb", h("a", { href: "#/" }, "Home"), h("span", "/"), h("span", KIND[P.kind].label)),
+        h("h1", P.name),
+        h("div", { style: "display:flex;gap:10px;align-items:center;margin-top:8px;flex-wrap:wrap" }, chip(status), h("span.muted.small.mono", P.source))),
+      actions),
+    tabBar, body);
+
+  if (tab === "preview" && data.pack) return previewTab(body, data);
+  if (tab === "settings") return settingsTab(body, data);
+  if (running) return liveTab(body, id, data);
+  overviewTab(body, data);
+}
+
+function phaseList(phase, kind, finished) {
+  const list = kind === "website" ? PHASES : [["reading", "Read the source"], ["building", "Compress and index"]];
+  const at = list.findIndex(([p]) => p === phase);
+  return h("ol.phases", { "aria-label": "Progress" },
+    list.map(([p, label], i) => h("li", { class: finished || i < at ? "done" : i === at ? "now" : "" }, h("span.line"), label)));
+}
+
+function resultCell(r) {
+  if (r.outcome === "captured") return h("td.r", h("span.res.captured", ic("check"), r.mime?.startsWith("text/html") ? "Saved page" : "Saved file"));
+  if (r.outcome === "duplicate") return h("td.r", h("span.res.duplicate", ic("dup"), "Already saved"));
+  return h("td.r", h("span.res.skipped", ic("warn"), "Skipped"), h("span.why", r.reason));
+}
+
+function liveTab(body, id, data) {
+  const P = data.project;
+  let since = 0;
+  let filter = "all";
+  const rows = [];
+  const phaseBox = h("div");
+  const stats = h("div.stats");
+  const bar = h("div.progress", h("div"));
+  const line = h("div.progline");
+  const tbody = h("tbody");
+  const filters = h("div.filters", { role: "group", "aria-label": "Show" },
+    [["all", "All"], ["captured", "Saved"], ["skipped", "Skipped"]].map(([f, label]) =>
+      h("button", { type: "button", "aria-pressed": String(f === filter), onclick: (e) => { filter = f; for (const b of filters.children) b.setAttribute("aria-pressed", String(b === e.currentTarget)); draw(); } }, label)));
+  body.replaceChildren(
+    h("section.card", phaseBox, h("div", { style: "margin-top:18px" }, bar, line)),
+    stats,
+    P.kind === "website" ? h("section.card",
+      h("div.sectionhead", h("h2", "What's happening"), filters),
+      h("div.log", h("table", h("thead", h("tr", h("th", "Address"), h("th", "Result"), h("th", { style: "text-align:right" }, "Size"))), tbody))) : null);
+
+  function draw() {
+    const shown = rows.filter((r) => filter === "all" || (filter === "captured" ? r.outcome !== "skipped" : r.outcome === "skipped")).slice(-300).reverse();
+    tbody.replaceChildren(...shown.map((r) =>
+      h("tr", h("td.u", r.url.replace(/^https?:\/\/[^/]+/, "") || "/"), resultCell(r), h("td.sz", r.bytes != null ? bytes(r.bytes) : ""))));
+  }
+
+  async function tick() {
+    let j;
+    try {
+      j = await call("job", { project: id, since });
+    } catch {
+      poll = setTimeout(tick, 1000);
+      return;
+    }
+    if (!j) return;
+    for (const r of j.rows) rows.push(r);
+    if (rows.length > 2000) rows.splice(0, rows.length - 2000);
+    since = j.last_seq;
+    const c = j.counts;
+    phaseBox.replaceChildren(phaseList(j.phase, P.kind, false));
+    const elapsed = Date.now() / 1000 - j.started_at;
+    if (P.kind === "website") {
+      stats.replaceChildren(
+        h("div.stat", h("div.v.good", num(c.pages)), h("div.k", "Pages saved")),
+        h("div.stat", h("div.v", num(c.queued)), h("div.k", "Waiting in line")),
+        h("div.stat", h("div.v", { class: c.skipped ? "warn" : "" }, num(c.skipped)), h("div.k", "Skipped")),
+        h("div.stat", h("div.v", bytes(c.bytes)), h("div.k", "Downloaded")));
+    } else stats.replaceChildren();
+    const capture = j.phase === "capturing" || j.phase === "checking";
+    if (j.phase === "building" && j.built) {
+      bar.className = "progress";
+      bar.firstChild.style.width = `${Math.round((100 * j.built[0]) / Math.max(1, j.built[1]))}%`;
+      line.replaceChildren(h("span", `Compressing and indexing: ${num(j.built[0])} of ${num(j.built[1])} files`), h("span", duration(elapsed)));
+    } else if (capture && P.kind === "website") {
+      const total = Math.min(c.done + c.queued, data.project.recipe.crawl.max_pages);
+      bar.className = c.done ? "progress" : "progress indet";
+      bar.firstChild.style.width = `${Math.round((100 * c.done) / Math.max(1, total))}%`;
+      line.replaceChildren(h("span", `${num(c.done)} addresses checked of ${num(total)} found so far`), h("span", duration(elapsed)));
+    } else {
+      bar.className = "progress indet";
+      line.replaceChildren(h("span", j.phase === "linking" ? "Pointing every saved link at its page in the pack…" : "Working…"), h("span", duration(elapsed)));
+    }
+    if (j.rows.length) draw();
+    if (j.status !== "running") {
+      refreshSide();
+      projectPage(id);
+      if (j.status === "done") toast("The pack is ready to review.");
+      return;
+    }
+    poll = setTimeout(tick, 400);
+  }
+  tick();
+}
+
+function overviewTab(body, data) {
+  const P = data.project;
+  const b = P.last_build;
+  if (P.status === "failed" || P.status === "stopped") {
+    body.append(h("section.card", h("div.done-hero.fail", h("span.badge", ic(P.status === "failed" ? "warn" : "stop")),
+      h("div", h("h2", P.status === "failed" ? "The build didn't finish" : "You stopped the build"),
+        h("p.muted", P.last_error || ""), b ? h("p.muted", "The pack from the last finished build is kept, unchanged.") : null))));
+  }
+  if (!b) {
+    if (P.status === "new") body.append(h("div.empty", "This pack hasn't been built yet. Press Build to start."));
+    return;
+  }
+  const problems = b.problems.filter((p) => p.count > 0);
+  body.append(
+    h("section.card", h("div.done-hero", h("span.badge", ic("pack")),
+      h("div", h("h2", P.status === "reviewed" ? "Ready for DeltOS" : "Built. Have a look through it"),
+        h("p.muted", `Finished ${ago(b.finished_at)} in ${duration(b.seconds)}. ${P.status === "reviewed" ? "You marked it as reviewed." : "Open Preview to read it the way a DeltOS box will show it."}`)))),
+    h("div.stats",
+      h("div.stat", h("div.v", num(b.indexed)), h("div.k", "Pages people can search")),
+      h("div.stat", h("div.v", num(b.entries)), h("div.k", "Files in the pack")),
+      h("div.stat", h("div.v", bytes(b.pack_bytes)), h("div.k", "Pack size")),
+      sizeStat(b)),
+    h("section.card",
+      h("h2", "Things to check"),
+      h("p.muted", "Nothing is dropped without telling you. These are the things that won't be in the pack, or won't work offline."),
+      problems.length
+        ? h("ul.problems", problems.map((p) => h("li", ic("warn"), h("span.count", num(p.count)), h("span", sentence(p)))))
+        : h("ul.problems", h("li.none", ic("check"), h("span", "No problems: everything that was found was saved."))),
+      b.license_review_required ? h("ul.checks", h("li.warn", ic("info"), `You chose the licence (${b.license}) because the source doesn't state one we can read, so a person checks it before a box takes the pack.`)) : null),
+    data.pack ? h("div.bar", h("button.primary.big", { type: "button", onclick: () => go(`#/p/${P.id}/preview`) }, ic("eye"), "Preview the pack")) : null);
+}
+
+/** Size against what was read, said honestly either way. */
+function sizeStat(b) {
+  if (!b.source_bytes) return h("div.stat", h("div.v", "–"), h("div.k", "Space saved"));
+  if (b.pack_bytes < b.source_bytes) {
+    const pct = Math.round(100 * (1 - b.pack_bytes / b.source_bytes));
+    return h("div.stat", h("div.v.good", `${pct}% smaller`), h("div.k", `than the ${bytes(b.source_bytes)} we read`));
+  }
+  return h("div.stat", { title: "A pack carries a search index and a compression dictionary. They cost the same on a small site as on a big one, so they pay off on bigger sites." },
+    h("div.v", `${bytes(b.source_bytes)} read`), h("div.k", "Search and compression add a little to small sites"));
+}
+
+function sentence(p) {
+  const n = p.count;
+  switch (p.kind) {
+    case "uncaptured_page": return `${n === 1 ? "address was" : "addresses were"} not saved: blocked by the site's rules, missing, or past the page limit.`;
+    case "external_reference": return `${n === 1 ? "site is" : "other sites are"} linked to. Those links stay as they are and won't open offline.`;
+    case "unsupported_type": return `${n === 1 ? "file is" : "files are"} a kind packs can't carry yet.`;
+    case "no_searchable_text": return `${n === 1 ? "file has" : "files have"} no text search can read, such as a scanned PDF.`;
+    default: return p.plain;
+  }
+}
+
+function previewTab(body, data) {
+  const pack = data.pack;
+  const start = pack.entry_point || "";
+  const frame = h("iframe", { title: "Pack page", sandbox: "allow-scripts allow-forms allow-same-origin", src: `${pack.origin}/${start}` });
+  const addr = h("span.addr", `/${start}`);
+  frame.addEventListener("load", () => {
+    try { addr.textContent = frame.contentWindow.location.pathname; } catch { /* another origin */ }
+  });
+  body.replaceChildren(
+    h("p.muted", "This is the pack as a DeltOS box serves it: the same code shows it, with no internet. Click around to see what was saved."),
+    h("div.preview",
+      h("div.chrome",
+        h("button.quiet", { type: "button", "aria-label": "Back", onclick: () => frame.contentWindow.history.back() }, ic("back")),
+        h("button.quiet", { type: "button", "aria-label": "Start page", onclick: () => (frame.src = `${pack.origin}/${start}`) }, ic("home")),
+        addr),
+      frame));
+}
+
+function settingsTab(body, data) {
+  const P = data.project;
+  const R = P.recipe;
+  const form = aboutForm({ name: P.name, pack: R.pack }, { needsLicence: P.kind === "website" });
+  const cf = P.kind === "website" ? crawlForm(R.crawl, null) : null;
+  const save = h("button.primary", { type: "button" }, "Save changes");
+  const del = h("button.danger", { type: "button" }, ic("trash"), "Delete this pack");
+  body.replaceChildren(
+    h("section.card", h("h2", "About this pack"), h("p.muted", "Changes apply the next time it's built."), form.el),
+    cf ? h("section.card", h("h2", "What's captured"), cf.el) : null,
+    h("section.card", h("h2", "The recipe file"), h("p.muted", "Everything above is saved in one file the command-line tool reads too, so the same pack can be built again anywhere:"), h("p.mono", data.recipe_file)),
+    h("div.bar", del, h("span.grow"), save));
+  save.addEventListener("click", async () => {
+    const f = form.read();
+    if (!f) return;
+    if (P.kind === "zim") { delete f.pack.version; delete f.pack.license; delete f.pack.attribution; }
+    const recipe = { ...R, pack: { ...R.pack, ...f.pack } };
+    if (cf) recipe.crawl = cf.read();
+    await attempt(() => call("save_project", { id: P.id, name: f.name, recipe }));
+    toast("Saved. Build again to use the changes.");
+    refreshSide();
+  });
+  let armed = false;
+  del.addEventListener("click", async () => {
+    if (!armed) {
+      armed = true;
+      del.replaceChildren(ic("trash"), "Press again to delete it and its pack");
+      setTimeout(() => { armed = false; del.replaceChildren(ic("trash"), "Delete this pack"); }, 4000);
+      return;
+    }
+    await attempt(() => call("delete_project", { id: P.id }));
+    toast(`Deleted “${P.name}”.`);
+    go("#/");
+  });
+}
+
+// ---------------------------------------------------------------- settings
+
+async function settingsPage() {
+  await refreshSide();
+  const s = await call("settings");
+  const o = await call("overview");
+  const theme = h("div.choices", { role: "radiogroup", "aria-label": "Look" },
+    [["dark", "Dark", "The standard look."], ["light", "Light", "Dark text on a light page."], ["system", "Match this computer", "Follows your computer's setting."]].map(([v, l, help]) =>
+      h("label.choice", h("input", { type: "radio", name: "theme", value: v, checked: s.theme === v }), h("strong", l), h("span", help))));
+  const cb = h("input", { type: "checkbox", id: "s-cb", checked: s.colorblind });
+  const save = async () => {
+    const t = theme.querySelector("input:checked").value;
+    applyLook(await call("save_appearance", { theme: t, colorblind: cb.checked }));
+  };
+  theme.addEventListener("change", save);
+  cb.addEventListener("change", save);
+  render(
+    h("div.head", h("div.titles", h("h1", "Settings"))),
+    h("section.card", h("h2", "Look"), h("div.field", theme),
+      h("label", { style: "display:flex;gap:10px;align-items:center;font-weight:400;min-height:44px" }, cb, "Colour-blind friendly colours (success shows in blue, not green)")),
+    h("section.card", h("h2", "Where packs are kept"), h("p.muted", "Finished packs are saved here, ready to copy to a DeltOS box:"), h("p.mono", o.library)));
+}
+
+function applyLook(s) {
+  const root = document.documentElement;
+  if (s.theme === "system") {
+    root.removeAttribute("data-theme");
+    if (matchMedia("(prefers-color-scheme: light)").matches) root.setAttribute("data-theme", "light");
+  } else root.setAttribute("data-theme", s.theme);
+  if (s.colorblind) root.setAttribute("data-colorblind", "on");
+  else root.removeAttribute("data-colorblind");
+}
+
+// ---------------------------------------------------------------- router
+
+async function route() {
+  stopPolling();
+  const hash = location.hash || "#/";
+  const [path, query] = hash.slice(1).split("?");
+  const parts = path.split("/").filter(Boolean);
+  const params = new URLSearchParams(query || "");
+  markNav();
+  try {
+    if (!parts.length) return await home();
+    if (parts[0] === "new" && parts[1] === "website") return await newWebsite(params);
+    if (parts[0] === "new" && parts[1] === "file" && KIND[parts[2]]) return await newFile(parts[2]);
+    if (parts[0] === "p" && parts[1]) return await projectPage(parts[1], parts[2]);
+    if (parts[0] === "settings") return await settingsPage();
+    return await home();
+  } catch (e) {
+    toast(String(e.message || e), true);
+  }
+}
+
+async function start() {
+  for (const el of document.querySelectorAll("[data-icon]")) el.append(icon(el.dataset.icon));
+  $("#tokens").textContent = await call("theme_css");
+  OPTIONS = await call("options");
+  applyLook(await call("settings"));
+  $("#nav-new").addEventListener("click", () => go("#/"));
+  addEventListener("hashchange", route);
+  await route();
+}
+
+start();

@@ -135,8 +135,21 @@ pub fn resolve_manifest(staged: &mut Staged, recipe: &Recipe) -> Result<(Manifes
 }
 
 /// Build the pack at `output` from `staged`.
-pub fn build_staged(mut staged: Staged, output: &Path, recipe: &Recipe) -> Result<(WriteReport, BuildStats, Staged)> {
+pub fn build_staged(staged: Staged, output: &Path, recipe: &Recipe) -> Result<(WriteReport, BuildStats, Staged)> {
+    build_staged_observed(staged, output, recipe, &crate::progress::Silent)
+}
+
+/// [`build_staged`], telling `obs` how many entries are written and stopping
+/// between entries when it asks.
+pub fn build_staged_observed(
+    mut staged: Staged,
+    output: &Path,
+    recipe: &Recipe,
+    obs: &dyn crate::progress::Observer,
+) -> Result<(WriteReport, BuildStats, Staged)> {
+    use crate::progress::{self, Event, Phase};
     recipe.validate()?;
+    obs.event(Event::Phase { phase: Phase::Building });
     if staged.staging.is_empty()? {
         bail!("nothing to build: the source yielded no item a pack can carry (see the notes above)");
     }
@@ -199,7 +212,14 @@ pub fn build_staged(mut staged: Staged, output: &Path, recipe: &Recipe) -> Resul
         dictionary,
         zstd_level: level,
     };
+    let total = staged.staging.len()?;
+    let mut written = 0u64;
     staged.staging.for_each(|item| {
+        written += 1;
+        if written % 200 == 0 {
+            progress::check(obs)?;
+            obs.event(Event::Built { written, total });
+        }
         match item.body {
             Body::Redirect { to } => {
                 pack.add_redirect(item.path, to, item.title)?;
@@ -234,6 +254,8 @@ pub fn build_staged(mut staged: Staged, output: &Path, recipe: &Recipe) -> Resul
         Ok(())
     })?;
 
+    progress::check(obs)?;
+    obs.event(Event::Built { written, total });
     let report = pack.finish()?;
     Ok((report, stats, staged))
 }
