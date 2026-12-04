@@ -3,10 +3,15 @@
 //! A polite, bounded, same-site crawl:
 //!
 //! * **Scope.** Pages are followed only on the start URL's own scheme, host
-//!   and port, under its path prefix (by default the start URL's folder).
-//!   Files a captured page needs to render (images, stylesheets, scripts,
-//!   fonts) are fetched from anywhere on that same site. Other sites are never
-//!   contacted; references to them are left as they are and listed.
+//!   and port, under its path prefix (by default the start URL's folder),
+//!   and, when asked, from the site's sitemap within that prefix. Files a
+//!   captured page needs to render (images, stylesheets, scripts, fonts) are
+//!   fetched from anywhere on that same site, and from the recipe's named
+//!   file hosts (kept under `_sites/<host>/`, their own robots.txt obeyed).
+//!   No other site is contacted; references to them are left as they are
+//!   and listed. A redirect to a sign-in page is not captured.
+//! * **Scripts** can be left out: removed from pages (their `<noscript>`
+//!   fallbacks shown) and not fetched.
 //! * **Manners.** Every request names WSS in its `User-Agent`; `robots.txt`
 //!   is read first and obeyed (its `Crawl-delay` can only slow the crawl
 //!   down); requests are spaced by the recipe's delay.
@@ -46,6 +51,8 @@ pub struct Robots {
     /// (allow, path prefix). Longest match wins; allow wins ties.
     rules: Vec<(bool, String)>,
     pub crawl_delay: Option<Duration>,
+    /// `Sitemap:` lines, which belong to no group.
+    pub sitemaps: Vec<String>,
 }
 
 impl Robots {
@@ -60,6 +67,7 @@ impl Robots {
         let mut groups: Vec<Group> = Vec::new();
         let mut cur: Option<Group> = None;
         let mut last_was_agent = false;
+        let mut sitemaps = Vec::new();
         for line in text.lines() {
             let line = line.split('#').next().unwrap_or("").trim();
             let Some((k, v)) = line.split_once(':') else { continue };
@@ -91,6 +99,11 @@ impl Robots {
                         }
                     }
                 }
+                "sitemap" => {
+                    if !v.is_empty() {
+                        sitemaps.push(v.to_string());
+                    }
+                }
                 _ => last_was_agent = false,
             }
         }
@@ -102,8 +115,8 @@ impl Robots {
             .find(|g| g.agents.iter().any(|a| a == ROBOTS_TOKEN))
             .or_else(|| groups.iter().find(|g| g.agents.iter().any(|a| a == "*")));
         match pick {
-            Some(g) => Robots { rules: g.rules.clone(), crawl_delay: g.delay },
-            None => Robots::default(),
+            Some(g) => Robots { rules: g.rules.clone(), crawl_delay: g.delay, sitemaps },
+            None => Robots { sitemaps, ..Robots::default() },
         }
     }
 
@@ -153,6 +166,98 @@ fn key(u: &Url) -> Url {
 
 fn same_site(a: &Url, b: &Url) -> bool {
     a.scheme() == b.scheme() && a.host_str() == b.host_str() && a.port_or_known_default() == b.port_or_known_default()
+}
+
+/// Whether `u` is on one of the recipe's file hosts (`images.example.org`,
+/// `https://cdn.example.org:8443`): the host, and the port when one is named.
+fn on_file_host(u: &Url, hosts: &[String]) -> bool {
+    let Some(h) = u.host_str() else { return false };
+    hosts.iter().any(|x| {
+        let x = x.trim();
+        let parsed = if x.contains("://") { Url::parse(x) } else { Url::parse(&format!("https://{x}")) };
+        match parsed {
+            Ok(w) => {
+                w.host_str().is_some_and(|wh| wh.eq_ignore_ascii_case(h))
+                    && (!x.contains("://") && w.port().is_none() || w.port_or_known_default() == u.port_or_known_default())
+            }
+            Err(_) => false,
+        }
+    })
+}
+
+/// Where a file from a file host is kept: under `_sites/<host>/`, so it can
+/// never take the place of the site's own files.
+pub fn file_host_path(u: &Url) -> String {
+    let host = match u.port() {
+        Some(p) => format!("{}_{p}", u.host_str().unwrap_or("")),
+        None => u.host_str().unwrap_or("").to_string(),
+    };
+    format!("_sites/{host}/{}", pack_path(u))
+}
+
+/// What a response really is when its label says nothing useful: a web page
+/// served as plain text or bytes is still a web page.
+fn sniff(mime: String, bytes: &[u8]) -> String {
+    if matches!(mime.as_str(), "text/plain" | "application/octet-stream" | "") {
+        let head = String::from_utf8_lossy(&bytes[..bytes.len().min(512)]).trim_start().to_ascii_lowercase();
+        if head.starts_with("<!doctype html") || head.starts_with("<html") {
+            return "text/html".into();
+        }
+    }
+    mime
+}
+
+fn is_script_mime(mime: &str) -> bool {
+    matches!(mime, "text/javascript" | "application/javascript" | "application/x-javascript" | "module" | "text/ecmascript" | "application/ecmascript")
+}
+
+/// Sitemap documents read at most, and page addresses taken from them.
+const MAX_SITEMAPS: usize = 20;
+const MAX_SITEMAP_URLS: usize = 50_000;
+
+/// Every page address the site's sitemaps list (robots.txt's `Sitemap:`
+/// lines, else `/sitemap.xml`), following sitemap indexes. Compressed
+/// sitemaps are not read.
+fn read_sitemaps(http: &Http, start: &Url, robots: &Robots) -> Vec<Url> {
+    let mut docs: VecDeque<Url> = robots.sitemaps.iter().filter_map(|s| start.join(s).ok()).collect();
+    if docs.is_empty() {
+        let mut u = start.clone();
+        u.set_path("/sitemap.xml");
+        u.set_query(None);
+        docs.push_back(u);
+    }
+    let mut read = 0;
+    let mut urls = Vec::new();
+    let mut seen = HashSet::new();
+    while let Some(doc) = docs.pop_front() {
+        if read >= MAX_SITEMAPS || urls.len() >= MAX_SITEMAP_URLS {
+            break;
+        }
+        if !seen.insert(doc.to_string()) || doc.path().ends_with(".gz") {
+            continue;
+        }
+        read += 1;
+        let Ok(r) = http.get(&doc) else { continue };
+        let mut text = String::new();
+        r.into_reader().take(64 * 1024 * 1024).read_to_string(&mut text).ok();
+        let index = text.contains("<sitemapindex");
+        let mut rest = text.as_str();
+        while let Some(a) = rest.find("<loc>") {
+            rest = &rest[a + 5..];
+            let Some(e) = rest.find("</loc>") else { break };
+            let loc = rest[..e].trim().replace("&amp;", "&").replace("<![CDATA[", "").replace("]]>", "");
+            rest = &rest[e..];
+            // addresses are meant to be absolute; a relative one is read
+            // against the sitemap's own address
+            let Ok(u) = doc.join(loc.trim()) else { continue };
+            if index {
+                docs.push_back(u);
+            } else if urls.len() < MAX_SITEMAP_URLS {
+                urls.push(key(&u));
+            }
+        }
+    }
+    urls
 }
 
 /// HTTP access: through the environment's proxy, except for this machine.
@@ -235,6 +340,9 @@ pub struct Probe {
     pub links_in_scope: u64,
     /// Links on the start page to other sites (never contacted).
     pub links_elsewhere: u64,
+    /// Pages the site's sitemap lists in the part of the site captured,
+    /// when it has a sitemap that lists any.
+    pub sitemap_pages: Option<u64>,
     /// When the start page cannot be fetched or is on another site.
     pub problem: Option<String>,
 }
@@ -274,6 +382,7 @@ pub fn probe(start: &str, recipe: &Recipe) -> Result<Probe> {
         delay_ms: c.delay_ms.max(site_delay_ms.unwrap_or(0)),
         links_in_scope: 0,
         links_elsewhere: 0,
+        sitemap_pages: None,
         problem: None,
     };
     if !p.start_allowed {
@@ -301,6 +410,12 @@ pub fn probe(start: &str, recipe: &Recipe) -> Result<Probe> {
     }
     let mut bytes = Vec::new();
     resp.into_reader().take(16 * 1024 * 1024).read_to_end(&mut bytes).ok();
+    p.mime = sniff(std::mem::take(&mut p.mime), &bytes);
+    let listed = read_sitemaps(&http, &final_url, &robots)
+        .iter()
+        .filter(|u| same_site(u, &start) && u.path().starts_with(&prefix) && !c.exclude.iter().any(|x| u.path().contains(x.as_str())))
+        .count() as u64;
+    p.sitemap_pages = (listed > 0).then_some(listed);
     if is_html_mime(&p.mime) {
         let text = String::from_utf8_lossy(&bytes);
         p.title = html_title(&text);
@@ -352,6 +467,20 @@ pub fn import_observed(start: &str, recipe: &Recipe, obs: &dyn Observer) -> Resu
 
     let mut queue: VecDeque<(Url, usize, RefKind)> = VecDeque::from([(key(&start), 0, RefKind::Link)]);
     let mut seen: HashSet<String> = HashSet::from([key(&start).to_string()]);
+    if c.use_sitemap {
+        for u in read_sitemaps(&http, &start, &robots) {
+            let wanted = same_site(&u, &start)
+                && u.path().starts_with(&prefix)
+                && !c.exclude.iter().any(|x| u.path().contains(x.as_str()));
+            if wanted && 1 <= c.max_depth && seen.insert(u.to_string()) {
+                queue.push_back((u, 1, RefKind::Link));
+            }
+        }
+        progress::check(obs)?;
+    }
+    // robots.txt of each file host, read when it is first needed
+    let mut host_robots: BTreeMap<String, Robots> = BTreeMap::new();
+    let mut scripts_left = 0u64;
     let mut external: BTreeMap<String, u64> = BTreeMap::new();
     let mut fetched = 0usize;
     let mut last: Option<Instant> = None;
@@ -377,7 +506,13 @@ pub fn import_observed(start: &str, recipe: &Recipe, obs: &dyn Observer) -> Resu
             break;
         }
         done += 1;
-        if !robots.allows(url.path()) {
+        let home = same_site(&url, &start);
+        let rules = if home {
+            &robots
+        } else {
+            host_robots.entry(url.origin().ascii_serialization()).or_insert_with(|| fetch_robots(&http, &url).0)
+        };
+        if !rules.allows(url.path()) {
             const WHY: &str = "robots.txt asks crawlers not to fetch it";
             staged.skip(NoteKind::UncapturedPage, url.as_str(), WHY);
             report(&url, depth, done, queue.len(), Fetch::Skipped { reason: WHY.into() });
@@ -401,6 +536,15 @@ pub fn import_observed(start: &str, recipe: &Recipe, obs: &dyn Observer) -> Resu
         };
         // Redirects were followed; store under where the content really is.
         let final_url = Url::parse(resp.get_url()).map(|u| key(&u)).unwrap_or_else(|_| url.clone());
+        if final_url != url && looks_like_sign_in(&final_url) {
+            if entry.is_none() && url == key(&start) {
+                bail!("the site sends visitors to a sign-in page ({final_url}); pages behind a sign-in can't be captured");
+            }
+            let why = format!("the site sent us to a sign-in page ({final_url}); pages behind a sign-in are not captured");
+            staged.skip(NoteKind::UncapturedPage, url.as_str(), why.clone());
+            report(&url, depth, done, queue.len(), Fetch::Skipped { reason: why });
+            continue;
+        }
         let mime = bare_mime(resp.header("content-type").unwrap_or(""));
         let mime = if mime.is_empty() { super::guess_mime(final_url.path()) } else { mime };
         let mut bytes = Vec::new();
@@ -411,13 +555,26 @@ pub fn import_observed(start: &str, recipe: &Recipe, obs: &dyn Observer) -> Resu
             report(&url, depth, done, queue.len(), Fetch::Skipped { reason: WHY.into() });
             continue;
         }
-        if !same_site(&final_url, &start) {
+        let stays = if home { same_site(&final_url, &start) } else { on_file_host(&final_url, &c.file_hosts) };
+        if !stays {
             let why = format!("redirects off the site, to {final_url}");
             staged.skip(NoteKind::UncapturedPage, url.as_str(), why.clone());
             report(&url, depth, done, queue.len(), Fetch::Skipped { reason: why });
             continue;
         }
-        let path = pack_path(&final_url);
+        let mime = sniff(mime, &bytes);
+        if c.leave_out_scripts && is_script_mime(&mime) {
+            const WHY: &str = "a script, and you chose to leave scripts out";
+            staged.skip(NoteKind::LeftOut, url.as_str(), WHY);
+            report(&url, depth, done, queue.len(), Fetch::Skipped { reason: WHY.into() });
+            continue;
+        }
+        if c.leave_out_scripts && is_html_mime(&mime) {
+            let (page, n) = refs::strip_scripts(&String::from_utf8_lossy(&bytes));
+            scripts_left += n as u64;
+            bytes = page.into_bytes();
+        }
+        let path = if home { pack_path(&final_url) } else { file_host_path(&final_url) };
         let from = url.to_string();
         if final_url != url {
             let alias = pack_path(&url);
@@ -470,7 +627,8 @@ pub fn import_observed(start: &str, recipe: &Recipe, obs: &dyn Observer) -> Resu
             if !matches!(target.scheme(), "http" | "https") {
                 continue;
             }
-            if !same_site(&target, &start) {
+            let elsewhere = !same_site(&target, &start);
+            if elsewhere && !(kind == RefKind::Resource && on_file_host(&target, &c.file_hosts)) {
                 *external.entry(target.origin().ascii_serialization()).or_default() += 1;
                 continue;
             }
@@ -492,6 +650,14 @@ pub fn import_observed(start: &str, recipe: &Recipe, obs: &dyn Observer) -> Resu
 
     if entry.is_none() {
         bail!("nothing was captured from {start}; see the notes for why");
+    }
+    if scripts_left > 0 {
+        staged.note_n(
+            NoteKind::LeftOut,
+            "scripts inside pages",
+            format!("{scripts_left} scripts were taken out of the pages, as you chose; pages that need them to show their content will look empty"),
+            scripts_left,
+        );
     }
     for (origin, n) in &external {
         staged.note_n(

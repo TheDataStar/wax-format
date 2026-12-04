@@ -45,6 +45,8 @@ pub enum NoteKind {
     /// Carried as it is, but the book scrambles this font (EPUB font
     /// obfuscation), so browsers show another font.
     ObfuscatedFont,
+    /// Not carried because the person chose so (scripts left out).
+    LeftOut,
 }
 
 impl NoteKind {
@@ -58,6 +60,7 @@ impl NoteKind {
             NoteKind::ExternalReference => "left pointing outside the pack: it will not open offline",
             NoteKind::NotExpanded => "carried as a download, not opened up as a pack of its own",
             NoteKind::ObfuscatedFont => "carried, but the book scrambles this font, so browsers use another one",
+            NoteKind::LeftOut => "left out, as you chose",
         }
     }
 }

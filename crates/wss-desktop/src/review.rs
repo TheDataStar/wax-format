@@ -116,6 +116,45 @@ pub struct Linked {
     pub resource: bool,
 }
 
+/// A page that shows almost nothing on its own.
+#[derive(Debug, Clone, Serialize)]
+pub struct QuietPage {
+    pub path: String,
+    pub words: u64,
+    /// The page says it needs JavaScript.
+    pub asks_for_scripts: bool,
+}
+
+/// Fewer words than this and a page is listed as showing almost nothing.
+pub const FEW_WORDS: u64 = 8;
+
+/// What a page says when it cannot work without scripts.
+const NEEDS_SCRIPTS: [&str; 6] = [
+    "enable javascript",
+    "javascript is required",
+    "requires javascript",
+    "turn on javascript",
+    "javascript to run this app",
+    "javascript must be enabled",
+];
+
+/// How many words a page shows, and whether it says it needs scripts.
+pub fn page_words(html: &str) -> (u64, bool) {
+    let text = wax_core::text::html_to_text(html);
+    // what the page says, plus what it says only to a browser without scripts
+    let mut said = text.to_lowercase();
+    let raw = html.to_lowercase();
+    let mut rest = raw.as_str();
+    while let Some(a) = rest.find("<noscript") {
+        rest = &rest[a..];
+        let end = rest.find("</noscript").unwrap_or(rest.len());
+        said.push(' ');
+        said.push_str(&rest[..end]);
+        rest = &rest[end..];
+    }
+    (text.split_whitespace().count() as u64, NEEDS_SCRIPTS.iter().any(|p| said.contains(p)))
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Group<T> {
     /// `wss_core::report::NoteKind` in snake case, or `broken_link`.
@@ -133,6 +172,9 @@ pub struct Review {
     pub broken: Group<Linked>,
     /// Other sites the pages link to, most-linked first.
     pub elsewhere: Group<Linked>,
+    /// Pages that show almost nothing without their scripts, or say they
+    /// need them: built in the browser, so the capture holds an empty shell.
+    pub quiet: Group<QuietPage>,
     /// Whether the import report was there to read.
     pub has_report: bool,
 }
@@ -185,6 +227,7 @@ pub fn review(pack: &Path, report: Option<&Path>) -> Result<Review> {
     let mut broken: BTreeMap<String, Linked> = BTreeMap::new();
     let mut elsewhere: BTreeMap<String, Linked> = BTreeMap::new();
     let mut pages_checked = 0u64;
+    let mut quiet: Vec<QuietPage> = Vec::new();
     let pages: Vec<String> = r
         .entries()
         .filter_map(|e| e.ok())
@@ -195,6 +238,10 @@ pub fn review(pack: &Path, report: Option<&Path>) -> Result<Review> {
         let Ok(bytes) = r.read(page) else { continue };
         pages_checked += 1;
         let html = String::from_utf8_lossy(&bytes);
+        let (words, asks_for_scripts) = page_words(&html);
+        if words < FEW_WORDS || asks_for_scripts {
+            quiet.push(QuietPage { path: page.clone(), words, asks_for_scripts });
+        }
         for (kind, raw) in refs::collect_html(&html) {
             let resource = kind == RefKind::Resource;
             match resolve(page, &raw) {
@@ -251,7 +298,11 @@ pub fn review(pack: &Path, report: Option<&Path>) -> Result<Review> {
         }
     }
 
+    quiet.sort_by(|a, b| b.asks_for_scripts.cmp(&a.asks_for_scripts).then(a.words.cmp(&b.words)).then(a.path.cmp(&b.path)));
+    let quiet_count = quiet.len() as u64;
+    quiet.truncate(ROWS_PER_GROUP);
     Ok(Review {
+        quiet: Group { kind: "almost_empty".into(), count: quiet_count, rows: quiet },
         pages_checked,
         not_carried,
         broken: group("broken_link", broken),
@@ -276,6 +327,13 @@ mod tests {
         for none in ["#top", "mailto:a@b", "javascript:void(0)", "data:image/png;base64,AA", "", "tel:1"] {
             assert_eq!(resolve("x.html", none), Ok(None), "{none}");
         }
+    }
+
+    #[test]
+    fn pages_that_need_scripts_are_noticed() {
+        assert_eq!(page_words("<html><body><div id=root></div><noscript>You need to enable JavaScript to run this app.</noscript></body></html>"), (0, true));
+        assert_eq!(page_words("<p>Loading…</p>").0, 1);
+        assert!(!page_words("<h1>Robin</h1><p>The robin visits gardens in every season.</p>").1);
     }
 
     #[test]

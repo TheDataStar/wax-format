@@ -157,7 +157,7 @@ pub fn contract_code(kind: NoteKind) -> &'static str {
         NoteKind::UnsupportedType => zim2wax::convert::warn::UNSUPPORTED_MIMETYPE,
         NoteKind::InvalidPath => zim2wax::convert::warn::INVALID_PATH,
         NoteKind::ReservedPrefix => zim2wax::convert::warn::RESERVED_PREFIX_COLLISION,
-        NoteKind::UncapturedPage => code::UNCAPTURED_PAGE,
+        NoteKind::UncapturedPage | NoteKind::LeftOut => code::UNCAPTURED_PAGE,
         NoteKind::ExternalReference => code::EXTERNAL_REFERENCE,
         NoteKind::NoSearchableText => code::NO_SEARCHABLE_TEXT,
         NoteKind::NotExpanded | NoteKind::ObfuscatedFont => code::KEPT_UNOPENED,
