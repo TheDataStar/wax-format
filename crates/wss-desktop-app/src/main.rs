@@ -58,7 +58,7 @@ fn main() {
                 let studio = Arc::clone(app.state::<Arc<Studio>>().inner());
                 let host = request.uri().host().unwrap_or_default().to_string();
                 let path = request.uri().path().to_string();
-                let served = studio.reader().serve_content(&host, request.method(), &path, request.headers()).await;
+                let served = studio.serve_preview(&host, request.method(), &path, request.headers()).await;
                 let mut b = tauri::http::Response::builder().status(served.status);
                 for (k, v) in served.headers {
                     b = b.header(k, v);

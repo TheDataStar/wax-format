@@ -239,3 +239,42 @@ async fn unknown_calls_and_bad_ids_are_refused_plainly() {
     assert!(s.call("project", json!({ "id": "../../etc" })).await.is_err());
     assert!(call(&s, "job", json!({ "project": "nobody" })).await.is_null());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_finished_pack_can_be_looked_through_and_its_problems_found() {
+    let base = garden(Duration::ZERO);
+    let d = tempfile::tempdir().unwrap();
+    let s = Arc::new(Studio::open(d.path()).unwrap());
+    let e = s.call("review", json!({ "id": "nothing-here" })).await.unwrap_err();
+    assert!(e.contains("no project"), "{e}");
+    let p = call(&s, "create_project", json!({ "name": "Garden Guide", "source": format!("{base}/garden/"), "recipe": recipe() })).await;
+    let id = p["id"].as_str().unwrap().to_string();
+    let e = s.call("files", json!({ "id": id })).await.unwrap_err();
+    assert!(e.contains("no pack"), "{e}");
+    call(&s, "build", json!({ "id": id })).await;
+    assert_eq!(wait(&s, &id).await["status"], "done");
+
+    // every file, with its kind
+    let files = call(&s, "files", json!({ "id": id })).await;
+    let pages: Vec<&str> = files.as_array().unwrap().iter().filter(|f| f["kind"] == "page").map(|f| f["path"].as_str().unwrap()).collect();
+    assert_eq!(pages, ["garden/beans.html", "garden/index.html", "garden/tomatoes.html"]);
+    assert!(files.as_array().unwrap().iter().any(|f| f["generated"] == true), "the generated icon is marked");
+
+    // problems: not carried (from the report), broken inside, other sites
+    let r = call(&s, "review", json!({ "id": id })).await;
+    assert_eq!(r["pages_checked"], 3);
+    assert_eq!(r["has_report"], true);
+    let nc = &r["not_carried"][0];
+    assert_eq!(nc["kind"], "uncaptured_page");
+    assert_eq!(nc["count"], 2);
+    let reasons: Vec<&str> = nc["rows"].as_array().unwrap().iter().map(|r| r["detail"].as_str().unwrap()).collect();
+    assert!(reasons.iter().any(|d| d.contains("robots.txt")) && reasons.iter().any(|d| d.contains("404")), "{reasons:?}");
+    let broken: Vec<&str> = r["broken"]["rows"].as_array().unwrap().iter().map(|b| b["target"].as_str().unwrap()).collect();
+    assert_eq!(broken, ["garden/gone.html", "garden/private/x.html"]);
+    assert_eq!(r["broken"]["rows"][0]["pages"][0], "garden/index.html");
+    assert_eq!(r["elsewhere"]["rows"][0]["target"], "https://elsewhere.example");
+
+    // search, as DeltOS will
+    let hits = call(&s, "search", json!({ "id": id, "q": "poles" })).await;
+    assert_eq!(hits["items"][0]["path"], "garden/beans.html");
+}

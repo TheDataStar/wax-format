@@ -57,6 +57,9 @@ wss-desktop::Studio
 | 3 Capture | Live: the four steps (site rules, capture pages, fix links, compress and index), a progress bar, pages saved / waiting / skipped / downloaded, and the newest addresses with their result, filterable to saved or skipped. Stop at any time. |
 | A pack's Overview | Searchable pages, files, pack size and how it compares with what was read (said honestly when a small site grows from the search index and dictionary), and "Things to check": every kind of item not carried or not working offline, counted, in plain words. Mark as reviewed; capture or build again. |
 | Preview | The pack in a sandboxed frame through the pack zone, with back and start-page buttons and the current address. |
+| Pages (stage 2) | Every file in the pack beside the preview: Pages, Pictures or Everything, a find box, each row with its title and address; the preview shows the chosen page through the pack zone, with the address it is on now (from the reader's own record of what it served, since a frame on another origin cannot be read). |
+| Things to check (stage 2) | Every link and file each page uses, checked against the pack as the pack zone serves it (root-relative at the pack's own host, contract §8): links inside the pack that lead nowhere (pictures and styles first), each address the capture reached but did not keep with its reason from the import report, and other sites linked to, most-linked first. Each lists the pages that hold it (up to 20, the count exact), and a page opens in Pages. |
+| Search (stage 2) | The pack searched the way DeltOS searches it (the reader's own search over this pack only), each hit opening in Pages. |
 | Settings (per pack) | The same form plus the crawl settings, the path of the recipe file, delete. |
 | Settings | Dark (default), light or match the computer; colour-blind colours; where packs are kept. |
 
@@ -95,8 +98,8 @@ targets (Fitts's law). Look and tokens are the WebOS shell's.
 
 ## 4. Stages
 
-1. **Website first (this stage):** everything above.
-2. **Review:** every page and file in the pack, filterable and searchable;
+1. **Website first (done, PR #55).**
+2. **Review (done, this stage):** every page and file in the pack, filterable and searchable;
    problems you can click through (each address not saved with its reason,
    links to other sites with the pages that hold them, links inside the pack
    that lead nowhere); search the pack as DeltOS will; notes per pack.
@@ -108,16 +111,18 @@ targets (Fitts's law). Look and tokens are the WebOS shell's.
 **Capture gaps found by the website review thread (2026-12-04), to fold into
 stages 2–3**, confirmed with `wss` on `main` against a local mock site:
 
-* Pictures in inline `style="background-image:url(…)"` are neither captured
-  nor rewritten (`wss-core/src/refs.rs` reads no `style` attribute).
+* ~~Pictures in inline `style="background-image:url(…)"` are neither captured
+  nor rewritten.~~ Fixed in stage 2: `refs.rs` reads and rewrites `url()` in
+  `style` attributes.
 * Scripts an app loads later (dynamic `import()`, bundler chunks) are not
   captured, only those named in the HTML.
 * Wanted, in order: a "leave out scripts" option with a check that pages
   still show their content; "save the page as I see it" through a headless
   browser (including `#…` views); named extra hosts for pictures (offered
   from the report's most-linked other sites as tick boxes); a plain stop when
-  a crawl is redirected to a sign-in page; a `robots.txt` served as an HTML
-  page treated as no rules, and content sniffed when a type label is wrong;
+  a crawl is redirected to a sign-in page (stage 2: the site check says so
+  when the start page sends visitors to sign in); ~~a `robots.txt` served as
+  an HTML page treated as no rules~~ (stage 2), and content sniffed when a type label is wrong;
   starting from `sitemap.xml` with the page count shown first; entering the
   source and licence when they live on another page.
 * Real first targets suggested: a design gallery under MIT and a
@@ -139,11 +144,12 @@ stages 2–3**, confirmed with `wss` on `main` against a local mock site:
 * `cargo test -p wss-desktop`: the whole website flow through `Studio::call`
   against a local site (check, refuse an incomplete recipe, build, live
   rows, result, preview through the pack zone, reviewed, build again,
-  delete), stopping halfway, a closed app's build, bad ids and calls.
+  delete), looking through a finished pack (files, the link check, the
+  report, search), stopping halfway, a closed app's build, bad ids and calls.
 * `cargo test -p wss-core`: observed builds write the same bytes, every URL
   is reported, a stopped build leaves nothing, the site check.
 * `crates/wss-desktop/tests/ui-e2e/run.sh`: the real page in Chromium through
-  the development server, 25 checks from an empty home to a stopped second
-  capture, no page errors. `SHOTS=<folder>` also saves screenshots.
+  the development server, 35 checks from an empty home through Pages,
+  Things to check and Search to a stopped second capture, no page errors. `SHOTS=<folder>` also saves screenshots.
 * The Tauri window builds on Linux (WebKitGTK); not yet run on Windows or
   macOS.

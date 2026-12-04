@@ -106,16 +106,47 @@ try {
   ok(/2\s*other sites are linked to/.test(things), "links to other sites are listed");
   await shot("06-built", true);
 
-  await p.click("text=Preview the pack");
+  await p.click("text=Look through the pages");
   const frame = p.frameLocator("iframe");
   await frame.locator("h1").waitFor();
-  ok(await frame.locator("h1").textContent() === "Garden Bird Guide", "the preview shows the pack's start page");
-  await frame.locator("text=All birds").click();
+  ok(await frame.locator("h1").textContent() === "Garden Bird Guide", "the preview starts at the pack's start page");
+  const listed = await p.textContent(".files .small");
+  ok(listed.startsWith(`${birds.length + 2} of `), `the file list shows the pages, and counts everything (${listed})`);
+  await p.fill('input[aria-label="Find a page"]', "wren");
+  await p.click('.filelist li:has-text("wren")');
+  await frame.locator("text=The wren visits gardens").waitFor();
+  ok((await p.textContent(".preview .addr")) === "/guide/b/wren.html", "choosing a page in the list opens it");
+  await frame.locator("text=Birds").first().click();
   await frame.locator("text=robin").waitFor();
   await frame.locator("text=robin").click();
-  await frame.locator("text=visits gardens").waitFor();
-  ok(true, "links inside the preview work offline");
-  await shot("07-preview");
+  await frame.locator("text=The robin visits").waitFor();
+  await p.waitForFunction(() => document.querySelector(".preview .addr").textContent === "/guide/b/robin.html", null, { timeout: 5000 }).catch(() => {});
+  ok((await p.textContent(".preview .addr")) === "/guide/b/robin.html", "links inside the preview work offline and the address follows");
+  await shot("07-pages-and-preview");
+
+  await p.click('role=tab[name="Things to check"]');
+  await p.waitForSelector("details.group");
+  const groups = await p.$$eval("details.group summary", (els) => els.map((e) => e.textContent));
+  ok(groups.some((g) => /^2\s*Links inside the pack that lead nowhere/.test(g)), "links to what the pack doesn't hold are found");
+  ok(groups.some((g) => /^2\s*Addresses not saved/.test(g)), "addresses not saved are listed from the report");
+  ok(groups.some((g) => /^2\s*Other sites linked to/.test(g)), "other sites are listed");
+  ok(await p.isVisible(`text="/guide/poster.pdf"`), "the missing poster is named");
+  ok(await p.isVisible("text=the server answered 404"), "each address not saved says why");
+  await shot("08-things-to-check", true);
+  await p.click('details.group:has-text("lead nowhere") button.link:has-text("guide/index.html")');
+  await frame.locator("h1").waitFor();
+  await p.waitForFunction(() => document.querySelector(".preview .addr")?.textContent === "/guide/index.html", null, { timeout: 5000 }).catch(() => {});
+  ok((await p.textContent(".preview .addr")) === "/guide/index.html", "a problem opens the page that holds it");
+
+  await p.click('role=tab[name="Search"]');
+  await p.fill("#q", "visits gardens");
+  await p.press("#q", "Enter");
+  await p.waitForSelector(".hits li");
+  ok((await p.$$(".hits li")).length === birds.length, "search finds every bird page, as DeltOS will");
+  await shot("09-search");
+  await p.click('.hits li button.link:has-text("jay")');
+  await frame.locator("text=The jay visits").waitFor();
+  ok(true, "a search result opens in the preview");
 
   await p.click('role=tab[name="Settings"]');
   await p.waitForSelector("text=The recipe file");
@@ -127,7 +158,7 @@ try {
   await p.click("#nav-home");
   await p.waitForSelector(".packcard");
   ok((await p.textContent(".packcard")).includes("Ready for DeltOS"), "home lists the pack with its state");
-  await shot("08-home-with-pack");
+  await shot("10-home-with-pack");
 
   await p.click("#nav-settings");
   await p.waitForSelector('label.choice:has-text("Light")');
@@ -135,7 +166,7 @@ try {
   await p.waitForFunction(() => document.documentElement.dataset.theme === "light");
   await p.click("#nav-home");
   await p.waitForSelector(".packcard");
-  await shot("09-home-light");
+  await shot("11-home-light");
   await p.click("#nav-settings");
   await p.waitForSelector('label.choice:has-text("Dark")');
   await p.click('label.choice:has-text("Dark")');

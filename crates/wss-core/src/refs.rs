@@ -18,6 +18,7 @@ pub enum RefKind {
     Resource,
 }
 
+/// Besides these, `srcset` (several URLs) and `style` (CSS `url()`) are read.
 const URL_ATTRS: [&str; 4] = ["href", "src", "poster", "data"];
 
 /// Rewrite every URL-bearing attribute; `f` returns the replacement or
@@ -119,6 +120,14 @@ pub fn rewrite_html(html: &str, f: &mut dyn FnMut(RefKind, &str) -> Option<Strin
                 }
             } else if attr == "srcset" {
                 let r = rewrite_srcset(value, f);
+                (r != value).then_some(r)
+            } else if attr == "style" && value.contains("url(") {
+                // `style="background-image:url(…)"`: the same `url()` rule as a
+                // stylesheet. A quote written as `&quot;` inside the attribute
+                // is read as a quote and written back the same way.
+                let css = value.replace("&quot;", "\"").replace("&#39;", "'");
+                let r = rewrite_css(&css, f);
+                let r = if quote == Some('"') { r.replace('"', "&quot;") } else { r };
                 (r != value).then_some(r)
             } else {
                 None
@@ -242,6 +251,18 @@ mod tests {
                 (RefKind::Resource, "s.css".into()),
                 (RefKind::Resource, "e.png".into()),
             ]
+        );
+    }
+
+    #[test]
+    fn inline_style_pictures_are_found_and_rewritten() {
+        let h = r#"<div style="background-image:url('/img/a.png')">x</div><p style='background:url("b.png") no-repeat'></p><i style="background:url(&quot;c.png&quot;)"></i><b style="color:red"></b>"#;
+        let got: Vec<String> = collect_html(h).into_iter().map(|(_, u)| u).collect();
+        assert_eq!(got, ["/img/a.png", "b.png", "c.png"]);
+        let out = rewrite_html(h, &mut |_, u| Some(format!("/pack/{u}")));
+        assert_eq!(
+            out,
+            r#"<div style="background-image:url('/pack//img/a.png')">x</div><p style='background:url("/pack/b.png") no-repeat'></p><i style="background:url(&quot;/pack/c.png&quot;)"></i><b style="color:red"></b>"#
         );
     }
 
