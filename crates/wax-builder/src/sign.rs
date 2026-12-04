@@ -75,10 +75,28 @@ pub fn signable_digest(archive: &Path) -> Result<([u8; 32], [u8; 16], u64)> {
 /// `seckey` is a path to a minisign secret key (see the module docs on
 /// passwords).
 pub fn sign(archive: &Path, seckey: &Path) -> Result<PathBuf> {
+    sign_with(archive, seckey, None)
+}
+
+/// [`sign`], unlocking a key that has a password with `password` instead of
+/// asking on the terminal (for a window that asked the person itself).
+pub fn sign_with(archive: &Path, seckey: &Path, password: Option<&str>) -> Result<PathBuf> {
     if !seckey.is_file() {
         bail!("secret key {} does not exist", seckey.display());
     }
-    let sk = load_secret_key(seckey)?;
+    let sk = match password {
+        Some(pw) => {
+            let text = std::fs::read_to_string(seckey).with_context(|| format!("reading secret key {}", seckey.display()))?;
+            minisign::SecretKey::from_box(text.into(), Some(pw.to_string())).map_err(|e| {
+                if e.to_string().contains("Wrong password") {
+                    anyhow!("that password does not unlock the key {}", seckey.display())
+                } else {
+                    anyhow!("secret key {}: {e}", seckey.display())
+                }
+            })?
+        }
+        None => load_secret_key(seckey)?,
+    };
     let (digest, uuid, created_at) = signable_digest(archive)?;
     let sidecar = sidecar_path(archive);
     let sig = minisign::sign(

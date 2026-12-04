@@ -572,7 +572,8 @@ function liveTab(body, id, data) {
     if (j.status !== "running") {
       refreshSide();
       projectPage(id);
-      if (j.status === "done") toast("The pack is ready to review.");
+      const u = j.summary && j.summary.update;
+      if (j.status === "done") toast(u ? (u.appended ? "Updated. Have a look at what changed." : "Nothing changed since the last capture.") : "The pack is ready to review.");
       return;
     }
     poll = setTimeout(tick, 400);
@@ -593,10 +594,16 @@ function overviewTab(body, data) {
     return;
   }
   const problems = b.problems.filter((p) => p.count > 0);
+  const u = b.update;
+  const heroTitle = u && !u.appended ? "Nothing changed since the last capture"
+    : P.status === "reviewed" ? "Ready for DeltOS"
+    : u ? "Updated. Have a look at what changed" : "Built. Have a look through it";
+  const heroText = u && !u.appended ? `Checked ${ago(b.finished_at)}: the source is the same, so the pack was left exactly as it was.`
+    : u ? `${updateWords(u)} Finished ${ago(b.finished_at)} in ${duration(b.seconds)}.`
+    : `Finished ${ago(b.finished_at)} in ${duration(b.seconds)}. ${P.status === "reviewed" ? "You marked it as reviewed." : "Open Pages to read it the way a DeltOS box will show it."}`;
   body.append(
     h("section.card", h("div.done-hero", h("span.badge", ic("pack")),
-      h("div", h("h2", P.status === "reviewed" ? "Ready for DeltOS" : "Built. Have a look through it"),
-        h("p.muted", `Finished ${ago(b.finished_at)} in ${duration(b.seconds)}. ${P.status === "reviewed" ? "You marked it as reviewed." : "Open Preview to read it the way a DeltOS box will show it."}`)))),
+      h("div", h("h2", heroTitle), h("p.muted", heroText)))),
     h("div.stats",
       h("div.stat", h("div.v", num(b.indexed)), h("div.k", "Pages people can search")),
       h("div.stat", h("div.v", num(b.entries)), h("div.k", "Files in the pack")),
@@ -612,6 +619,107 @@ function overviewTab(body, data) {
     data.pack ? h("div.bar",
       problems.length ? h("button.big", { type: "button", onclick: () => go(`#/p/${P.id}/check`) }, ic("warn"), "See every problem") : null,
       h("button.primary.big", { type: "button", onclick: () => go(`#/p/${P.id}/pages`) }, ic("eye"), "Look through the pages")) : null);
+  if (data.pack) body.append(editionsCard(data), exportCard(data), notesCard(data));
+}
+
+/** What an update changed, in a sentence. */
+function updateWords(u) {
+  const parts = [];
+  if (u.changed) parts.push(`${num(u.changed)} ${u.changed === 1 ? "file" : "files"} changed`);
+  if (u.added) parts.push(`${num(u.added)} new`);
+  if (u.removed) parts.push(`${num(u.removed)} gone`);
+  const what = parts.length ? parts.join(", ") : "Only the details about the pack changed";
+  return `${what[0].toUpperCase()}${what.slice(1)}. A box that has the last edition downloads ${bytes(u.download_bytes)}.`;
+}
+
+/** Every edition since the pack was built from nothing; the newest update can be undone. */
+function editionsCard(data) {
+  const P = data.project;
+  const eds = [...(P.editions || [])].reverse();
+  const n = eds.length;
+  return h("section.card", { id: "editions" },
+    h("h2", "Editions"),
+    h("p.muted", P.kind === "website"
+      ? "Capture again to bring the pack up to date. Only what changed is added, so a box downloads just the difference, and you can undo it."
+      : "Build again to bring the pack up to date. Only what changed is added, so a box downloads just the difference, and you can undo it."),
+    n ? h("ul.items", eds.map((e, i) => h("li",
+      h("div", { style: "display:flex;gap:10px;align-items:center;flex-wrap:wrap" },
+        h("strong.mono", e.version || "No edition number"),
+        h("span.tag", i === 0 ? "Now" : "Earlier"),
+        h("span.muted.small", ago(e.summary.finished_at)),
+        h("span.grow"),
+        i === 0 && e.is_update ? h("button", { type: "button", id: "undo-update", onclick: async (ev) => {
+          const btn = ev.currentTarget;
+          if (btn.dataset.armed !== "1") {
+            btn.dataset.armed = "1";
+            btn.replaceChildren(ic("back"), `Press again to go back to ${eds[1].version || "the edition before"}`);
+            setTimeout(() => { if (btn.isConnected) { btn.dataset.armed = ""; btn.replaceChildren(ic("back"), "Undo this update"); } }, 4000);
+            return;
+          }
+          const r = await attempt(() => call("undo_update", { id: P.id }));
+          if (r) { toast(`Back to ${eds[1].version || "the edition before"}.`); projectPage(P.id); }
+        } }, ic("back"), "Undo this update") : null),
+      h("div.muted.small", e.is_update ? updateWords(e.summary.update) : `Built from nothing: ${num(e.summary.entries)} files, ${bytes(e.summary.pack_bytes)}.`))))
+      : h("p.muted", "No editions yet."));
+}
+
+/** Save the pack to a folder or drive for a box, signed when a key is chosen. */
+function exportCard(data) {
+  const P = data.project;
+  let key = null;
+  const keyName = h("span.muted.small", "No key chosen: the pack is saved unsigned.");
+  const pw = h("input", { type: "password", id: "key-password", placeholder: "Only if the key has one", autocomplete: "off" });
+  const pwField = h("div.field", { hidden: true }, h("label", { for: "key-password" }, "The key's password"), pw);
+  const result = h("div", { role: "status" });
+  const chooseKey = h("button", { type: "button", onclick: async () => {
+    const k = await attempt(() => pick("key"));
+    if (!k) return;
+    key = k;
+    keyName.textContent = k;
+    pwField.hidden = false;
+    clearKey.hidden = false;
+  } }, ic("key"), "Choose a signing key");
+  const clearKey = h("button.link", { type: "button", hidden: true, onclick: () => { key = null; keyName.textContent = "No key chosen: the pack is saved unsigned."; pwField.hidden = true; pw.value = ""; clearKey.hidden = true; } }, "Don't sign");
+  const save = h("button.primary", { type: "button", id: "export", onclick: async () => {
+    const folder = await attempt(() => pick("folder"));
+    if (!folder) return;
+    save.disabled = true;
+    const r = await attempt(() => call("export", { id: P.id, folder, key, password: pw.value || null }));
+    save.disabled = false;
+    pw.value = "";
+    if (!r) return;
+    result.replaceChildren(h("ul.checks",
+      h("li.ok", ic("check"), `Saved ${bytes(r.bytes)} to ${r.path}.`),
+      r.signed ? h("li.ok", ic("shield"), "Signed: a box can check it came from you, unchanged.")
+        : h("li.warn", ic("info"), "Not signed. A DeltOS box only installs signed packs from a drive, so sign it before it goes to one.")));
+    toast("Saved for a box.");
+  } }, ic("download"), "Save to a folder or drive");
+  return h("section.card", { id: "export-card" },
+    h("h2", "Save for a box"),
+    h("p.muted", "Copy the pack to a folder or a USB drive to install it on a DeltOS box. Signing it lets the box check it came from you and wasn't changed on the way."),
+    P.status !== "reviewed" ? h("ul.checks", h("li.warn", ic("warn"), "You haven't marked this pack as reviewed yet. Look through it first.")) : null,
+    h("div", { style: "display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:12px 0" }, chooseKey, keyName, clearKey),
+    pwField,
+    h("div.bar", h("span.grow"), save),
+    result);
+}
+
+/** The person's own notes, saved as they type. */
+function notesCard(data) {
+  const P = data.project;
+  const box = h("textarea", { id: "notes", rows: 4, placeholder: "Anything to remember about this pack: pages to fix, things to ask the site's owner…" });
+  box.value = P.notes || "";
+  const state = h("span.muted.small", { role: "status" });
+  let timer;
+  box.addEventListener("input", () => {
+    clearTimeout(timer);
+    state.textContent = "";
+    timer = setTimeout(async () => {
+      const r = await attempt(() => call("save_notes", { id: P.id, notes: box.value }));
+      if (r) state.textContent = "Saved.";
+    }, 600);
+  });
+  return h("section.card", h("div.sectionhead", h("h2", h("label", { for: "notes" }, "Your notes")), state), box);
 }
 
 /** Size against what was read, said honestly either way. */
@@ -787,6 +895,9 @@ function settingsTab(body, data) {
     h("section.card", h("h2", "About this pack"), h("p.muted", "Changes apply the next time it's built."), form.el),
     cf ? h("section.card", h("h2", "What's captured"), cf.el) : null,
     h("section.card", h("h2", "The recipe file"), h("p.muted", "Everything above is saved in one file the command-line tool reads too, so the same pack can be built again anywhere:"), h("p.mono", data.recipe_file)),
+    P.last_build ? h("section.card", h("h2", "Start over"),
+      h("p.muted", "Build the whole pack again from nothing instead of adding only what changed. It stays the same pack with a newer edition, but a box downloads all of it, and earlier editions can no longer be brought back."),
+      h("div.bar", h("span.grow"), h("button", { type: "button", id: "build-fresh", onclick: async () => { const r = await attempt(() => call("build", { id: P.id, fresh: true })); if (r) go(`#/p/${P.id}`); } }, ic("reload"), "Build from nothing"))) : null,
     h("div.bar", del, h("span.grow"), save));
   save.addEventListener("click", async () => {
     const f = form.read();

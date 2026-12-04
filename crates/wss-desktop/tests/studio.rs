@@ -158,8 +158,13 @@ async fn a_website_goes_from_address_to_a_pack_the_preview_serves() {
     assert_eq!(o["projects"][0]["project"]["id"], id.as_str());
     assert_eq!(o["projects"][0]["pack_on_disk"], true);
 
-    // building again replaces the pack; the project goes back to "needs review"
+    // capturing an unchanged site again leaves the pack, and the review, as they were
     call(&s, "build", json!({ "id": id })).await;
+    assert_eq!(wait(&s, &id).await["status"], "done");
+    assert_eq!(call(&s, "project", json!({ "id": id })).await["project"]["status"], "reviewed");
+
+    // building from nothing replaces the pack; the project goes back to "needs review"
+    call(&s, "build", json!({ "id": id, "fresh": true })).await;
     assert_eq!(wait(&s, &id).await["status"], "done");
     let packs = std::fs::read_dir(s.reader().library_dir()).unwrap().filter(|e| {
         e.as_ref().unwrap().path().extension().is_some_and(|x| x == "wax")
@@ -277,4 +282,91 @@ async fn a_finished_pack_can_be_looked_through_and_its_problems_found() {
     // search, as DeltOS will
     let hits = call(&s, "search", json!({ "id": id, "q": "poles" })).await;
     assert_eq!(hits["items"][0]["path"], "garden/beans.html");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn capturing_again_updates_the_pack_and_an_update_can_be_undone_signed_and_exported() {
+    let d = tempfile::tempdir().unwrap();
+    let src = d.path().join("site");
+    std::fs::create_dir_all(&src).unwrap();
+    let page = |name: &str, body: &str| {
+        std::fs::write(src.join(name), format!("<html lang=\"en\"><head><title>{name}</title></head><body><p>{body}</p><a href=\"a.html\">a</a></body></html>")).unwrap()
+    };
+    page("index.html", "Pond life at school.");
+    page("a.html", "Frogs lay spawn in spring.");
+    let s = Arc::new(Studio::open(d.path().join("data")).unwrap());
+    let p = call(&s, "create_project", json!({ "name": "Pond", "source": src.to_str().unwrap(), "recipe": recipe() })).await;
+    let id = p["id"].as_str().unwrap().to_string();
+    call(&s, "build", json!({ "id": id })).await;
+    assert_eq!(wait(&s, &id).await["status"], "done");
+    let first = call(&s, "project", json!({ "id": id })).await;
+    let uuid = first["project"]["last_build"]["archive_uuid"].as_str().unwrap().to_string();
+    assert_eq!(first["project"]["editions"].as_array().unwrap().len(), 1);
+    assert_eq!(first["project"]["last_build"]["version"], "2026.12.1");
+    call(&s, "mark_reviewed", json!({ "id": id, "reviewed": true })).await;
+
+    // Nothing changed: nothing written, still reviewed, still one edition.
+    call(&s, "build", json!({ "id": id })).await;
+    let j = wait(&s, &id).await;
+    assert_eq!(j["summary"]["update"]["appended"], false, "{j}");
+    let p = call(&s, "project", json!({ "id": id })).await;
+    assert_eq!(p["project"]["status"], "reviewed");
+    assert_eq!(p["project"]["editions"].as_array().unwrap().len(), 1);
+
+    // A page changed and one was added: an update, the next edition.
+    page("a.html", "Frogs and toads lay spawn in spring.");
+    page("b.html", "Newts hide under stones.");
+    call(&s, "build", json!({ "id": id })).await;
+    let j = wait(&s, &id).await;
+    let u = &j["summary"]["update"];
+    assert_eq!(u["appended"], true, "{j}");
+    assert_eq!((u["added"].as_u64(), u["changed"].as_u64(), u["removed"].as_u64()), (Some(1), Some(1), Some(0)));
+    assert!(u["download_bytes"].as_u64().unwrap() < j["summary"]["pack_bytes"].as_u64().unwrap());
+    let p = call(&s, "project", json!({ "id": id })).await;
+    let v2 = p["project"]["last_build"]["version"].as_str().unwrap().to_string();
+    assert!(v2.as_str() > "2026.12.1", "{v2}");
+    assert_eq!(p["project"]["recipe"]["pack"]["version"], v2, "the form shows the pack's edition");
+    assert_eq!(p["project"]["status"], "needs_review");
+    assert_eq!(p["project"]["last_build"]["archive_uuid"], uuid, "the same pack");
+    let files = call(&s, "files", json!({ "id": id })).await;
+    assert!(files.as_array().unwrap().iter().any(|f| f["path"] == "b.html"));
+    assert!(call(&s, "review", json!({ "id": id })).await["has_report"].as_bool().unwrap());
+    let hits = call(&s, "search", json!({ "id": id, "q": "newts" })).await;
+    assert_eq!(hits["items"][0]["path"], "b.html", "{hits}");
+
+    // Undo: the edition before, with its number.
+    let p = call(&s, "undo_update", json!({ "id": id })).await;
+    assert_eq!(p["project"]["editions"].as_array().unwrap().len(), 1);
+    assert_eq!(p["project"]["last_build"]["version"], "2026.12.1");
+    assert_eq!(p["project"]["recipe"]["pack"]["version"], "2026.12.1");
+    let files = call(&s, "files", json!({ "id": id })).await;
+    assert!(!files.as_array().unwrap().iter().any(|f| f["path"] == "b.html"));
+    assert!(s.call("undo_update", json!({ "id": id })).await.unwrap_err().contains("no update to undo"));
+
+    // Built from nothing: the same pack, a newer edition.
+    call(&s, "build", json!({ "id": id, "fresh": true })).await;
+    assert_eq!(wait(&s, &id).await["status"], "done");
+    let p = call(&s, "project", json!({ "id": id })).await;
+    assert_eq!(p["project"]["last_build"]["archive_uuid"], uuid);
+    assert!(p["project"]["last_build"]["version"].as_str().unwrap() > "2026.12.1");
+    assert!(p["project"]["last_build"]["update"].is_null());
+    assert_eq!(p["project"]["editions"].as_array().unwrap().len(), 1);
+
+    // Saved for a box: unsigned, then signed with a key.
+    let out = d.path().join("drive");
+    std::fs::create_dir_all(&out).unwrap();
+    let e = call(&s, "export", json!({ "id": id, "folder": out })).await;
+    assert_eq!(e["signed"], false);
+    let saved = std::path::PathBuf::from(e["path"].as_str().unwrap());
+    assert!(saved.is_file() && !wax_builder::sign::sidecar_path(&saved).exists());
+    let (sk, pk) = (d.path().join("k.key"), d.path().join("k.pub"));
+    wax_builder::sign::write_unencrypted_keypair(&sk, &pk).unwrap();
+    let e = call(&s, "export", json!({ "id": id, "folder": out, "key": sk })).await;
+    assert_eq!(e["signed"], true);
+    wax_builder::sign::verify(&saved, &wax_builder::sign::PubKey::File(pk)).unwrap();
+    assert!(s.call("export", json!({ "id": id, "folder": d.path().join("nowhere") })).await.unwrap_err().contains("not there"));
+
+    // Notes are the person's own and kept.
+    call(&s, "save_notes", json!({ "id": id, "notes": "Check the newt photo." })).await;
+    assert_eq!(call(&s, "project", json!({ "id": id })).await["project"]["notes"], "Check the newt photo.");
 }

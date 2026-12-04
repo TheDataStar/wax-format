@@ -38,6 +38,7 @@ async fn pick(app: tauri::AppHandle, kind: String) -> Option<String> {
         "zim" => d.add_filter("ZIM files", &["zim"]).blocking_pick_file(),
         "epub" => d.add_filter("EPUB books", &["epub"]).blocking_pick_file(),
         "pdf" => d.add_filter("PDF documents", &["pdf"]).blocking_pick_file(),
+        "key" => d.add_filter("Signing keys", &["key"]).blocking_pick_file(),
         _ => None,
     };
     chosen.and_then(|p| p.into_path().ok()).map(|p| p.display().to_string())

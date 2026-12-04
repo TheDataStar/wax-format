@@ -211,7 +211,28 @@ impl Studio {
                 self.projects.remove(&id)?;
                 json!({ "deleted": id })
             }
-            "build" => serde_json::to_value(self.start_build(&arg::<String>(a, "id")?)?.snapshot(0))?,
+            "build" => {
+                let fresh: bool = opt(a, "fresh")?.unwrap_or(false);
+                serde_json::to_value(self.start_build(&arg::<String>(a, "id")?, fresh)?.snapshot(0))?
+            }
+            "undo_update" => {
+                let id: String = arg(a, "id")?;
+                self.undo_update(&id)?;
+                self.project_json(&id)?
+            }
+            "export" => {
+                let id: String = arg(a, "id")?;
+                let folder: PathBuf = arg(a, "folder")?;
+                let key: Option<PathBuf> = opt(a, "key")?;
+                let password: Option<String> = opt(a, "password")?;
+                self.export(&id, &folder, key.as_deref(), password.as_deref().filter(|p| !p.is_empty()))?
+            }
+            "save_notes" => {
+                let id: String = arg(a, "id")?;
+                let notes: String = arg(a, "notes")?;
+                self.projects.update(&id, |p| p.notes = notes)?;
+                json!({ "saved": true })
+            }
             "job" => {
                 let id: String = arg(a, "project")?;
                 let since: u64 = opt(a, "since")?.unwrap_or(0);
@@ -320,8 +341,12 @@ impl Studio {
         }))
     }
 
-    /// Start building a project's pack on its own thread.
-    pub fn start_build(self: &Arc<Self>, id: &str) -> Result<Arc<Job>> {
+    /// Start building a project's pack on its own thread. A project whose
+    /// pack is in the library is captured again as an *update* of it (only
+    /// what changed is added, and it can be undone), unless `fresh` asks for
+    /// a pack built from nothing; that keeps the pack's identity, so a box
+    /// takes it as a newer edition of the same pack.
+    pub fn start_build(self: &Arc<Self>, id: &str, fresh: bool) -> Result<Arc<Job>> {
         let p = self.projects.get(id)?;
         let recipe = self.projects.recipe(id)?;
         recipe.validate()?;
@@ -335,36 +360,81 @@ impl Studio {
             jobs.insert(job.id.clone(), Arc::clone(&job));
             job
         };
+        let mode = self.build_mode(&p, fresh);
+        let before = p.status;
         self.projects.update(id, |p| {
             p.status = Status::Building;
             p.last_error = None;
         })?;
         let me = Arc::clone(self);
         let j = Arc::clone(&job);
-        std::thread::Builder::new().name(format!("build {id}")).spawn(move || me.run_build(p, recipe, j))?;
+        std::thread::Builder::new()
+            .name(format!("build {id}"))
+            .spawn(move || me.run_build(p, recipe, j, mode, before))?;
         Ok(job)
     }
 
-    fn run_build(&self, p: project::Project, recipe: Recipe, job: Arc<Job>) {
+    /// How the next build of `p` is made.
+    fn build_mode(&self, p: &project::Project, fresh: bool) -> BuildMode {
+        let Some(b) = p.last_build.as_ref() else { return BuildMode::First };
+        let pack = self.reader.library_dir().join(&b.pack_file);
+        let Ok(r) = wax_core::WaxReader::open(&pack) else { return BuildMode::First };
+        let current = r.manifest().get("version").cloned();
+        let uuid = wax_builder::uuid_text(&r.header().archive_uuid);
+        let room = r.segment_count() < wax_core::MAX_SEGMENTS;
+        if fresh || !room || p.editions.is_empty() {
+            BuildMode::Fresh { uuid, current }
+        } else {
+            BuildMode::Update { pack, current }
+        }
+    }
+
+    fn run_build(&self, p: project::Project, recipe: Recipe, job: Arc<Job>, mode: BuildMode, before: Status) {
         let started = std::time::Instant::now();
-        let result = self.build_into_library(&p, &recipe, &job, started);
+        let is_update = matches!(mode, BuildMode::Update { .. });
+        let result = match mode {
+            BuildMode::Update { pack, current } => self.update_in_library(&p, &recipe, &job, started, &pack, current),
+            BuildMode::First => self.build_into_library(&p, &recipe, &job, started, None),
+            BuildMode::Fresh { uuid, current } => {
+                self.build_into_library(&p, &recipe, &job, started, Some((uuid, current)))
+            }
+        };
         match result {
             Ok(summary) => {
                 let s = summary.clone();
+                let unchanged = summary.update.as_ref().is_some_and(|u| !u.appended);
                 let saved = self.projects.update(&p.id, |p| {
-                    p.status = Status::NeedsReview;
-                    p.last_build = Some(s);
-                    p.reviewed_at = None;
                     p.last_error = None;
+                    p.last_build = Some(s.clone());
+                    if unchanged {
+                        p.status = before;
+                        return;
+                    }
+                    p.status = Status::NeedsReview;
+                    p.reviewed_at = None;
+                    if !is_update {
+                        p.editions.clear();
+                    }
+                    p.editions.push(project::Edition { version: s.version.clone(), is_update, summary: s });
                 });
-                match saved {
+                let kept = saved.and_then(|p| {
+                    if !unchanged {
+                        self.keep_edition_report(&p)?;
+                    }
+                    Ok(())
+                });
+                match kept {
                     Ok(_) => job.finish(JobStatus::Done, None, Some(summary)),
                     Err(e) => job.finish(JobStatus::Failed, Some(format!("{e:#}")), None),
                 }
             }
             Err(e) => {
                 let stopped = wss_core::progress::is_cancelled(&e);
-                let why = if stopped { "you stopped it; nothing was written".to_string() } else { format!("{e:#}") };
+                let why = if stopped {
+                    if is_update { "you stopped it; the pack is as it was".to_string() } else { "you stopped it; nothing was written".to_string() }
+                } else {
+                    format!("{e:#}")
+                };
                 let _ = self.projects.update(&p.id, |p| {
                     p.status = if stopped { Status::Stopped } else { Status::Failed };
                     p.last_error = Some(why.clone());
@@ -374,29 +444,123 @@ impl Studio {
         }
     }
 
+    /// The import report of the project's newest edition, kept beside the
+    /// others so undoing an update brings the one before it back.
+    fn keep_edition_report(&self, p: &project::Project) -> Result<()> {
+        let Some(b) = &p.last_build else { return Ok(()) };
+        let build = self.projects.build_dir(&p.id)?;
+        let kept = build.join("editions");
+        if p.editions.len() == 1 {
+            let _ = std::fs::remove_dir_all(&kept);
+        }
+        std::fs::create_dir_all(&kept)?;
+        let report = build.join(format!("{}.wss-report.json", b.pack_file));
+        if report.is_file() {
+            std::fs::copy(&report, kept.join(format!("{}.wss-report.json", p.editions.len())))?;
+        }
+        Ok(())
+    }
+
+    /// The edition number the next edition gets: the recipe's own when it
+    /// is already newer than the pack's, else the next one.
+    fn next_version(&self, id: &str, recipe: &Recipe, current: Option<&str>) -> Result<String> {
+        let next = wss_core::manage::next_edition(current, project::now());
+        let mine = recipe.pack.version.clone();
+        let newer = match (mine.as_deref(), current) {
+            (Some(m), Some(c)) => calver(m) > calver(c),
+            (Some(_), None) => true,
+            _ => false,
+        };
+        if newer {
+            return Ok(mine.unwrap_or(next));
+        }
+        let mut r = recipe.clone();
+        r.pack.version = Some(next.clone());
+        self.projects.save_recipe(id, &r)?;
+        Ok(next)
+    }
+
+    /// Capture again and append only what changed to the pack in the
+    /// library (`wss refresh`), as the edition after the pack's own.
+    fn update_in_library(
+        &self,
+        p: &project::Project,
+        recipe: &Recipe,
+        job: &Job,
+        started: std::time::Instant,
+        pack: &Path,
+        current: Option<String>,
+    ) -> Result<BuildSummary> {
+        let next = wss_core::manage::next_edition(current.as_deref(), project::now());
+        let out = wss_core::refresh_as(pack, &p.source, recipe, job, Some(&next))?;
+        let u = &out.update;
+        let file = pack.file_name().and_then(|f| f.to_str()).unwrap_or_default().to_string();
+        let lib_report = wss_core::report::path_for(pack);
+        if u.appended {
+            let version = wax_core::WaxReader::open(pack)?.manifest().get("version").cloned();
+            if version.as_deref() == Some(next.as_str()) {
+                let mut r = recipe.clone();
+                r.pack.version = Some(next);
+                self.projects.save_recipe(&p.id, &r)?;
+            }
+            // The old signature no longer matches the pack.
+            let _ = std::fs::remove_file(wax_builder::sign::sidecar_path(pack));
+            let build = self.projects.build_dir(&p.id)?;
+            std::fs::create_dir_all(&build)?;
+            if lib_report.is_file() {
+                move_file(&lib_report, &build.join(format!("{file}.wss-report.json")))?;
+            }
+        } else {
+            let _ = std::fs::remove_file(&lib_report);
+        }
+        self.reader.refresh()?;
+        let mut s = self.summary(p, &out.candidate, job, started, &file, pack);
+        s.update = Some(project::UpdateNote {
+            appended: u.appended,
+            added: u.diff.added.len() as u64,
+            changed: u.diff.changed.len() as u64,
+            removed: u.diff.removed.len() as u64,
+            download_bytes: u.update_bytes,
+            updates_left: u.segment_budget_left as u64,
+        });
+        if !u.appended {
+            // Nothing new: the pack's figures are the edition's own.
+            if let Some(prev) = &p.last_build {
+                s.entries = prev.entries;
+                s.indexed = prev.indexed;
+                s.problems = prev.problems.clone();
+            }
+        }
+        Ok(s)
+    }
+
     /// Convert into the project's build folder, then put the pack into the
     /// library (replacing the project's earlier pack) for the preview.
+    /// `keep` is the earlier pack's identity and edition, for a pack built
+    /// fresh that stays the same pack.
     fn build_into_library(
         &self,
         p: &project::Project,
         recipe: &Recipe,
         job: &Job,
         started: std::time::Instant,
+        keep: Option<(String, Option<String>)>,
     ) -> Result<BuildSummary> {
+        let mut recipe = recipe.clone();
+        if let Some((uuid, current)) = &keep {
+            recipe.build.archive_uuid = Some(uuid.clone());
+            recipe.pack.version = Some(self.next_version(&p.id, &recipe, current.as_deref())?);
+        }
         let build = self.projects.build_dir(&p.id)?;
         std::fs::create_dir_all(&build)?;
         let file = format!("{}.wax", p.id);
         let out = build.join(&file);
         let _ = std::fs::remove_file(&out);
-        let o = wss_core::convert_observed(&p.source, &out, recipe, job)?;
-        let source_bytes = match p.kind {
-            SourceKind::Website => job.source_bytes(),
-            SourceKind::Folder => folder_bytes(Path::new(&p.source)),
-            _ => std::fs::metadata(&p.source).map(|m| m.len()).unwrap_or(0),
-        };
+        let o = wss_core::convert_observed(&p.source, &out, &recipe, job)?;
         let lib = self.reader.library_dir();
         if let Some(prev) = &p.last_build {
             let _ = std::fs::remove_file(lib.join(&prev.pack_file));
+            let _ = std::fs::remove_file(wax_builder::sign::sidecar_path(&lib.join(&prev.pack_file)));
         }
         let dest = lib.join(&file);
         move_file(&out, &dest).with_context(|| format!("putting the pack in {}", lib.display()))?;
@@ -404,6 +568,23 @@ impl Studio {
             let _ = move_file(sig, &lib.join(format!("{file}.minisig")));
         }
         self.reader.refresh()?;
+        Ok(self.summary(p, &o, job, started, &file, &dest))
+    }
+
+    fn summary(
+        &self,
+        p: &project::Project,
+        o: &wss_core::ConvertOutcome,
+        job: &Job,
+        started: std::time::Instant,
+        file: &str,
+        dest: &Path,
+    ) -> BuildSummary {
+        let source_bytes = match p.kind {
+            SourceKind::Website => job.source_bytes(),
+            SourceKind::Folder => folder_bytes(Path::new(&p.source)),
+            _ => std::fs::metadata(&p.source).map(|m| m.len()).unwrap_or(0),
+        };
         let problems = o
             .notes
             .counts
@@ -414,12 +595,13 @@ impl Studio {
                 count: *n,
             })
             .collect();
-        Ok(BuildSummary {
+        let version = wax_core::WaxReader::open(dest).ok().and_then(|r| r.manifest().get("version").cloned());
+        BuildSummary {
             finished_at: project::now(),
             seconds: started.elapsed().as_secs(),
             archive_uuid: o.archive_uuid.clone(),
-            pack_file: file,
-            pack_bytes: std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(0),
+            pack_file: file.to_string(),
+            pack_bytes: std::fs::metadata(dest).map(|m| m.len()).unwrap_or(0),
             source_bytes,
             entries: o.entries,
             redirects: o.redirects,
@@ -429,8 +611,96 @@ impl Studio {
             license_review_required: o.license_review_required,
             problems,
             warnings: o.warnings.clone(),
-        })
+            version,
+            update: None,
+        }
     }
+
+    /// Undo the newest update: the pack goes back, byte for byte, to the
+    /// edition before it (SPEC §7.5), with that edition's report and number.
+    fn undo_update(&self, id: &str) -> Result<()> {
+        self.refuse_while_building(id)?;
+        let p = self.projects.get(id)?;
+        let n = p.editions.len();
+        if n < 2 || !p.editions[n - 1].is_update {
+            bail!("there is no update to undo");
+        }
+        let b = p.last_build.as_ref().ok_or_else(|| anyhow!("there is no pack"))?;
+        self.reader.undo_update(&b.archive_uuid).map_err(|e| anyhow!("{e}"))?;
+        let lib_pack = self.reader.library_dir().join(&b.pack_file);
+        let _ = std::fs::remove_file(wax_builder::sign::sidecar_path(&lib_pack));
+        let prev = p.editions[n - 2].clone();
+        let build = self.projects.build_dir(id)?;
+        let kept = build.join("editions").join(format!("{}.wss-report.json", n - 1));
+        let report = build.join(format!("{}.wss-report.json", b.pack_file));
+        if kept.is_file() {
+            std::fs::copy(&kept, &report)?;
+        }
+        let _ = std::fs::remove_file(build.join("editions").join(format!("{n}.wss-report.json")));
+        let mut r = self.projects.recipe(id)?;
+        r.pack.version = prev.version.clone();
+        self.projects.save_recipe(id, &r)?;
+        self.projects.update(id, |p| {
+            p.editions.pop();
+            p.last_build = Some(prev.summary.clone());
+            p.status = Status::NeedsReview;
+            p.reviewed_at = None;
+            p.last_error = None;
+        })?;
+        Ok(())
+    }
+
+    /// Copy the pack to `folder` for a box, signed first when a key is
+    /// given. Without one, no signature goes with it, since an old one would
+    /// not match.
+    fn export(&self, id: &str, folder: &Path, key: Option<&Path>, password: Option<&str>) -> Result<Value> {
+        self.refuse_while_building(id)?;
+        let (pack, _) = self.pack_files(id)?;
+        if !folder.is_dir() {
+            bail!("the folder {} is not there", folder.display());
+        }
+        let sidecar = wax_builder::sign::sidecar_path(&pack);
+        let signed = match key {
+            Some(k) => {
+                wax_builder::sign::sign_with(&pack, k, password)?;
+                true
+            }
+            None => {
+                let _ = std::fs::remove_file(&sidecar);
+                false
+            }
+        };
+        let name = pack.file_name().ok_or_else(|| anyhow!("the pack has no file name"))?;
+        let dest = folder.join(name);
+        let dest_sig = wax_builder::sign::sidecar_path(&dest);
+        let part = dest.with_extension("wax-part");
+        std::fs::copy(&pack, &part).with_context(|| format!("copying the pack to {}", folder.display()))?;
+        std::fs::rename(&part, &dest)?;
+        if signed {
+            std::fs::copy(&sidecar, &dest_sig)?;
+        } else {
+            let _ = std::fs::remove_file(&dest_sig);
+        }
+        let bytes = std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(0);
+        Ok(json!({ "path": dest, "bytes": bytes, "signed": signed }))
+    }
+}
+
+/// How a build is made.
+enum BuildMode {
+    /// The project's first pack.
+    First,
+    /// Built from nothing, keeping the earlier pack's identity.
+    Fresh { uuid: String, current: Option<String> },
+    /// Only what changed appended to the pack in the library.
+    Update { pack: PathBuf, current: Option<String> },
+}
+
+/// CalVer `YYYY.MM.N` as a comparable triple (None when it is not one).
+fn calver(v: &str) -> Option<(u32, u32, u32)> {
+    let mut it = v.split('.').map(|x| x.parse::<u32>().ok());
+    let t = (it.next()??, it.next()??, it.next()??);
+    it.next().is_none().then_some(t)
 }
 
 fn folder_bytes(dir: &Path) -> u64 {

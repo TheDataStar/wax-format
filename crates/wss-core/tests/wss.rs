@@ -596,6 +596,43 @@ fn a_refresh_records_a_new_manifest_only_with_a_newer_version() {
 }
 
 #[test]
+fn a_refresh_as_the_next_edition_numbers_it_only_when_something_changed() {
+    let d = tempfile::tempdir().unwrap();
+    let src = d.path().join("site");
+    site(&src);
+    let pack = d.path().join("p.wax");
+    convert(src.to_str().unwrap(), &pack, &recipe()).unwrap();
+    let before = sha256_file(&pack);
+    let obs = wss_core::progress::Silent;
+
+    // Nothing changed: nothing written, the edition stays.
+    let u = wss_core::refresh_as(&pack, src.to_str().unwrap(), &recipe(), &obs, Some("2026.11.2")).unwrap().update;
+    assert!(!u.appended && u.diff.manifest_changes.is_empty());
+    assert_eq!(sha256_file(&pack), before);
+
+    // A page changed: the update is the next edition, and its import report
+    // replaces the pack's.
+    fs::remove_file(wss_core::report::path_for(&pack)).ok();
+    write(&src, "plants/leaf.html", "<html><head><title>Leaves</title></head><body><p>Stomata.</p></body></html>");
+    let u = wss_core::refresh_as(&pack, src.to_str().unwrap(), &recipe(), &obs, Some("2026.11.2")).unwrap().update;
+    assert!(u.appended);
+    assert_eq!(u.diff.manifest_changes["version"], (Some("2026.11.1".into()), Some("2026.11.2".into())));
+    assert_eq!(WaxReader::open(&pack).unwrap().manifest()["version"], "2026.11.2");
+    assert!(wss_core::report::path_for(&pack).is_file());
+    assert!(manage::verify(&pack, None, false).unwrap().ok);
+
+    // Editions count up within a month and start again at .1 in a new one,
+    // and never go backwards when the clock is behind the pack.
+    let dec_2026 = 1_796_083_200; // 2026-12-01
+    assert_eq!(manage::next_edition(Some("2026.12.3"), dec_2026), "2026.12.4");
+    assert_eq!(manage::next_edition(Some("2026.11.3"), dec_2026), "2026.12.1");
+    assert_eq!(manage::next_edition(Some("2027.01.1"), dec_2026), "2027.01.2");
+    assert_eq!(manage::next_edition(None, dec_2026), "2026.12.1");
+    assert_eq!(manage::next_edition(Some("2026.12.1"), 1_798_761_599), "2026.12.2"); // 2026-12-31 23:59:59
+    assert_eq!(manage::next_edition(Some("2026.12.1"), 1_798_761_600), "2027.01.1");
+}
+
+#[test]
 fn a_zim_refresh_carries_the_dictionary_and_appends_nothing_when_unchanged() {
     let d = tempfile::tempdir().unwrap();
     let mut r = recipe();

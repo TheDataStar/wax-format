@@ -69,6 +69,37 @@ pub struct BuildSummary {
     pub problems: Vec<ProblemCount>,
     /// Contract §11 codes and counts, as in the build report.
     pub warnings: BTreeMap<String, u64>,
+    /// The pack's edition (its manifest `version`) after this build.
+    #[serde(default)]
+    pub version: Option<String>,
+    /// Set when this build was a capture again as an update of the pack.
+    #[serde(default)]
+    pub update: Option<UpdateNote>,
+}
+
+/// What capturing again as an update did to the pack.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct UpdateNote {
+    /// False when the source had not changed: nothing was written.
+    pub appended: bool,
+    pub added: u64,
+    pub changed: u64,
+    pub removed: u64,
+    /// What a box that has the edition before downloads for this one.
+    pub download_bytes: u64,
+    /// Updates still possible before the pack must be built fresh (a pack
+    /// holds at most 64 parts, SPEC §5.1).
+    pub updates_left: u64,
+}
+
+/// One edition of the pack, newest last.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Edition {
+    pub version: Option<String>,
+    /// Built from nothing (`false`), or an update appended to the edition
+    /// before it (`true`), which can be undone.
+    pub is_update: bool,
+    pub summary: BuildSummary,
 }
 
 /// One project, as `project.json` holds it.
@@ -86,6 +117,12 @@ pub struct Project {
     pub last_error: Option<String>,
     pub last_build: Option<BuildSummary>,
     pub reviewed_at: Option<u64>,
+    /// Every edition since the pack was last built from nothing.
+    #[serde(default)]
+    pub editions: Vec<Edition>,
+    /// The person's own notes about this pack, for while they review it.
+    #[serde(default)]
+    pub notes: String,
 }
 
 /// A project plus its recipe, as the window edits it.
@@ -167,6 +204,8 @@ impl Projects {
             last_error: None,
             last_build: None,
             reviewed_at: None,
+            editions: Vec::new(),
+            notes: String::new(),
         };
         self.save(&p)?;
         self.save_recipe(&p.id, recipe)?;
