@@ -6,6 +6,7 @@
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { execSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 
 const require = createRequire(import.meta.url);
 let chromium;
@@ -39,7 +40,9 @@ const PICS = `http://127.0.0.1:${pics.address().port}`;
 const site = {
   "/robots.txt": ["text/plain", "User-agent: *\nDisallow: /guide/staff/\n"],
   "/sitemap.xml": ["application/xml", `<urlset><url><loc>/guide/</loc></url><url><loc>/guide/birds.html</loc></url></urlset>`],
-  "/guide/": ["text/html", page("Garden Bird Guide", `<h1>Garden Bird Guide</h1><p>Birds seen from the classroom window.</p><a href="birds.html">All birds</a> <a href="staff/notes.html">Staff notes</a> <a href="poster.pdf">Poster</a> <a href="https://video.example.com/">Video</a>`)],
+  "/guide/": ["text/html", page("Garden Bird Guide", `<h1>Garden Bird Guide</h1><p>Birds seen from the classroom window.</p><a href="birds.html">All birds</a> <a href="staff/notes.html">Staff notes</a> <a href="poster.pdf">Poster</a> <a href="https://video.example.com/">Video</a><video id="nest" controls preload="metadata" src="nest.webm"></video><audio id="song" controls preload="metadata"><source src="song.ogg" type="audio/ogg"></audio>`)],
+  "/guide/nest.webm": ["video/webm", readFileSync(`${process.env.MEDIA}/nest.webm`)],
+  "/guide/song.ogg": ["audio/ogg", readFileSync(`${process.env.MEDIA}/song.ogg`)],
   "/guide/style.css": ["text/css", "body{font-family:Georgia,serif;max-width:700px;margin:auto;background:#fbf8f1}h1{color:#2f5d37}"],
   "/guide/birds.html": ["text/html", page("All birds", birds.map((b) => `<p><a href="b/${slug(b)}.html">${b}</a></p>`).join(""))],
   ...Object.fromEntries(birds.map((b) => [`/guide/b/${slug(b)}.html`, ["text/html", page(b, `<h1>${b}</h1><p>The ${b} visits gardens in every season.</p>`)]])),
@@ -114,12 +117,27 @@ try {
   const things = await p.textContent(".problems");
   ok(/2\s*addresses were not saved/.test(things), "the missing poster and the robots-blocked page are listed");
   ok(/2\s*other sites are linked to/.test(things), "links to other sites are listed");
+  const media = await p.textContent("#media-card");
+  ok(media.includes("1 video and 1 sound file") && media.includes("kept exactly as they were"), `video and sound are counted, with their size (${media})`);
   await shot("06-built", true);
 
+  const ranged = [];
+  p.on("response", (r) => { if (/nest\.webm$/.test(r.url())) ranged.push(r.status()); });
   await p.click("text=Look through the pages");
   const frame = p.frameLocator("iframe");
   await frame.locator("h1").waitFor();
   ok(await frame.locator("h1").textContent() === "Garden Bird Guide", "the preview starts at the pack's start page");
+  // the video plays from the pack and skips ahead in byte ranges
+  const v = frame.locator("#nest");
+  await v.evaluate((el) => el.readyState >= 1 || new Promise((r, j) => { el.onloadedmetadata = r; el.onerror = () => j(new Error("video error " + (el.error && el.error.code))); }));
+  const dur = await v.evaluate((el) => el.duration);
+  ok(Math.abs(dur - 4) < 0.5, `the captured video opens from the pack (${dur.toFixed(1)} s long)`);
+  const at = await v.evaluate((el) => new Promise((r) => { el.onseeked = () => r(el.currentTime); el.currentTime = 3; }));
+  ok(Math.abs(at - 3) < 0.6, `the video skips ahead (${at.toFixed(1)} s)`);
+  await p.waitForTimeout(200);
+  ok(ranged.includes(206), `the box answers the player with parts of the file (${ranged.join(", ")})`);
+  const songLen = await frame.locator("#song").evaluate((el) => el.readyState >= 1 ? el.duration : new Promise((r) => { el.onloadedmetadata = () => r(el.duration); }));
+  ok(Math.abs(songLen - 3) < 0.5, `the sound file plays from the pack (${songLen.toFixed(1)} s)`);
   const listed = await p.textContent(".files .small");
   ok(listed.startsWith(`${birds.length + 2} of `), `the file list shows the pages, and counts everything (${listed})`);
   await p.fill('input[aria-label="Find a page"]', "wren");
@@ -133,6 +151,16 @@ try {
   await p.waitForFunction(() => document.querySelector(".preview .addr").textContent === "/guide/b/robin.html", null, { timeout: 5000 }).catch(() => {});
   ok((await p.textContent(".preview .addr")) === "/guide/b/robin.html", "links inside the preview work offline and the address follows");
   await shot("07-pages-and-preview");
+  await p.fill('input[aria-label="Find a page"]', "");
+  await p.click('.filters button:has-text("Video and sound")');
+  await p.waitForFunction(() => document.querySelectorAll(".filelist li").length === 2);
+  ok((await p.textContent(".filelist")).includes("nest.webm"), "Pages can show just the video and sound files");
+  await p.click('.filelist li:has-text("nest.webm")');
+  await frame.locator("video").waitFor();
+  await p.waitForTimeout(500);
+  ok((await p.textContent(".preview .addr")) === "/guide/nest.webm", "a video chosen in the list plays in the preview and keeps its address");
+  await shot("07b-video-and-sound");
+  await p.click('.filters button:has-text("Pages")');
 
   await p.click('role=tab[name="Things to check"]');
   await p.waitForSelector("details.group");

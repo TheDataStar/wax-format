@@ -199,9 +199,9 @@ pub fn is_html_mime(bare: &str) -> bool {
     bare == "text/html" || bare == "application/xhtml+xml"
 }
 
-/// What WSS carries: zim2wax's v0 scope (text, images, fonts, stylesheets,
-/// scripts, data), plus PDF and EPUB files kept as originals. Audio and
-/// video wait for the transcoding importer (WSS release 2).
+/// What WSS carries: zim2wax's scope (text, images, fonts, stylesheets,
+/// scripts, data, audio and video as they are), plus PDF and EPUB files kept
+/// as originals. Re-encoding video smaller is a later, separate step.
 pub fn is_carried_mime(bare: &str) -> bool {
     zim2wax::convert::is_supported_mime(bare) || bare == "application/pdf" || bare == "application/epub+zip"
 }
@@ -233,6 +233,7 @@ pub fn codec_for(bare: &str) -> Codec {
         || bare == "application/vnd.ms-fontobject"
         || bare == "application/pdf"
         || bare == "application/epub+zip"
+        || zim2wax::convert::is_media_mime(bare)
     {
         Codec::None
     } else {
@@ -335,7 +336,9 @@ mod tests {
         assert_eq!(codec_for("font/ttf"), Codec::Zstd);
         assert_eq!(codec_for("application/pdf"), Codec::None);
         assert!(is_carried_mime("application/pdf"));
-        assert!(!is_carried_mime("video/mp4"));
+        assert!(is_carried_mime("video/mp4") && is_carried_mime("audio/ogg"));
+        assert_eq!(codec_for("video/webm"), Codec::None);
+        assert!(!is_carried_mime("application/zip"));
         assert!(is_reserved("_assets/x") && !is_reserved("assets/x"));
     }
 }

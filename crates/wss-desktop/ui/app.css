@@ -211,6 +211,12 @@ details.more .body { padding-top: 14px; }
 .phases li.done .line { background: var(--success); }
 .phases li.now { color: var(--ink); font-weight: 600; }
 .phases li.now .line { background: var(--accent); }
+.media-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.media-row .badge { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent-ink); flex: none; }
+.media-row .badge svg { width: 22px; height: 22px; }
+.media-row h2 { margin: 0 0 2px; }
+.media-row p { margin: 0; }
+.media-row > div { flex: 1; }
 .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
 .stat { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); padding: 14px 16px; }
 .stat .v { font: 600 26px/1.15 var(--ui); font-variant-numeric: tabular-nums; }
@@ -224,8 +230,8 @@ details.more .body { padding-top: 14px; }
 @media (prefers-reduced-motion: reduce) { .progress.indet > div { animation: none; width: 100% !important; opacity: .5; } }
 .progline { display: flex; justify-content: space-between; font-size: 13px; color: var(--ink-2); margin-top: 8px; gap: 12px; }
 
-.filters { display: flex; gap: 6px; }
-.filters button { min-height: 32px; padding: 0 12px; border-radius: 999px; font-size: 13px; }
+.filters { display: flex; gap: 6px; flex-wrap: wrap; }
+.filters button { white-space: nowrap; min-height: 32px; padding: 0 12px; border-radius: 999px; font-size: 13px; }
 .filters button[aria-pressed="true"] { background: var(--sel); border-color: var(--accent-ink); }
 .log { margin-top: 12px; border: 1px solid var(--line); border-radius: var(--r-md); overflow: hidden; max-height: 420px; overflow-y: auto; background: var(--sunk); }
 .log table { width: 100%; border-collapse: collapse; font-size: 13px; }

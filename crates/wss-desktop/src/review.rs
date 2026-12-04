@@ -51,7 +51,7 @@ pub fn file_kind(mime: &str) -> FileKind {
         "application/pdf" | "application/epub+zip" | "text/plain" => FileKind::Document,
         _ if m.starts_with("image/") => FileKind::Picture,
         _ if m.starts_with("font/") || m.contains("font") => FileKind::Font,
-        _ if m.starts_with("audio/") || m.starts_with("video/") => FileKind::Media,
+        _ if m.starts_with("audio/") || m.starts_with("video/") || m == "application/ogg" => FileKind::Media,
         _ => FileKind::Other,
     }
 }
