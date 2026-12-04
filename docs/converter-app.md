@@ -189,5 +189,25 @@ the source and licence when they live on another page.
   undone, notes, saving for a box, the sitemap noticed, a page only scripts
   would fill, pictures from another site added and captured, to a stopped
   capture, no page errors. `SHOTS=<folder>` also saves screenshots.
-* The Tauri window builds on Linux (WebKitGTK); not yet run on Windows or
-  macOS.
+* The Tauri window builds on Linux (WebKitGTK), and `.deb` installers build
+  there. Windows and macOS installers come from
+  `.github/workflows/converter-app.yml` (stage 5); see the first run's
+  results before saying they work.
+
+## 7. Installers (stage 5)
+
+`.github/workflows/converter-app.yml` builds the window on Windows (`.msi`
+and a setup `.exe`), macOS (one `.dmg` for Apple silicon and Intel) and
+Linux (`.deb`, `.AppImage`), on request, on a `wss-v*` tag and on pull
+requests that touch the app, and keeps them 30 days on the run's page. How
+to install each, including opening an app that has no Apple or Microsoft
+certificate yet: `crates/wss-desktop-app/README.md`.
+
+Found while doing this: **no desktop app had built on Windows since the
+box's sign-in service (2026-11-21).** `deltlib` links `deltos-identity`,
+whose box socket client used Unix sockets and `getpwnam` unconditionally,
+and the fleet's disk-space call used `statvfs`. Both now have Windows
+stand-ins (the desktop apps never reach a box service); checked with
+`cargo check --target x86_64-pc-windows-msvc`. **Signing the installers**
+with Apple and Microsoft certificates needs accounts with them and is not
+decided here.

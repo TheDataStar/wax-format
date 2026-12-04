@@ -145,6 +145,12 @@ pub fn installed_version() -> String {
         .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string())
 }
 
+#[cfg(not(unix))]
+fn storage_of(_path: &Path) -> Option<(u64, u64)> {
+    None // other boxes are read from a box, which is Unix
+}
+
+#[cfg(unix)]
 fn storage_of(path: &Path) -> Option<(u64, u64)> {
     use std::os::unix::ffi::OsStrExt;
     let c = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;

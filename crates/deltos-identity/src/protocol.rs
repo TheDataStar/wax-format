@@ -12,7 +12,52 @@
 //! in [`SHELLD_CALLS`]. Anyone else is disconnected before a byte is read.
 
 use std::io::{BufRead, BufReader, Write};
+#[cfg(unix)]
 use std::os::unix::net::{UnixListener, UnixStream};
+#[cfg(not(unix))]
+use no_local_sockets::{UnixListener, UnixStream};
+
+/// The box's local sockets exist only on Unix. The desktop apps (Delt and
+/// the converter) link this crate through deltlib but never reach a box
+/// service, so on Windows every connection simply fails as unsupported.
+#[cfg(not(unix))]
+mod no_local_sockets {
+    use std::io::{Error, ErrorKind, Result};
+    fn unsupported<T>() -> Result<T> {
+        Err(Error::new(ErrorKind::Unsupported, "the box's local sockets exist only on Unix"))
+    }
+    pub struct UnixStream(());
+    impl UnixStream {
+        pub fn connect<P: AsRef<std::path::Path>>(_: P) -> Result<UnixStream> {
+            unsupported()
+        }
+        pub fn set_read_timeout(&self, _: Option<std::time::Duration>) -> Result<()> {
+            unsupported()
+        }
+        pub fn try_clone(&self) -> Result<UnixStream> {
+            unsupported()
+        }
+    }
+    impl std::io::Read for UnixStream {
+        fn read(&mut self, _: &mut [u8]) -> Result<usize> {
+            unsupported()
+        }
+    }
+    impl std::io::Write for UnixStream {
+        fn write(&mut self, _: &[u8]) -> Result<usize> {
+            unsupported()
+        }
+        fn flush(&mut self) -> Result<()> {
+            unsupported()
+        }
+    }
+    pub struct UnixListener(());
+    impl UnixListener {
+        pub fn incoming(&self) -> std::iter::Empty<Result<UnixStream>> {
+            std::iter::empty()
+        }
+    }
+}
 use std::sync::Arc;
 
 use serde::de::DeserializeOwned;
@@ -224,6 +269,13 @@ pub fn peer_uid(_s: &UnixStream) -> std::io::Result<u32> {
 }
 
 /// A user's id by name, or `None` if the user does not exist on this box.
+#[cfg(not(unix))]
+pub fn uid_of(_name: &str) -> Option<u32> {
+    None
+}
+
+/// A user's id by name, or `None` if the user does not exist on this box.
+#[cfg(unix)]
 pub fn uid_of(name: &str) -> Option<u32> {
     let c = std::ffi::CString::new(name).ok()?;
     // SAFETY: getpwnam returns null or a pointer to a static passwd record,
