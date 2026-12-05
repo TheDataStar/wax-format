@@ -584,6 +584,43 @@ fn audio_and_video_are_carried_verbatim_and_other_kinds_skipped_with_references_
     assert_eq!(v["skipped_count"], 1);
 }
 
+#[test]
+fn videos_are_made_smaller_when_asked_and_a_broken_one_is_kept() {
+    let Some(ff) = zim2wax::media::find_ffmpeg() else {
+        assert!(std::env::var_os("WSS_REQUIRE_FFMPEG").is_none(), "ffmpeg is required (WSS_REQUIRE_FFMPEG)");
+        eprintln!("SKIPPED (videos_are_made_smaller_when_asked): ffmpeg not found");
+        return;
+    };
+    let d = tempfile::tempdir().unwrap();
+    let clip = d.path().join("clip.webm");
+    let ok = std::process::Command::new(&ff)
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=duration=2:size=1280x720:rate=25", "-c:v", "libvpx-vp9", "-b:v", "2M"])
+        .arg(&clip)
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok);
+    let original = std::fs::read(&clip).unwrap();
+    let b = ZimBuilder::new()
+        .standard_meta()
+        .html(C, "index", "i", r#"<video src="./_assets_/clip.webm"></video>"#)
+        .content(C, "_assets_/clip.webm", "null", "video/webm", &original)
+        .content(C, "_assets_/bad.mp4", "null", "video/mp4", b"not a video")
+        .main_page(C, "index");
+    let fx = fixture(&b);
+    let mut o = opts();
+    o.video = Some(zim2wax::media::VideoShrink { max_height: 360, ffmpeg: ff });
+    let rep = convert(&fx.zim, &fx.wax, &o).unwrap();
+    assert_eq!(rep.stats.videos_made_smaller, 1);
+    let r = WaxReader::open(&fx.wax).unwrap();
+    let small = r.read("_assets/_assets_/clip.webm").unwrap();
+    assert!(small.len() < original.len() && small.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]), "a smaller WebM");
+    assert_eq!(r.read("_assets/_assets_/bad.mp4").unwrap(), b"not a video", "kept as it was");
+    let v = report_json(&fx.wax);
+    assert_eq!(warning_count(&v, "transcode_failed"), 1);
+    assert_only_contract_codes(&v);
+}
+
 // ===========================================================================
 // the Contract's closed warning vocabulary (§11)
 // ===========================================================================

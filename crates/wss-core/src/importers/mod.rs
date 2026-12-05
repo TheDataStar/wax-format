@@ -44,6 +44,54 @@ pub struct Staged {
     pub skipped: u64,
     /// Original URL → pack path (website capture only).
     pub url_map: BTreeMap<String, String>,
+    /// Videos replaced by a smaller copy ([`shrink_videos`]), and the bytes
+    /// that saved.
+    pub videos_made_smaller: u64,
+    pub video_bytes_saved: u64,
+}
+
+/// Replace every staged WebM and MP4 video by a smaller copy where one can
+/// be made (`zim2wax::media`). A video that cannot be re-encoded is kept as
+/// it was and noted; none is dropped.
+pub fn shrink_videos(staged: &mut Staged, v: &zim2wax::media::VideoShrink, obs: &dyn crate::progress::Observer) -> anyhow::Result<()> {
+    use crate::progress::{self, Event, Phase};
+    use crate::stage::Body;
+    let videos = staged.staging.paths_of_type(&["video/webm", "video/mp4"])?;
+    if videos.is_empty() {
+        return Ok(());
+    }
+    obs.event(Event::Phase { phase: Phase::Videos });
+    let total = videos.len() as u64;
+    for (i, (path, mime)) in videos.into_iter().enumerate() {
+        progress::check(obs)?;
+        obs.event(Event::Videos { done: i as u64, total });
+        let Some(item) = staged.staging.get(&path)? else { continue };
+        // the original, as a file ffmpeg can read
+        let spooled;
+        let (input, before) = match &item.body {
+            Body::File { file, .. } => (file.clone(), std::fs::metadata(file)?.len()),
+            Body::Data { bytes, .. } => {
+                let (mut f, p) = staged.staging.spool()?;
+                std::io::Write::write_all(&mut f, bytes)?;
+                spooled = p;
+                (spooled.clone(), bytes.len() as u64)
+            }
+            Body::Redirect { .. } => continue,
+        };
+        match v.shrink(&input, &mime, staged.staging.dir()) {
+            zim2wax::media::Shrunk::Smaller(small) => {
+                let (_, kept) = small.keep()?;
+                let after = std::fs::metadata(&kept)?.len();
+                staged.staging.replace_with_file(&path, &kept)?;
+                staged.videos_made_smaller += 1;
+                staged.video_bytes_saved += before.saturating_sub(after);
+            }
+            zim2wax::media::Shrunk::Kept => {}
+            zim2wax::media::Shrunk::Failed(why) => staged.note(NoteKind::TranscodeFailed, &path, why),
+        }
+    }
+    obs.event(Event::Videos { done: total, total });
+    Ok(())
 }
 
 impl Staged {
@@ -56,6 +104,8 @@ impl Staged {
             warnings: Warnings::new(),
             skipped: 0,
             url_map: BTreeMap::new(),
+            videos_made_smaller: 0,
+            video_bytes_saved: 0,
         })
     }
 
@@ -179,6 +229,7 @@ pub fn contract_code(kind: NoteKind) -> &'static str {
         NoteKind::ExternalReference => code::EXTERNAL_REFERENCE,
         NoteKind::NoSearchableText => code::NO_SEARCHABLE_TEXT,
         NoteKind::NotExpanded | NoteKind::ObfuscatedFont => code::KEPT_UNOPENED,
+        NoteKind::TranscodeFailed => zim2wax::convert::warn::TRANSCODE_FAILED,
     }
 }
 

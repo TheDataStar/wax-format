@@ -139,6 +139,7 @@ fn cmd_convert(
         carry_dictionary_from,
         search_index,
         zstd_level: None,
+        video: None,
     };
     opts.validate()?;
 

@@ -307,6 +307,7 @@ pub fn opts() -> zim2wax::ConvertOptions {
         carry_dictionary_from: None,
         search_index: true,
         zstd_level: None,
+        video: None,
     }
 }
 
@@ -327,8 +328,9 @@ pub fn warning_count(v: &serde_json::Value, code: &str) -> u64 {
 
 /// The Contract §11 closed warning vocabulary. Every code in a report must be
 /// one of these.
-pub const CONTRACT_WARNING_CODES: [&str; 8] = [
+pub const CONTRACT_WARNING_CODES: [&str; 9] = [
     "unsupported_mimetype",
+    "transcode_failed",
     "redirect_cycle",
     "redirect_dangling",
     "invalid_path",

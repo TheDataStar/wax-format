@@ -15,7 +15,7 @@ cargo build -q --manifest-path "$root/Cargo.toml" -p wss-desktop --example studi
 data="$(mktemp -d)"
 port="${PORT:-8765}"
 mkdir -p "$data/drive" "$data/media"
-ffmpeg -v error -y -f lavfi -i testsrc=duration=4:size=160x120:rate=10 -c:v libvpx -b:v 100k "$data/media/nest.webm"
+ffmpeg -v error -y -f lavfi -i testsrc=duration=4:size=854x480:rate=25 -c:v libvpx -b:v 1M "$data/media/nest.webm"
 ffmpeg -v error -y -f lavfi -i sine=frequency=440:duration=3 -c:a libopus "$data/media/song.ogg"
 WSS_DEV_PICK_FOLDER="$data/drive" "$root/target/debug/examples/studio_dev" "$data/app" "$port" 2>"$data/server.log" &
 server=$!

@@ -238,6 +238,22 @@ try {
   await p.waitForFunction(() => document.querySelectorAll("#editions .items li").length === 1);
   ok(true, "the update can be undone");
 
+  // videos made smaller for the box's Wi-Fi
+  await p.click('role=tab[name="Settings"]');
+  await p.waitForSelector("#videos-card");
+  await p.waitForSelector("text=Uses ffmpeg, found on this computer.");
+  await p.check("#v-smaller");
+  await p.selectOption("#v-height", "360");
+  await shot("12b-videos-setting", true);
+  await p.click("text=Save changes");
+  await p.waitForSelector("text=Saved. Build again");
+  await p.click('role=tab[name="Overview"]');
+  await p.click("text=Capture again");
+  await p.waitForSelector("text=Updated. Have a look at what changed", { timeout: 60000 });
+  const smaller = await p.textContent("#media-card");
+  ok(smaller.includes("1 video was made smaller, saving"), `a video is made smaller when asked (${smaller})`);
+  await shot("12c-videos-smaller", true);
+
   // notes, and saving the pack for a box
   await p.fill("#notes", "Ask the Garden Club about the poster.");
   await p.waitForSelector("text=Saved.");
@@ -253,8 +269,9 @@ try {
   // pictures from another site, and a page only scripts would fill
   site["/guide/app.html"] = ["text/html", `<!doctype html><html><head><title>Bird app</title><script src="app.js"></script></head><body><div id="root"></div><noscript>You need to enable JavaScript to run this app.</noscript></body></html>`];
   site["/guide/birds.html"][1] += `<p><a href="app.html">app</a></p>`;
+  const edsBefore = (await p.$$("#editions .items li")).length;
   await p.click("text=Capture again");
-  await p.waitForSelector("text=Updated. Have a look at what changed", { timeout: 30000 });
+  await p.waitForFunction((n) => document.querySelectorAll("#editions .items li").length === n + 1, edsBefore, { timeout: 30000 });
   await p.click('role=tab[name="Things to check"]');
   await p.waitForSelector("details.group");
   ok(await p.isVisible('details.group:has-text("Pages that show almost nothing")'), "a page only scripts would fill is called out");

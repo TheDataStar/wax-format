@@ -33,6 +33,8 @@ pub mod recipe;
 pub mod refs;
 pub mod report;
 pub mod stage;
+/// Making videos smaller (shared with zim2wax, so ZIMs and other sources agree).
+pub use zim2wax::media;
 
 pub use engine::{convert, convert_observed, detect, refresh, refresh_as, refresh_observed, ConvertOutcome, RefreshOutcome, SourceKind};
 pub use recipe::Recipe;

@@ -559,6 +559,86 @@ fn big_files_stream_from_disk_on_a_website_and_in_a_folder() {
     assert_eq!(WaxReader::open(&out).unwrap().read("talk.webm").unwrap(), big);
 }
 
+/// ffmpeg, or `None` after a loud skip line (`WSS_REQUIRE_FFMPEG=1` makes a
+/// missing ffmpeg a failure instead).
+fn ffmpeg_or_skip(test: &str) -> Option<std::path::PathBuf> {
+    match zim2wax::media::find_ffmpeg() {
+        Some(f) => Some(f),
+        None if std::env::var_os("WSS_REQUIRE_FFMPEG").is_some() => panic!("{test}: ffmpeg is required (WSS_REQUIRE_FFMPEG) but was not found"),
+        None => {
+            eprintln!("SKIPPED ({test}): ffmpeg not found; set WSS_FFMPEG or put it on PATH");
+            None
+        }
+    }
+}
+
+/// A real 720p test video, `secs` long, made by ffmpeg.
+fn make_video(ffmpeg: &Path, out: &Path, codec: &[&str]) {
+    let ok = std::process::Command::new(ffmpeg)
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=duration=3:size=1280x720:rate=25", "-f", "lavfi", "-i", "sine=frequency=330:duration=3"])
+        .args(codec)
+        .arg(out)
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok, "making {}", out.display());
+}
+
+fn video_height(ffmpeg: &Path, bytes: &[u8]) -> u32 {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("v");
+    fs::write(&p, bytes).unwrap();
+    let out = std::process::Command::new(ffmpeg).args(["-hide_banner", "-i"]).arg(&p).output().unwrap();
+    let info = String::from_utf8_lossy(&out.stderr);
+    let line = info.lines().find(|l| l.contains("Video:")).unwrap_or_else(|| panic!("no video stream: {info}"));
+    let dims = line.split([' ', ',']).find(|w| w.contains('x') && w.split('x').all(|n| n.parse::<u32>().is_ok())).unwrap();
+    dims.split('x').nth(1).unwrap().parse().unwrap()
+}
+
+#[test]
+fn videos_can_be_made_smaller_reproducibly_and_a_broken_one_is_kept() {
+    let Some(ff) = ffmpeg_or_skip("videos_can_be_made_smaller") else { return };
+    let d = tempfile::tempdir().unwrap();
+    let src = d.path().join("site");
+    write(&src, "index.html", r#"<!doctype html><title>Clinic</title><video src="wash.webm"></video><video src="suture.mp4"></video><video src="broken.mp4"></video>"#);
+    make_video(&ff, &src.join("wash.webm"), &["-c:v", "libvpx-vp9", "-b:v", "2M", "-c:a", "libopus"]);
+    make_video(&ff, &src.join("suture.mp4"), &["-c:v", "libx264", "-b:v", "2M", "-c:a", "aac"]);
+    write(&src, "broken.mp4", "not a video at all");
+    let originals: Vec<Vec<u8>> = ["wash.webm", "suture.mp4"].iter().map(|f| fs::read(src.join(f)).unwrap()).collect();
+
+    // off by default: carried as they are
+    let plain = d.path().join("plain.wax");
+    convert(src.to_str().unwrap(), &plain, &recipe()).unwrap();
+    assert_eq!(WaxReader::open(&plain).unwrap().read("wash.webm").unwrap(), originals[0]);
+
+    let mut r = recipe();
+    r.build.smaller_videos = true;
+    r.build.created_at = Some(1_764_892_800);
+    r.build.archive_uuid = Some("6f0d1c7e-2b9a-4c11-8e33-5b1f7a9d2c44".into());
+    let a = d.path().join("a.wax");
+    let o = convert(src.to_str().unwrap(), &a, &r).unwrap();
+    assert_eq!(o.videos_made_smaller, 2);
+    let wr = WaxReader::open(&a).unwrap();
+    for (i, path) in ["wash.webm", "suture.mp4"].iter().enumerate() {
+        let small = wr.read(path).unwrap();
+        assert!(small.len() < originals[i].len(), "{path}: {} is not smaller than {}", small.len(), originals[i].len());
+        assert_eq!(video_height(&ff, &small), 480, "{path} is 480 lines");
+        assert_eq!(wr.entry(path).unwrap().compression, "none");
+    }
+    assert_eq!(wr.entry("suture.mp4").unwrap().mime.as_deref(), Some("video/mp4"), "same type, same address");
+    assert!(o.video_bytes_saved > 0);
+    // a video ffmpeg cannot read is kept as it was, and said
+    assert_eq!(wr.read("broken.mp4").unwrap(), b"not a video at all");
+    assert_eq!(o.notes.count(NoteKind::TranscodeFailed), 1);
+    assert_eq!(warning(&build_report(&a), "transcode_failed"), 1);
+    assert_only_contract_codes(&build_report(&a));
+
+    // the same source and ffmpeg give the same bytes
+    let b = d.path().join("b.wax");
+    convert(src.to_str().unwrap(), &b, &r).unwrap();
+    assert_eq!(sha256_file(&a), sha256_file(&b), "two builds with smaller videos are byte-identical");
+}
+
 // ===========================================================================
 // editions: refresh, update, rollback, gc
 // ===========================================================================

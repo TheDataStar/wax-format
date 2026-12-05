@@ -117,6 +117,38 @@ impl Staging {
         Ok((std::fs::File::create(&path)?, path))
     }
 
+    /// Where spooled files live.
+    pub fn dir(&self) -> &std::path::Path {
+        self.dir.path()
+    }
+
+    /// Paths and types of staged content (not redirects) whose type is one
+    /// of `mimes`, in path order.
+    pub fn paths_of_type(&self, mimes: &[&str]) -> Result<Vec<(String, String)>> {
+        let mut v = Vec::new();
+        let mut st = self.conn.prepare("SELECT path, mime FROM items WHERE redirect_to IS NULL AND mime IS NOT NULL ORDER BY path")?;
+        let mut rows = st.query([])?;
+        while let Some(r) = rows.next()? {
+            let (p, m): (String, String) = (r.get(0)?, r.get(1)?);
+            if mimes.contains(&m.as_str()) {
+                v.push((p, m));
+            }
+        }
+        Ok(v)
+    }
+
+    /// Point an already-staged item at a file instead of its bytes.
+    pub fn replace_with_file(&self, path: &str, file: &std::path::Path) -> Result<()> {
+        let n = self.conn.execute(
+            "UPDATE items SET bytes = NULL, file = ?2 WHERE path = ?1",
+            params![path, file.to_string_lossy()],
+        )?;
+        if n != 1 {
+            bail!("staging: no item at {path:?} to replace");
+        }
+        Ok(())
+    }
+
     /// Stage content kept as a file (the source's own, or a spooled one); it
     /// is read only when the pack is written. `false` as for [`add`](Self::add).
     pub fn add_file(

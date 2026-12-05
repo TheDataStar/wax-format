@@ -160,6 +160,12 @@ struct RecipeArgs {
     /// The previous edition, whose dictionary is carried forward.
     #[arg(long)]
     carry_dictionary_from: Option<PathBuf>,
+    /// Make WebM and MP4 videos smaller (needs ffmpeg). Off by default.
+    #[arg(long)]
+    smaller_videos: bool,
+    /// Tallest video, in lines, with --smaller-videos (default 480).
+    #[arg(long)]
+    video_height: Option<u32>,
     /// Website capture: stop after this many URLs (default: no limit).
     #[arg(long)]
     max_pages: Option<usize>,
@@ -241,6 +247,12 @@ impl RecipeArgs {
         set!(b.archive_uuid, self.archive_uuid);
         set!(b.sign_key, self.sign_key);
         set!(b.carry_dictionary_from, self.carry_dictionary_from);
+        if self.smaller_videos {
+            b.smaller_videos = true;
+        }
+        if let Some(h) = self.video_height {
+            b.video_height = h;
+        }
         let c = &mut r.crawl;
         if self.max_pages.is_some() {
             c.max_pages = self.max_pages;

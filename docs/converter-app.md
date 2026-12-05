@@ -178,7 +178,16 @@ the source and licence when they live on another page.
 
 7. **No page limit (done, PR #61):** limits off by default, the trap
    guard, a depth limit that is reported instead of silently skipping.
-8. **Big files streamed (done, this stage):** a file of 8 MiB or more that
+9. **Smaller videos (done, this stage):** "Make videos smaller" in a pack's
+   Settings (off by default; 360, 480 or 720 lines, 480 suggested). WebM
+   becomes VP9 + Opus and MP4 becomes H.264 + AAC in the same container, so
+   names and links do not change; the original stays when the copy would
+   not be smaller; a video ffmpeg cannot read is kept and counted as
+   `transcode_failed` (added to contract §11). Works for ZIMs (zim2wax),
+   websites and folders. Output is bit-exact, so the same video gives the
+   same bytes and capturing again does not see it as changed (tested).
+   The overview says how many were made smaller and what that saved.
+8. **Big files streamed (done, PR #62):** a file of 8 MiB or more that
    is not a page or stylesheet is never held in memory. A website's is
    written straight to the staging folder as it downloads, a folder's is read
    from the folder when the pack is written. No size limit on such files but
@@ -190,10 +199,13 @@ the source and licence when they live on another page.
 ## 5. Open, not invented
 
 
-* **Smaller video for a box's radio**: nothing is re-encoded. A 480p copy
-  (and the `transcode_failed` code, contract §11) is a later step; the size,
-  codec and whether to keep the original are not decided. A 10 GB video ZIM
-  becomes a pack of about the same size.
+* **ffmpeg is not bundled** with the installers: "Make videos smaller"
+  needs it installed (or `WSS_FFMPEG`), and says so in words when it is
+  missing. Bundling it means shipping x264 (GPL) inside the app, which is a
+  licensing choice for the project, not made here.
+* **Smaller video settings are not measured on real lectures yet**: CRF 26
+  (H.264) and 36 (VP9) were chosen as common defaults; quality and size on
+  real medical videos, and encode time on a normal laptop, still to measure.
 * **Checking a byte range**: a pack's checksum covers a whole file, so the
   parts a player asks for are not checked one by one (`deltlib` NOTES).
 

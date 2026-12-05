@@ -15,6 +15,7 @@
 
 pub mod convert;
 pub mod lang;
+pub mod media;
 pub mod paths;
 pub mod png;
 pub mod rewrite;

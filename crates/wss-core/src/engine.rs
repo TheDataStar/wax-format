@@ -101,6 +101,10 @@ pub struct ConvertOutcome {
     pub build_report: PathBuf,
     pub import_report: PathBuf,
     pub notes: Notes,
+    /// Videos replaced by a smaller copy, and the bytes that saved (both 0
+    /// unless the recipe asks for smaller videos).
+    pub videos_made_smaller: u64,
+    pub video_bytes_saved: u64,
 }
 
 /// Convert `source` into a pack at `output`.
@@ -153,13 +157,16 @@ pub fn convert_observed(source: &str, output: &Path, recipe: &Recipe, obs: &dyn 
             build_report: r.write.report_path.clone(),
             import_report,
             notes,
+            videos_made_smaller: r.stats.videos_made_smaller as u64,
+            video_bytes_saved: r.stats.video_bytes_saved,
         });
     }
 
     if kind != SourceKind::Website {
         obs.event(Event::Phase { phase: Phase::Reading });
     }
-    let staged = match kind {
+    let video = recipe.video_shrink()?;
+    let mut staged = match kind {
         SourceKind::Folder => importers::html::import(Path::new(source), recipe)?,
         SourceKind::Epub => importers::epub::import(Path::new(source), recipe)?,
         SourceKind::Pdf => importers::pdf::import(Path::new(source), recipe)?,
@@ -167,6 +174,9 @@ pub fn convert_observed(source: &str, output: &Path, recipe: &Recipe, obs: &dyn 
         SourceKind::Zim => unreachable!(),
     };
     progress::check(obs)?;
+    if let Some(v) = &video {
+        importers::shrink_videos(&mut staged, v, obs)?;
+    }
     // Build through `<output>.partial` and rename only on success (as
     // zim2wax does): a failed or killed build never leaves something at the
     // output path that looks like a pack.
@@ -222,6 +232,8 @@ pub fn convert_observed(source: &str, output: &Path, recipe: &Recipe, obs: &dyn 
         warnings: w.warnings.iter().map(|(k, v)| (k.to_string(), v)).collect(),
         build_report: w.report_path.clone(),
         import_report,
+        videos_made_smaller: staged.videos_made_smaller,
+        video_bytes_saved: staged.video_bytes_saved,
         notes: staged.notes,
     })
 }
