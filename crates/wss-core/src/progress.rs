@@ -57,6 +57,8 @@ pub enum Event {
     /// Entries written while building (sent every few hundred entries and at
     /// the end), out of `total` staged.
     Built { written: u64, total: u64 },
+    /// Items of a file read so far, out of `total` (a ZIM's directory).
+    Read { done: u64, total: u64 },
     /// Videos made smaller so far (or kept), out of `total`.
     Videos { done: u64, total: u64 },
     /// A kept capture goes on from where it stopped: `captured` files were

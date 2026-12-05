@@ -664,6 +664,16 @@ function liveTab(body, id, data) {
   let filter = "all";
   const rows = [];
   const phaseBox = h("div");
+  // How long a counted step has left, from its pace since we first saw it.
+  // Said only once there is enough to go on (10 s and 2% in).
+  const seen = {};
+  function timeLeft(step, [done, total], elapsed) {
+    const now = Date.now() / 1000;
+    const first = (seen[step] ||= { t: now, done });
+    const rate = (done - first.done) / Math.max(1e-9, now - first.t);
+    const enough = now - first.t >= 10 && done - first.done > 0 && done / Math.max(1, total) >= 0.02;
+    return enough && done < total ? `about ${duration((total - done) / rate)} left · ${duration(elapsed)}` : duration(elapsed);
+  }
   const stats = h("div.stats");
   const bar = h("div.progress", h("div"));
   const line = h("div.progline");
@@ -713,7 +723,11 @@ function liveTab(body, id, data) {
     if (j.phase === "building" && j.built) {
       bar.className = "progress";
       bar.firstChild.style.width = `${Math.round((100 * j.built[0]) / Math.max(1, j.built[1]))}%`;
-      line.replaceChildren(h("span", `Compressing and indexing: ${num(j.built[0])} of ${num(j.built[1])} files`), h("span", duration(elapsed)));
+      line.replaceChildren(h("span", `Compressing and indexing: ${num(j.built[0])} of ${num(j.built[1])} files`), h("span", { id: "time-left" }, timeLeft("building", j.built, elapsed)));
+    } else if (j.phase === "reading" && j.read) {
+      bar.className = "progress";
+      bar.firstChild.style.width = `${Math.round((100 * j.read[0]) / Math.max(1, j.read[1]))}%`;
+      line.replaceChildren(h("span", `Reading the file's list of contents: ${num(j.read[0])} of ${num(j.read[1])} entries`), h("span", { id: "time-left" }, timeLeft("reading", j.read, elapsed)));
     } else if (j.phase === "videos" && j.videos) {
       bar.className = "progress";
       bar.firstChild.style.width = `${Math.round((100 * j.videos[0]) / Math.max(1, j.videos[1]))}%`;

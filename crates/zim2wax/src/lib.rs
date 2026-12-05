@@ -23,5 +23,5 @@ pub mod rewrite;
 pub use wax_core::text;
 
 pub use convert::{
-    convert, probe, search_tokenizer_for, ConvertOptions, ConvertReport, Derived, SearchIndexOutcome, ICON_PATH,
+    convert, convert_watched, probe, search_tokenizer_for, Step, Stopped, Watch, ConvertOptions, ConvertReport, Derived, SearchIndexOutcome, ICON_PATH,
 };

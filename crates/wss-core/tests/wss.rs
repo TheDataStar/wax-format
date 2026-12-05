@@ -1254,3 +1254,40 @@ fn the_file_check_reads_a_pdfs_details_and_pages() {
     assert_eq!(c.clues.licences[0].page, "page 1");
     assert_eq!(c.counts, vec![wss_core::check::Count { what: "pages", n: 2 }]);
 }
+
+#[test]
+fn a_zim_conversion_reports_its_steps_can_be_stopped_and_writes_the_same_bytes() {
+    use wss_core::progress::{Event, Phase};
+    let d = tempfile::tempdir().unwrap();
+    let zim = committed_zim("small-ns6.1.zim");
+    let mut r = recipe();
+    r.pack.version = None;
+    r.pack.attribution = None;
+    r.pack.license = Some("CC-BY-SA-4.0".into());
+    let plain = d.path().join("plain.wax");
+    zim2wax::convert(&zim, &plain, &wss_core::importers::zim::options(&r).unwrap()).unwrap();
+
+    let rec = Recorder { events: Default::default(), stop_after: None };
+    let watched = d.path().join("watched.wax");
+    wss_core::convert_observed(zim.to_str().unwrap(), &watched, &r, &rec).unwrap();
+    assert_eq!(sha256_file(&plain), sha256_file(&watched), "watching changes nothing written");
+    let ev = rec.events.into_inner().unwrap();
+    let phases: Vec<Phase> = ev.iter().filter_map(|e| match e { Event::Phase { phase } => Some(*phase), _ => None }).collect();
+    assert_eq!(phases, vec![Phase::Reading, Phase::Building]);
+    assert!(ev.contains(&Event::Read { done: 16, total: 16 }), "{ev:?}");
+    assert!(ev.iter().any(|e| matches!(e, Event::Built { written, total } if written == total && *total > 0)), "{ev:?}");
+
+    // stopped: the error says so and nothing is left behind
+    struct StopNow;
+    impl wss_core::progress::Observer for StopNow {
+        fn event(&self, _: Event) {}
+        fn cancelled(&self) -> bool {
+            true
+        }
+    }
+    let stopped = d.path().join("stopped.wax");
+    let err = wss_core::convert_observed(zim.to_str().unwrap(), &stopped, &r, &StopNow).unwrap_err();
+    assert!(wss_core::progress::is_cancelled(&err), "{err:#}");
+    let left: Vec<_> = fs::read_dir(d.path()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("stopped")).collect();
+    assert!(left.is_empty(), "{left:?}");
+}

@@ -245,7 +245,7 @@ page. The licence on another page was closed in stage 11.
    page once across both runs. The folder is removed once the pack is
    written. CLI: `wss convert|refresh --work-dir DIR`.
 
-13. **What a file says, before converting it (done, this stage):** after a
+13. **What a file says, before converting it (done):** after a
    ZIM, EPUB, PDF or folder is chosen, the app reads what it states about
    itself (`wss_core::check::check_file`: name, licence, credit, language,
    a ZIM's edition from its `Date`, what it holds, from a ZIM's `Counter`
@@ -260,6 +260,18 @@ page. The licence on another page was closed in stage 11.
    or about page, a ZIM's description) are shown with a **Use** button, as
    for websites; nothing is chosen until clicked. A ZIM's maker written as
    "N/A" is pointed out, since the pack keeps what the ZIM says.
+
+14. **A ZIM's conversion shown as it goes, and stoppable (done, this
+   stage):** a ZIM used to be one silent "Building" step, which for a whole
+   Wikipedia (many hours) looked stuck and could not be stopped. `zim2wax`
+   now tells a watcher each step (`convert_watched`, `Watch`, `Step`):
+   reading the directory (entries of the total), the dictionary sample,
+   writing content (entries of the total), redirects and finishing, and
+   asks every 256 entries whether to stop; a stop leaves nothing at the
+   output path. The window shows the counts with a bar and, once there is
+   enough to go on (10 s and 2% in), about how long is left. The same bytes
+   with or without a watcher (tested); `zim2wax::convert` on a box is
+   unchanged.
 
 ## 5. Open, not invented
 
