@@ -54,8 +54,21 @@ pub fn import(dir: &Path, recipe: &Recipe) -> Result<Staged> {
             continue;
         }
         let rel = rel_path(dir, entry.path());
-        let bytes = std::fs::read(entry.path()).with_context(|| format!("reading {}", entry.path().display()))?;
         let mime = guess_mime(&rel);
+        let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+        if size >= crate::stage::FILE_AT && !matches!(mime.as_str(), "application/pdf") && !super::is_html_mime(&mime) {
+            // a big file (a video, say) is read straight from the folder when
+            // the pack is written, never held in memory
+            if staged.stage_big_file(&rel, &rel, &mime, entry.path())? && mime == "application/epub+zip" {
+                staged.note(
+                    NoteKind::NotExpanded,
+                    &rel,
+                    "an EPUB inside a folder is kept as a download; convert it on its own to read it in the pack",
+                );
+            }
+            continue;
+        }
+        let bytes = std::fs::read(entry.path()).with_context(|| format!("reading {}", entry.path().display()))?;
         match mime.as_str() {
             "application/pdf" => {
                 super::pdf::stage_pdf(&mut staged, &rel, &rel, &bytes, lang.as_deref())?;

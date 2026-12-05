@@ -176,15 +176,19 @@ the source and licence when they live on another page.
    sound" filter in Pages, and a video or sound file chosen there keeps its
    own address in the preview.
 
-7. **No page limit (done, this stage):** limits off by default, the trap
+7. **No page limit (done, PR #61):** limits off by default, the trap
    guard, a depth limit that is reported instead of silently skipping.
+8. **Big files streamed (done, this stage):** a file of 8 MiB or more that
+   is not a page or stylesheet is never held in memory. A website's is
+   written straight to the staging folder as it downloads, a folder's is read
+   from the folder when the pack is written. No size limit on such files but
+   the disk. Measured 2026-12-04, a 400 MiB video, release build: peak memory
+   **1,209 MiB before, 89 MiB after** (folder), 89 MiB from a website (which
+   refused it before, over 256 MiB). Pages and stylesheets over 256 MiB are
+   still refused, since they are read whole to find their links.
 
 ## 5. Open, not invented
 
-* **One file over 256 MiB on a website** is still refused: a fetched file is
-  held whole while it is staged (SQLite blobs, 1 GB ceiling). Long lecture
-  videos on a site need staging that streams big files to disk; ZIMs and
-  folders are not affected the same way (zim2wax reads its own clusters).
 
 * **Smaller video for a box's radio**: nothing is re-encoded. A 480p copy
   (and the `transcode_failed` code, contract §11) is a later step; the size,
