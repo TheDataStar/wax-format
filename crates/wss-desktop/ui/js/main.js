@@ -1148,7 +1148,10 @@ function settingsTab(body, data) {
   save.addEventListener("click", async () => {
     const f = form.read();
     if (!f) return;
-    if (P.kind === "zim") { delete f.pack.version; delete f.pack.license; delete f.pack.attribution; }
+    // a ZIM's edition and language are its own; a licence or credit given
+    // for one that states none is kept unless changed
+    if (P.kind === "zim") { delete f.pack.version; delete f.pack.languages; }
+    for (const key of ["license", "attribution"]) if (f.pack[key] == null) delete f.pack[key];
     const recipe = { ...R, pack: { ...R.pack, ...f.pack } };
     if (cf) recipe.crawl = cf.read();
     recipe.build = { ...R.build, ...vf.read() };
