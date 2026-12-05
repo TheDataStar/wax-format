@@ -261,8 +261,7 @@ page. The licence on another page was closed in stage 11.
    for websites; nothing is chosen until clicked. A ZIM's maker written as
    "N/A" is pointed out, since the pack keeps what the ZIM says.
 
-14. **A ZIM's conversion shown as it goes, and stoppable (done, this
-   stage):** a ZIM used to be one silent "Building" step, which for a whole
+14. **A ZIM's conversion shown as it goes, and stoppable (done):** a ZIM used to be one silent "Building" step, which for a whole
    Wikipedia (many hours) looked stuck and could not be stopped. `zim2wax`
    now tells a watcher each step (`convert_watched`, `Watch`, `Step`):
    reading the directory (entries of the total), the dictionary sample,
@@ -272,6 +271,20 @@ page. The licence on another page was closed in stage 11.
    enough to go on (10 s and 2% in), about how long is left. The same bytes
    with or without a watcher (tested); `zim2wax::convert` on a box is
    unchanged.
+
+15. **A newer copy of the file, added as an update (done, this stage):**
+   a pack made from a file or folder says, in Settings, which one it is
+   made from and offers **Choose a newer ...**: the file is read first (the
+   same check as stage 13), then **Use this file** points the pack at it
+   (`set_source`, the same kind of source only). The next build adds only
+   what changed, as the next edition of the same pack, so a box downloads
+   the difference: next month's Wikipedia ZIM becomes an update, not a new
+   pack. A newer ZIM keeps its own date as the edition, so the pack says
+   which ZIM it holds. Found and fixed on the way: the app wrote the pack's
+   name and edition into a ZIM's recipe, which `zim2wax` refuses, so every
+   ZIM build from the window failed (stage 13 fixed the first build; Build
+   again, an update and Build from nothing now leave out what a ZIM states
+   itself, `for_source`).
 
 ## 5. Open, not invented
 

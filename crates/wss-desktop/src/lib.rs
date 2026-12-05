@@ -209,6 +209,20 @@ impl Studio {
                 self.projects.update(&id, |p| p.name = name)?;
                 self.project_json(&id)?
             }
+            // A newer copy of the same kind of source (next month's ZIM, a
+            // revised book): the next build adds only what changed.
+            "set_source" => {
+                let id: String = arg(a, "id")?;
+                self.refuse_while_building(&id)?;
+                let source: String = arg(a, "source")?;
+                let source = source.trim().to_string();
+                let kind = wss_core::detect(&source)?;
+                let p = self.projects.get(&id)?;
+                if kind != p.kind || kind == SourceKind::Website {
+                    bail!("this pack is made from a {}; choose another {} to update it", kind_words(p.kind), kind_words(p.kind));
+                }
+                serde_json::to_value(self.projects.update(&id, |p| p.source = source)?)?
+            }
             "delete_project" => {
                 let id: String = arg(a, "id")?;
                 self.refuse_while_building(&id)?;
@@ -521,9 +535,18 @@ impl Studio {
         pack: &Path,
         current: Option<String>,
     ) -> Result<BuildSummary> {
-        let next = wss_core::manage::next_edition(current.as_deref(), project::now());
+        let mut next = wss_core::manage::next_edition(current.as_deref(), project::now());
+        if p.kind == SourceKind::Zim {
+            // A ZIM's edition is its own date (zim2wax): a newer ZIM keeps it,
+            // so the pack's edition says which ZIM it holds.
+            if let Ok(Some(own)) = wss_core::check::check_file(&p.source).map(|c| c.edition) {
+                if calver(&own) > current.as_deref().and_then(calver) {
+                    next = own;
+                }
+            }
+        }
         let work = self.capture_dir(&p.id)?;
-        let out = wss_core::refresh_kept(pack, &p.source, recipe, job, Some(&next), Some(&work))?;
+        let out = wss_core::refresh_kept(pack, &p.source, &for_source(p.kind, recipe), job, Some(&next), Some(&work))?;
         let u = &out.update;
         let file = pack.file_name().and_then(|f| f.to_str()).unwrap_or_default().to_string();
         let lib_report = wss_core::report::path_for(pack);
@@ -588,7 +611,7 @@ impl Studio {
         let out = build.join(&file);
         let _ = std::fs::remove_file(&out);
         let work = self.capture_dir(&p.id)?;
-        let o = wss_core::convert_kept(&p.source, &out, &recipe, job, Some(&work))?;
+        let o = wss_core::convert_kept(&p.source, &out, &for_source(p.kind, &recipe), job, Some(&work))?;
         let lib = self.reader.library_dir();
         if let Some(prev) = &p.last_build {
             let _ = std::fs::remove_file(lib.join(&prev.pack_file));
@@ -766,4 +789,31 @@ fn move_file(from: &Path, to: &Path) -> Result<()> {
     std::fs::rename(&part, to)?;
     std::fs::remove_file(from)?;
     Ok(())
+}
+
+/// A kind of source in words, for messages.
+fn kind_words(k: SourceKind) -> &'static str {
+    match k {
+        SourceKind::Zim => "ZIM file",
+        SourceKind::Epub => "EPUB book",
+        SourceKind::Pdf => "PDF",
+        SourceKind::Folder => "folder",
+        SourceKind::Website => "website",
+    }
+}
+
+/// The recipe as the source's importer takes it. A ZIM states its own name,
+/// edition and language, and zim2wax refuses a recipe that sets them (so a
+/// box converting the same ZIM gets the same pack); the app keeps its own
+/// record of them, which is left out here.
+fn for_source(kind: SourceKind, recipe: &Recipe) -> Recipe {
+    let mut r = recipe.clone();
+    if kind == SourceKind::Zim {
+        r.pack.name = None;
+        r.pack.version = None;
+        r.pack.languages = None;
+        r.pack.entry_point = None;
+        r.pack.guest_accessible = None;
+    }
+    r
 }

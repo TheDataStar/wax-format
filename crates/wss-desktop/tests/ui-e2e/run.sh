@@ -28,7 +28,7 @@ z.writestr("OEBPS/copyright.xhtml", '<?xml version="1.0"?><html xmlns="http://ww
 z.writestr("OEBPS/one.xhtml", '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>Saving seeds</title></head><body><h1>Saving seeds</h1><p>Dry them first.</p></body></html>')
 z.close()
 PY
-WSS_DEV_PICK_EPUB="$data/media/garden.epub" WSS_DEV_PICK_ZIM="$root/crates/zim2wax/tests/fixtures/small-ns6.1.zim" \
+WSS_DEV_PICK_EPUB="$data/media/garden.epub" WSS_DEV_PICK_ZIM="$root/crates/zim2wax/tests/fixtures/small-ns6.1.zim|$root/crates/zim2wax/tests/fixtures/small-ns5.zim" \
 WSS_DEV_PICK_FOLDER="$data/drive" "$root/target/debug/examples/studio_dev" "$data/app" "$port" 2>"$data/server.log" &
 server=$!
 trap 'kill $server 2>/dev/null; rm -rf "$data"' EXIT

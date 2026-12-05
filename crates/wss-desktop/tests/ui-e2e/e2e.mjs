@@ -403,6 +403,21 @@ try {
   await p.waitForSelector("text=Nothing changed since the last", { timeout: 60000 });
   ok(!(await p.isVisible(".done-hero.fail")), "saving a ZIM pack's settings keeps it building");
 
+  // a newer copy of the ZIM: chosen in Settings, then added as an update
+  await p.click('role=tab[name="Settings"]');
+  await p.click("#choose-source");
+  await p.waitForSelector("#new-source #file-checks");
+  ok((await p.textContent("#new-source")).includes("small-ns5.zim"), "a newer copy of the file is read before it is used");
+  await shot("23-newer-zim", true);
+  await p.click("#use-source");
+  await p.waitForFunction(() => document.querySelector(".head")?.textContent.includes("small-ns5.zim") && document.querySelector("#editions"));
+  ok((await p.textContent(".head")).includes("small-ns5.zim"), "the pack is now made from it");
+  const zEds = (await p.$$("#editions .items li")).length;
+  await p.click("text=Build again");
+  await p.waitForFunction((n) => document.querySelectorAll("#editions .items li").length === n + 1, zEds, { timeout: 60000 });
+  ok(!(await p.isVisible(".done-hero.fail")), "and building adds what changed as the next edition");
+  await shot("24-newer-zim-built");
+
   ok(errors.length === 0, `no errors in the page (${errors.join(" | ")})`);
   console.log(`\n${passed} checks passed`);
 } finally {
