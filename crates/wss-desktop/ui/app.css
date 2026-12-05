@@ -325,3 +325,9 @@ label.tick input { width: 20px; height: 20px; margin: 2px 0 0; flex: none; }
 label.tick .t { display: block; font-weight: 600; }
 label.tick .hint { display: block; }
 .what .add-host { margin-left: auto; }
+
+/* the licence the site states, and reading it from another page */
+.found:empty { display: none; }
+.found .checks { margin: 0 0 16px; }
+.inline-row { display: flex; gap: 8px; }
+.inline-row input { flex: 1; min-width: 0; }

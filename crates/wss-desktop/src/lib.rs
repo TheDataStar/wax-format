@@ -165,6 +165,9 @@ impl Studio {
                 let b = wss_core::importers::render::find_browser();
                 serde_json::json!({ "browser": b.map(|b| wss_core::importers::render::browser_name(&b)) })
             }
+            "read_licence" => {
+                serde_json::to_value(wss_core::importers::web::read_licence_page(&arg::<String>(a, "url")?, &Recipe::default())?)?
+            }
             "detect" => json!(wss_core::detect(&arg::<String>(a, "source")?)?),
             "check_site" => {
                 let mut r = Recipe::default();

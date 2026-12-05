@@ -168,8 +168,8 @@ redirect to a sign-in page anywhere in a crawl is skipped and said plainly
 read as a page; starting from `sitemap.xml` (or robots.txt's `Sitemap:`
 lines, following sitemap indexes, compressed ones not read) with the page
 count shown first. **Still open from the review:** scripts an app loads
-later (moot for pages saved as they look, stage 10), `#…` views of one
-page, and entering the source and licence when they live on another page.
+later (moot for pages saved as they look, stage 10) and `#…` views of one
+page. The licence on another page was closed in stage 11.
 
 6. **Video and sound (done, this stage):** carried verbatim everywhere,
    counted on the overview with their share of the pack, a "Video and
@@ -213,6 +213,21 @@ page, and entering the source and licence when they live on another page.
    check points to it from "Pages that show almost nothing". Asking for it
    with no browser found is refused in words.
 
+11. **What the site says about its licence (done, this stage):** the
+   site check reads the start page (as it looks, when it builds itself)
+   and, when that names no licence packs carry, up to two of its licence,
+   copyright, legal, terms, credits or about pages (robots.txt obeyed,
+   same pace). "About this pack" then shows each statement in the site's
+   own words with the page it is on, and a button to use it; the `©` or
+   "Copyright" credit likewise. **Nothing is filled in until the person
+   clicks** (contract §11: WSS never chooses a licence). Only a statement
+   naming exactly one licence on the pack allow list gets a button: a
+   non-commercial or no-changes licence, "GPL" with no version or "or
+   later", and "All rights reserved" with no licence are shown with the
+   reason and "ask the owner". "Licence stated on another page?" reads any
+   page the person gives (`wss_core::importers::licence`,
+   `web::read_licence_page`).
+
 ## 5. Open, not invented
 
 
@@ -254,7 +269,7 @@ page, and entering the source and licence when they live on another page.
 * `cargo test -p wss-core`: observed builds write the same bytes, every URL
   is reported, a stopped build leaves nothing, the site check.
 * `crates/wss-desktop/tests/ui-e2e/run.sh`: the real page in Chromium through
-  the development server, 62 checks from an empty home through Pages,
+  the development server, 67 checks from an empty home through Pages,
   Things to check and Search, a changed site captured again as an update and
   undone, notes, saving for a box, the sitemap noticed, a page only scripts
   would fill offered and then saved as it looks, pictures from another site added and captured, a real WebM video and Ogg

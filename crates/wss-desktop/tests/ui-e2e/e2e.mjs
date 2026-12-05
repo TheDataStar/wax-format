@@ -28,7 +28,7 @@ function ok(cond, what) {
 // ---- a small made-up website -------------------------------------------
 const birds = ["robin", "wren", "blackbird", "blue tit", "goldfinch", "magpie", "sparrow", "starling", "jay", "dunnock", "nuthatch", "chaffinch"];
 const slug = (b) => b.replace(/ /g, "-");
-const page = (title, body) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title><link rel="stylesheet" href="/guide/style.css"></head><body><nav><a href="/guide/">Home</a> <a href="/guide/birds.html">Birds</a></nav>${body}<footer>CC BY 4.0, Garden Club. <a href="https://forum.example.net/">Forum</a></footer></body></html>`;
+const page = (title, body) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title><link rel="stylesheet" href="/guide/style.css"></head><body><nav><a href="/guide/">Home</a> <a href="/guide/birds.html">Birds</a></nav>${body}<footer>Text under CC BY 4.0. © 2024 Garden Club. <a href="https://forum.example.net/">Forum</a></footer></body></html>`;
 // a second site the pages take pictures from
 const pics = createServer((req, res) => {
   if (req.url === "/robin.png") { res.writeHead(200, { "content-type": "image/png" }); return res.end(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64")); }
@@ -43,6 +43,7 @@ const site = {
   "/guide/": ["text/html", page("Garden Bird Guide", `<h1>Garden Bird Guide</h1><p>Birds seen from the classroom window.</p><a href="birds.html">All birds</a> <a href="staff/notes.html">Staff notes</a> <a href="poster.pdf">Poster</a> <a href="https://video.example.com/">Video</a><video id="nest" controls preload="metadata" src="nest.webm"></video><audio id="song" controls preload="metadata"><source src="song.ogg" type="audio/ogg"></audio>`)],
   "/guide/nest.webm": ["video/webm", readFileSync(`${process.env.MEDIA}/nest.webm`)],
   "/guide/song.ogg": ["audio/ogg", readFileSync(`${process.env.MEDIA}/song.ogg`)],
+  "/legal/reuse.html": ["text/html", `<!doctype html><title>Reusing our pages</title><p>Our text is shared under the Creative Commons Attribution-ShareAlike 4.0 licence. Videos: all rights reserved.</p>`],
   "/guide/style.css": ["text/css", "body{font-family:Georgia,serif;max-width:700px;margin:auto;background:#fbf8f1}h1{color:#2f5d37}"],
   "/guide/birds.html": ["text/html", page("All birds", birds.map((b) => `<p><a href="b/${slug(b)}.html">${b}</a></p>`).join(""))],
   ...Object.fromEntries(birds.map((b) => [`/guide/b/${slug(b)}.html`, ["text/html", page(b, `<h1>${b}</h1><p>The ${b} visits gardens in every season.</p>`)]])),
@@ -104,9 +105,14 @@ try {
   ok(await p.isVisible("text=We never pick one for you"), "no category is chosen for you");
   ok(await p.isVisible("text=Choose the licence the site states, or type it."), "no licence is chosen for you");
   await shot("04-about-this-pack", true);
+  ok((await p.textContent("#lic-found")).includes("The site says “Text under CC BY 4.0.” on /guide/"), "what the site says about its licence is shown in its own words, with where");
+  ok(await p.inputValue("#f-lic") === "" && await p.inputValue("#f-attr") === "", "and nothing is filled in until you choose");
   await p.click('label.choice:has-text("Learning")');
-  await p.selectOption("#f-lic", "CC-BY-4.0");
-  await p.fill("#f-attr", "Garden Club");
+  await p.click('#lic-found button[data-use="CC-BY-4.0"]');
+  ok(await p.inputValue("#f-lic") === "CC-BY-4.0", "one click uses the licence the site states");
+  await p.click("#use-credit");
+  ok(await p.inputValue("#f-attr") === "Garden Club", "and the credit it gives");
+  await shot("04b-licence-found", true);
   await p.click("text=Start capture");
 
   await p.waitForSelector(".stats");
@@ -192,6 +198,11 @@ try {
   await p.click('role=tab[name="Settings"]');
   await p.waitForSelector("text=The recipe file");
   ok(await p.isVisible("text=The recipe file"), "the pack's settings show its recipe file");
+  await p.fill("#f-lic-page", SITE.replace("/guide/", "/legal/reuse.html"));
+  await p.click("#f-lic-read");
+  await p.waitForSelector('#lic-found button[data-use="CC-BY-SA-4.0"]');
+  ok(true, "a licence stated on another page is read from it");
+  await shot("09b-licence-from-a-page", true);
   await p.click("text=Mark as reviewed");
   await p.waitForSelector(".chip.reviewed");
   ok(await p.isVisible("text=Ready for DeltOS"), "a reviewed pack is ready for DeltOS");
