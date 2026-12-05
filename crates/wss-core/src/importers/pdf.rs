@@ -59,6 +59,64 @@ fn info_strings(doc: &lopdf::Document) -> (Option<String>, Option<String>) {
     (clean(get(b"Title")), clean(get(b"Author")))
 }
 
+/// What a PDF's XMP metadata says about its rights: the `dc:rights` and
+/// `xmpRights:UsageTerms` words, and the licence links (`cc:license`,
+/// `xmpRights:WebStatement`). Never fails: a PDF without XMP says nothing.
+pub fn xmp_rights(bytes: &[u8]) -> (Option<String>, Vec<String>) {
+    let Ok(doc) = lopdf::Document::load_mem(bytes) else { return (None, Vec::new()) };
+    let Some(xmp) = doc
+        .catalog()
+        .ok()
+        .and_then(|c| c.get_deref(b"Metadata", &doc).ok())
+        .and_then(|o| o.as_stream().ok())
+        .map(|s| s.decompressed_content().unwrap_or_else(|_| s.content.clone()))
+    else {
+        return (None, Vec::new());
+    };
+    let xmp = String::from_utf8_lossy(&xmp);
+    rights_in_xmp(&xmp)
+}
+
+fn rights_in_xmp(xmp: &str) -> (Option<String>, Vec<String>) {
+    let Ok(doc) = roxmltree::Document::parse(xmp.trim_start_matches('\u{feff}')) else { return (None, Vec::new()) };
+    let mut words = Vec::new();
+    let mut links = Vec::new();
+    for n in doc.descendants().filter(|n| n.is_element()) {
+        let name = n.tag_name().name();
+        let ns = n.tag_name().namespace().unwrap_or("");
+        let is_rights = (name == "rights" && ns.contains("purl.org/dc")) || (name == "UsageTerms" && ns.contains("xap/1.0/rights"));
+        if is_rights {
+            // the first language alternative is the default one
+            let t: String = n
+                .descendants()
+                .find(|d| d.has_tag_name("li"))
+                .or(Some(n))
+                .and_then(|d| d.text())
+                .unwrap_or("")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            if !t.is_empty() && !words.contains(&t) {
+                words.push(t);
+            }
+        }
+        if (name == "license" && ns.contains("creativecommons.org")) || (name == "WebStatement" && ns.contains("xap/1.0/rights")) {
+            let url = n
+                .attributes()
+                .find(|a| a.name() == "resource")
+                .map(|a| a.value().to_string())
+                .or_else(|| n.text().map(|t| t.trim().to_string()))
+                .filter(|u| u.starts_with("http"));
+            if let Some(u) = url {
+                if !links.contains(&u) {
+                    links.push(u);
+                }
+            }
+        }
+    }
+    ((!words.is_empty()).then(|| words.join(" ")), links)
+}
+
 /// PDF text strings: UTF-16BE with a BOM, else PDFDocEncoding, which agrees
 /// with Latin-1 for every printable character that matters here.
 fn decode_pdf_string(b: &[u8]) -> String {
@@ -187,6 +245,20 @@ mod tests {
         assert!(h.contains("No text on this page"));
         // 0 (the page head), then the <h1> and one <h2> per page.
         assert_eq!(wax_core::passage::html_heading_starts(h.as_bytes()).len(), 4);
+    }
+
+    #[test]
+    fn xmp_rights_are_read() {
+        let xmp = r#"<?xpacket begin="\u{feff}"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+          <rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:xmpRights="http://ns.adobe.com/xap/1.0/rights/" xmlns:cc="http://creativecommons.org/ns#">
+            <dc:rights><rdf:Alt><rdf:li xml:lang="x-default">This work is licensed under CC BY 4.0.</rdf:li></rdf:Alt></dc:rights>
+            <cc:license rdf:resource="https://creativecommons.org/licenses/by/4.0/"/>
+            <xmpRights:WebStatement>https://creativecommons.org/licenses/by/4.0/</xmpRights:WebStatement>
+          </rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end="w"?>"#;
+        let (words, links) = rights_in_xmp(xmp);
+        assert_eq!(words.as_deref(), Some("This work is licensed under CC BY 4.0."));
+        assert_eq!(links, vec!["https://creativecommons.org/licenses/by/4.0/".to_string()]);
+        assert_eq!(rights_in_xmp("not xml"), (None, vec![]));
     }
 
     #[test]

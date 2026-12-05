@@ -172,7 +172,13 @@ async function home() {
 // ---------------------------------------------------------------- the pack form
 
 /** "About this pack": name, kind, licence, credit, edition, who can run it. */
-function aboutForm(init, { needsLicence = true, clues = null, site = false } = {}) {
+function aboutForm(init, { needsLicence = true, clues = null, site = false, stated = null } = {}) {
+  // `stated`: what a file says about itself (check_file). What it states
+  // goes into the pack as it is, so those fields are not asked; a ZIM also
+  // fixes its name, edition and language.
+  const fixed = !!(stated && stated.source_decides);
+  const askLicence = !(stated && stated.licence);
+  const askCredit = !(stated && stated.credit);
   const pack = init.pack || {};
   const name = h("input", { type: "text", id: "f-name", value: init.name || "", autocomplete: "off" });
 
@@ -182,7 +188,7 @@ function aboutForm(init, { needsLicence = true, clues = null, site = false } = {
         h("strong", c.label), h("span", c.help))));
 
   const lic = h("select", { id: "f-lic" },
-    h("option", { value: "" }, "Choose the licence the site states…"),
+    h("option", { value: "" }, stated ? "Choose the licence it is shared under…" : "Choose the licence the site states…"),
     OPTIONS.licenses.map((l) => h("option", { value: l.value, selected: pack.license === l.value }, `${l.label}`)),
     h("option", { value: "other", selected: pack.license && !OPTIONS.licenses.some((l) => l.value === pack.license) }, "Something else (type it)"));
   const licOther = h("input", { type: "text", id: "f-lic-other", placeholder: "For example: © Garden Club, shared with permission", value: pack.license && !OPTIONS.licenses.some((l) => l.value === pack.license) ? pack.license : "" });
@@ -190,7 +196,7 @@ function aboutForm(init, { needsLicence = true, clues = null, site = false } = {
   const syncLic = () => {
     licOther.hidden = lic.value !== "other";
     const l = OPTIONS.licenses.find((x) => x.value === lic.value);
-    licHelp.textContent = l ? l.help : lic.value === "other" ? "Packs with a licence typed in are checked by a person before a box takes them." : "Look for it at the bottom of the site's pages. We never guess it for you.";
+    licHelp.textContent = l ? l.help : lic.value === "other" ? "Packs with a licence typed in are checked by a person before a box takes them." : (stated ? "Look where you got it: the download page or its notes. We never guess it for you." : "Look for it at the bottom of the site's pages. We never guess it for you.");
   };
   lic.addEventListener("change", syncLic);
   syncLic();
@@ -222,20 +228,22 @@ function aboutForm(init, { needsLicence = true, clues = null, site = false } = {
   const shortPage = (u) => { try { const x = new URL(u); return x.pathname + x.search; } catch { return u; } };
   function showClues(c, emptyNote) {
     const rows = [];
-    for (const st of c.licences || []) {
+    for (const st of askLicence ? c.licences || [] : []) {
       const l = OPTIONS.licenses.find((x) => x.value === st.license);
+      const says = stated ? `The file says “${st.said}” (${st.page})` : `The site says “${st.said}” on ${shortPage(st.page)}`;
       rows.push(l
-        ? h("li.ok", ic("check"), h("span", `The site says “${st.said}” on ${shortPage(st.page)}. `,
+        ? h("li.ok", ic("check"), h("span", `${says}. `,
             h("button.link.inline", { type: "button", "data-use": l.value, onclick: () => { lic.value = l.value; syncLic(); errs.license.hidden = true; lic.focus(); } }, `Use ${l.label}`)))
-        : h("li.warn", ic("warn"), h("span", `The site says “${st.said}” on ${shortPage(st.page)}: ${st.why_not}.`)));
+        : h("li.warn", ic("warn"), h("span", `${says}: ${st.why_not}.`)));
     }
-    if (c.all_rights_reserved) rows.push(h("li.warn", ic("warn"), "The site says “All rights reserved” and names no licence packs carry. Ask the owner before sharing a pack of it."));
-    if (c.credit) rows.push(h("li.ok", ic("check"), h("span", `It credits “${c.credit}” on ${shortPage(c.credit_page)}. `,
+    if (c.all_rights_reserved && !stated) rows.push(h("li.warn", ic("warn"), "The site says “All rights reserved” and names no licence packs carry. Ask the owner before sharing a pack of it."));
+    if (c.credit && askCredit) rows.push(h("li.ok", ic("check"), h("span", stated ? `It credits “${c.credit}” (${c.credit_page}). ` : `It credits “${c.credit}” on ${shortPage(c.credit_page)}. `,
       h("button.link.inline", { type: "button", id: "use-credit", onclick: () => { attr.value = c.credit; errs.attribution.hidden = true; attr.focus(); } }, "Use it as the credit line"))));
     if (!rows.length && emptyNote) rows.push(h("li", ic("info"), emptyNote));
     found.replaceChildren(rows.length ? h("ul.checks", rows) : "");
   }
-  if (clues) showClues(clues, `Nothing about a licence on the ${clues.pages_read.length === 1 ? "start page" : `${clues.pages_read.length} pages read`}. If the site states it on another page, read it below.`);
+  if (clues && stated) showClues(clues, askLicence ? "Nothing inside the file says which licence it is under. Look where you got it, and choose it above." : null);
+  else if (clues) showClues(clues, `Nothing about a licence on the ${clues.pages_read.length === 1 ? "start page" : `${clues.pages_read.length} pages read`}. If the site states it on another page, read it below.`);
   let readFrom = null;
   if (site) {
     const addr = h("input", { type: "url", id: "f-lic-page", placeholder: "https://example.org/about/licence", spellcheck: "false" });
@@ -260,14 +268,14 @@ function aboutForm(init, { needsLicence = true, clues = null, site = false } = {
   const errs = {};
   const err = (k) => (errs[k] = h("div.err", { role: "alert", hidden: true }));
   const el = h("div",
-    h("div.field", h("label", { for: "f-name" }, "Name"), name, h("div.hint", "What people see in the DeltOS library."), err("name")),
+    h("div.field", { hidden: fixed }, h("label", { for: "f-name" }, "Name"), name, h("div.hint", "What people see in the DeltOS library."), err("name")),
     h("div.field", h("label", { id: "f-cat-l" }, "What kind of content is it?"), cat, err("category")),
     h("div.row2",
-      h("div.field", h("label", { for: "f-lic" }, needsLicence ? "Licence" : "Licence, if the file doesn't say"), lic, licOther, licHelp, err("license")),
-      h("div.field", h("label", { for: "f-attr" }, needsLicence ? "Credit line" : "Credit line, if the file doesn't say"), attr, h("div.hint", "Who made it, shown with the pack. Required by most licences."), err("attribution"))),
+      h("div.field", { hidden: !askLicence }, h("label", { for: "f-lic" }, needsLicence ? "Licence" : "Licence, if the file doesn't say"), lic, licOther, licHelp, err("license")),
+      h("div.field", { hidden: !askCredit }, h("label", { for: "f-attr" }, needsLicence ? "Credit line" : "Credit line, if the file doesn't say"), attr, h("div.hint", "Who made it, shown with the pack. Required by most licences."), err("attribution"))),
     found,
     readFrom,
-    h("div.row2",
+    h("div.row2", { hidden: fixed },
       h("div.field", h("label", { for: "f-ver" }, "Edition"), version, h("div.hint", "Year, month and a number: the first edition this month is .1. A newer edition needs a higher one."), err("version")),
       h("div.field", h("label", { for: "f-lang" }, "Language"), langs, h("div.hint", "Language code, like en or es. Left empty, the site's own is used."))),
     h("div.field", h("label", "Which DeltOS boxes can use it"), reqs, custom, err("req")));
@@ -281,9 +289,9 @@ function aboutForm(init, { needsLicence = true, clues = null, site = false } = {
     if (!v(name)) bad("name", "Give the pack a name.");
     if (!category) bad("category", "Choose what kind of content it is. We never pick one for you.");
     const license = lic.value === "other" ? v(licOther) : lic.value;
-    if (needsLicence && !license) bad("license", "Choose the licence the site states, or type it.");
-    if (needsLicence && !v(attr)) bad("attribution", "Say who made it.");
-    if (!/^\d{4}\.(0[1-9]|1[0-2])\.[1-9]\d*$/.test(v(version))) bad("version", "Write it as year.month.number, like 2026.12.1.");
+    if (needsLicence && askLicence && !license) bad("license", stated ? "Choose the licence it is shared under, or type it." : "Choose the licence the site states, or type it.");
+    if (needsLicence && askCredit && !v(attr)) bad("attribution", "Say who made it.");
+    if (!fixed && !/^\d{4}\.(0[1-9]|1[0-2])\.[1-9]\d*$/.test(v(version))) bad("version", "Write it as year.month.number, like 2026.12.1.");
     const useCustom = reqs.querySelector("input:checked").value === "custom";
     const r = useCustom ? Math.round(Number(ram.value) * 1048576) : preset.min_ram_bytes;
     const s = useCustom ? Math.round(Number(sto.value) * 1048576) : preset.min_storage_bytes;
@@ -296,8 +304,8 @@ function aboutForm(init, { needsLicence = true, clues = null, site = false } = {
       name: v(name),
       pack: {
         category,
-        license: license || null,
-        attribution: v(attr) || null,
+        license: (askLicence && license) || null,
+        attribution: (askCredit && v(attr)) || null,
         version: v(version),
         languages: v(langs) || null,
         min_ram_bytes: r,
@@ -505,30 +513,75 @@ async function newWebsite(params) {
 
 // ---------------------------------------------------------------- new from a file
 
+/** "120 pages, 40 pictures and 3 videos". */
+function countWords(counts) {
+  const one = { pages: "page", articles: "article", chapters: "chapter", pictures: "picture", videos: "video", "sound files": "sound file", PDFs: "PDF", "other files": "other file" };
+  const parts = counts.map((c) => `${num(c.n)} ${c.n === 1 ? one[c.what] || c.what : c.what}`);
+  return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0] || "";
+}
+
+/** What a file says about itself (check_file), as a list. */
+function fileChecks(c, kind) {
+  const what = kind === "folder" ? "folder" : kind === "epub" ? "book" : "file";
+  const rows = [];
+  for (const p of c.problems) rows.push(h("li.bad", ic("warn"), p));
+  rows.push(h("li.ok", ic("check"), c.title ? `It's called “${c.title}”.` : `It doesn't give itself a name; the ${what}'s name is used.`));
+  if (c.counts.length) rows.push(h("li.ok", ic("check"), `It holds ${countWords(c.counts)} (${bytes(c.bytes)}).`));
+  if (c.licence) {
+    const l = OPTIONS.licenses.find((x) => x.value === c.licence_id);
+    rows.push(l
+      ? h("li.ok", ic("check"), `It states its licence: ${l.label}. The pack keeps it.`)
+      : h("li.warn", ic("warn"), `It states its licence as “${c.licence}”. The pack keeps these words, and a person checks them before a box takes the pack.`));
+  } else if (kind !== "zim") {
+    rows.push(h("li.warn", ic("warn"), `It doesn't state a licence. Choose the one it is shared under below.`));
+  }
+  // "N/A" and the like are named in the notes instead
+  if (c.credit && !/^(n\/?a|none|unknown|-)$/i.test(c.credit.trim())) rows.push(h("li.ok", ic("check"), `It credits “${c.credit}”.`));
+  if (c.edition) rows.push(h("li.ok", ic("check"), `Its edition is ${c.edition}, from the date inside it.`));
+  if (c.languages) rows.push(h("li.ok", ic("check"), `Its language is ${c.languages}.`));
+  if (c.videos || c.sound) rows.push(h("li", ic("info"), `It has ${c.videos && c.sound ? "videos and sound" : c.videos ? "videos" : "sound"}; they are kept as they are unless you make videos smaller in the pack's settings.`));
+  for (const n of c.notes) rows.push(h("li.warn", ic("warn"), n));
+  return h("ul.checks", { id: "file-checks" }, rows);
+}
+
 async function newFile(kind) {
   await refreshSide();
   const k = KIND[kind];
   const chosen = h("div");
   let source = null;
-  const choose = h("button.primary.big", { type: "button" }, ic(k.icon), kind === "folder" ? "Choose a folder…" : `Choose a ${k.label}…`);
+  const choose = h("button.primary.big", { type: "button" }, ic(k.icon), kind === "folder" ? "Choose a folder…" : `Choose ${/^[AEIOU]/.test(k.label) ? "an" : "a"} ${k.label}…`);
   render(
     h("div.head", h("div.titles",
-      h("div.crumb", h("a", { href: "#/" }, "Home"), h("span", "/"), h("span", `New pack from a ${k.label.toLowerCase()}`)),
-      h("h1", `Convert a ${k.label.toLowerCase()}`))),
+      h("div.crumb", h("a", { href: "#/" }, "Home"), h("span", "/"), h("span", `New pack from ${/^[AEIOU]/.test(k.label) ? "an" : "a"} ${k.label.replace(/^[A-Z](?=[a-z])/, (x) => x.toLowerCase())}`)),
+      h("h1", `Convert ${/^[AEIOU]/.test(k.label) ? "an" : "a"} ${k.label.replace(/^[A-Z](?=[a-z])/, (x) => x.toLowerCase())}`))),
     h("section.card", h("p.muted", kind === "zim"
-      ? "A ZIM file already says its name, licence and edition, so you only choose what kind of content it is and which boxes can use it."
-      : "Pick the file. Then say what the pack is, and we'll build it."), choose, chosen));
+      ? "A ZIM file says its own name and edition. We read what it says first, then ask only for what it leaves out."
+      : "Pick the file. We read what it says about itself, then ask only for what it leaves out."), choose, chosen));
   choose.addEventListener("click", async () => {
     source = await attempt(() => pick(kind));
     if (!source) return;
-    const name = source.split(/[\\/]/).pop().replace(/\.(zim|epub|pdf)$/i, "").replace(/[_-]+/g, " ");
-    const form = aboutForm({ name }, { needsLicence: false });
-    const startBtn = h("button.primary.big", { type: "button" }, ic("play"), "Build the pack");
-    chosen.replaceChildren(h("p.mono", { style: "margin-top:12px" }, source), h("hr", { style: "border:0;border-top:1px solid var(--line);margin:16px 0" }), form.el, h("div.bar", { style: "margin-top:16px" }, startBtn));
+    chosen.replaceChildren(h("p.mono", { style: "margin-top:12px" }, source), h("p.muted", "Reading what it says about itself…"), h("div.progress.indet", h("div")));
+    let c;
+    try {
+      c = await call("check_file", { source });
+    } catch (e) {
+      chosen.replaceChildren(h("p.mono", { style: "margin-top:12px" }, source), h("ul.checks", h("li.bad", ic("warn"), String(e.message || e))));
+      return;
+    }
+    const fileName = source.split(/[\\/]/).pop().replace(/\.(zim|epub|pdf)$/i, "").replace(/[_-]+/g, " ");
+    const form = aboutForm({ name: c.title || fileName, pack: { languages: c.languages } }, { stated: c, clues: c.clues });
+    const startBtn = h("button.primary.big", { type: "button", disabled: c.problems.length > 0 }, ic("play"), "Build the pack");
+    chosen.replaceChildren(
+      h("p.mono", { style: "margin-top:12px" }, source),
+      h("h2", { style: "margin-top:16px" }, `What the ${kind === "folder" ? "folder" : kind === "epub" ? "book" : "file"} says`),
+      fileChecks(c, kind),
+      h("hr", { style: "border:0;border-top:1px solid var(--line);margin:16px 0" }), form.el, h("div.bar", { style: "margin-top:16px" }, startBtn));
     startBtn.addEventListener("click", async () => {
       const f = form.read();
       if (!f) return;
-      if (kind === "zim") { delete f.pack.version; delete f.pack.license; delete f.pack.attribution; delete f.pack.languages; }
+      // a ZIM's name, edition and language are its own (zim2wax derives them)
+      if (kind === "zim") { delete f.pack.version; delete f.pack.languages; }
+      for (const key of ["license", "attribution"]) if (f.pack[key] == null) delete f.pack[key];
       startBtn.disabled = true;
       try {
         const p = await attempt(() => call("create_project", { name: f.name, source, recipe: { pack: f.pack } }));
@@ -1081,7 +1134,10 @@ function settingsTab(body, data) {
   save.addEventListener("click", async () => {
     const f = form.read();
     if (!f) return;
-    if (P.kind === "zim") { delete f.pack.version; delete f.pack.license; delete f.pack.attribution; }
+    // a ZIM's edition and language are its own; a licence or credit given
+    // for one that states none is kept unless changed
+    if (P.kind === "zim") { delete f.pack.version; delete f.pack.languages; }
+    for (const key of ["license", "attribution"]) if (f.pack[key] == null) delete f.pack[key];
     const recipe = { ...R, pack: { ...R.pack, ...f.pack } };
     if (cf) recipe.crawl = cf.read();
     recipe.build = { ...R.build, ...vf.read() };

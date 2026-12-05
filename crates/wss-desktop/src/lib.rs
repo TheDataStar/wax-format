@@ -169,6 +169,7 @@ impl Studio {
                 serde_json::to_value(wss_core::importers::web::read_licence_page(&arg::<String>(a, "url")?, &Recipe::default())?)?
             }
             "detect" => json!(wss_core::detect(&arg::<String>(a, "source")?)?),
+            "check_file" => serde_json::to_value(wss_core::check::check_file(&arg::<String>(a, "source")?)?)?,
             "check_site" => {
                 let mut r = Recipe::default();
                 if let Some(c) = opt(a, "crawl")? {
@@ -185,7 +186,9 @@ impl Studio {
                 if name.is_empty() {
                     bail!("the pack needs a name");
                 }
-                recipe.pack.name = Some(name.to_string());
+                // A ZIM's pack takes its name from the ZIM (zim2wax refuses
+                // one in the recipe), so the name stays the project's own.
+                recipe.pack.name = (kind != SourceKind::Zim).then(|| name.to_string());
                 recipe.validate()?;
                 serde_json::to_value(self.projects.create(name, kind, source.trim(), &recipe)?)?
             }
@@ -199,7 +202,8 @@ impl Studio {
                 if name.is_empty() {
                     bail!("the pack needs a name");
                 }
-                recipe.pack.name = Some(name.clone());
+                let kind = self.projects.get(&id)?.kind;
+                recipe.pack.name = (kind != SourceKind::Zim).then(|| name.clone());
                 recipe.validate()?;
                 self.projects.save_recipe(&id, &recipe)?;
                 self.projects.update(&id, |p| p.name = name)?;

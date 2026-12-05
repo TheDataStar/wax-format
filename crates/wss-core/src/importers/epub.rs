@@ -178,6 +178,71 @@ pub fn import(file: &Path, recipe: &Recipe) -> Result<Staged> {
     Ok(staged)
 }
 
+/// What a book states about itself, read without converting it.
+#[derive(Debug, Clone, Default)]
+pub struct BookFacts {
+    pub title: Option<String>,
+    /// `dc:creator`s joined, else `dc:publisher`: what the pack credits.
+    pub credit: Option<String>,
+    /// What the pack's licence will be: the book-level `dcterms:license`,
+    /// else `dc:rights`, word for word.
+    pub licence: Option<String>,
+    pub languages: Option<String>,
+    pub chapters: usize,
+    pub pictures: usize,
+    /// What the pages that usually carry it (copyright, rights, colophon,
+    /// licence, and the first and last few chapters) say about a licence.
+    pub clues: super::licence::Clues,
+    /// Why the book cannot be converted (DRM), in plain words.
+    pub refused: Option<String>,
+}
+
+/// Read what a book states: the same metadata [`import`] uses, plus what
+/// its copyright pages say, without staging anything.
+pub fn read_facts(file: &Path) -> Result<BookFacts> {
+    let f = std::fs::File::open(file).with_context(|| format!("opening {}", file.display()))?;
+    let zip = zip::ZipArchive::new(f).with_context(|| format!("{} is not an EPUB (not a zip)", file.display()))?;
+    let mut zip = Container::new(zip)?;
+    let container = read_text(&mut zip, "META-INF/container.xml")
+        .map_err(|_| anyhow!("{} is not an EPUB: META-INF/container.xml is missing", file.display()))?;
+    let opf_path = rootfile(&container)?;
+    let refused = check_encryption(&mut zip).err().map(|e| e.to_string());
+    let opf = read_text(&mut zip, &opf_path).with_context(|| format!("reading the package document {opf_path}"))?;
+    let book = parse_opf(&opf, &opf_path, &mut zip)?;
+    let langs: Vec<String> = book.languages.iter().filter(|l| valid_language(l)).cloned().collect();
+    let mut facts = BookFacts {
+        title: book.title.clone(),
+        credit: if book.creators.is_empty() { book.publisher.clone() } else { Some(book.creators.join(", ")) },
+        licence: book.license.clone().or_else(|| book.rights.clone()),
+        languages: (!langs.is_empty()).then(|| langs.join(",")),
+        chapters: book.spine.len(),
+        pictures: book.media.values().filter(|m| m.starts_with("image/")).count(),
+        refused,
+        ..Default::default()
+    };
+    if facts.refused.is_none() {
+        // The rights line itself, then the pages a book states it on.
+        if let Some(r) = &book.rights {
+            facts.clues.add(super::licence::read_words(r, "the book's details (dc:rights)"));
+        }
+        const HINTS: [&str; 6] = ["copyright", "rights", "colophon", "licen", "imprint", "legal"];
+        let n = book.spine.len();
+        let mut read: Vec<&String> = Vec::new();
+        for (i, path) in book.spine.iter().enumerate() {
+            let lower = path.to_ascii_lowercase();
+            if i < 4 || i + 2 >= n || HINTS.iter().any(|h| lower.contains(h)) {
+                read.push(path);
+            }
+        }
+        for path in read.into_iter().take(12) {
+            if let Ok(html) = read_text(&mut zip, path) {
+                facts.clues.add(super::licence::read_in_file(&html, path));
+            }
+        }
+    }
+    Ok(facts)
+}
+
 fn read_text<R: Read + std::io::Seek>(zip: &mut Container<R>, name: &str) -> Result<String> {
     String::from_utf8(zip.read(name)?).map_err(|_| anyhow!("{name} is not UTF-8 text"))
 }
