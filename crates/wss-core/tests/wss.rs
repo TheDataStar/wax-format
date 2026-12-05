@@ -1134,3 +1134,66 @@ fn the_site_check_reads_what_a_site_says_about_its_licence() {
     assert!(closed.all_rights_reserved && closed.single().is_none());
     assert!(wss_core::importers::web::read_licence_page(&format!("{base}/nothing.html"), &r).unwrap_err().to_string().contains("404"));
 }
+
+#[test]
+fn a_stopped_capture_goes_on_where_it_stopped_and_writes_the_same_pack() {
+    use std::sync::Arc;
+    use wss_core::progress::Event;
+    let hits: Arc<std::sync::Mutex<std::collections::BTreeMap<String, usize>>> = Default::default();
+    let h = Arc::clone(&hits);
+    let base = serve_fn(move |target| {
+        *h.lock().unwrap().entry(target.to_string()).or_default() += 1;
+        if target == "/robots.txt" {
+            return Some(("text/plain".into(), b"User-agent: *\nAllow: /\n".to_vec()));
+        }
+        let n: usize = target.strip_prefix("/site/p")?.strip_suffix(".html")?.parse().ok()?;
+        if n >= 12 {
+            return None;
+        }
+        let links: String = (0..12).map(|i| format!(r#"<a href="p{i}.html">page {i}</a> "#)).collect();
+        Some(("text/html".into(), format!("<html><head><title>Page {n}</title></head><body><h1>Page {n}</h1><p>Text of page {n}.</p>{links}</body></html>").into_bytes()))
+    });
+    let start = format!("{base}/site/p0.html");
+    let mut r = recipe();
+    r.crawl.delay_ms = 0;
+    let d = tempfile::tempdir().unwrap();
+    let plain = d.path().join("plain.wax");
+    convert(&start, &plain, &r).unwrap();
+    hits.lock().unwrap().clear();
+
+    // stopped after 5 addresses, its progress kept
+    let work = d.path().join("work");
+    let out = d.path().join("kept.wax");
+    let stop = Recorder { events: Default::default(), stop_after: Some(5) };
+    let e = wss_core::convert_kept(&start, &out, &r, &stop, Some(&work)).unwrap_err();
+    assert!(wss_core::progress::is_cancelled(&e));
+    assert!(!out.exists(), "no pack yet");
+    let saved = wss_core::importers::web::saved_capture(&work).expect("the capture is kept");
+    assert_eq!((saved.captured, saved.queued), (5, 7), "{saved:?}");
+
+    // the pace may change between runs
+    let mut slower = r.clone();
+    slower.crawl.delay_ms = 1;
+    let goes_on = Recorder { events: Default::default(), stop_after: None };
+    wss_core::convert_kept(&start, &out, &slower, &goes_on, Some(&work)).unwrap();
+    let resumed = goes_on.events.lock().unwrap().iter().find_map(|e| match e {
+        Event::Resumed { captured, queued } => Some((*captured, *queued)),
+        _ => None,
+    });
+    assert_eq!(resumed, Some((5, 7)), "it went on from the checkpoint");
+    assert_eq!(sha256_file(&plain), sha256_file(&out), "the same pack as a capture never stopped");
+    for (path, n) in hits.lock().unwrap().iter().filter(|(p, _)| p.starts_with("/site/")) {
+        assert_eq!(*n, 1, "{path} fetched once across both runs");
+    }
+    assert!(!work.exists(), "the kept capture is removed once the pack is written");
+
+    // other crawl settings start from the beginning
+    let stop = Recorder { events: Default::default(), stop_after: Some(3) };
+    wss_core::convert_kept(&start, &out, &r, &stop, Some(&work)).unwrap_err();
+    let mut other = r.clone();
+    other.crawl.exclude = vec!["p11".into()];
+    let fresh = Recorder { events: Default::default(), stop_after: None };
+    wss_core::convert_kept(&start, &out, &other, &fresh, Some(&work)).unwrap();
+    assert!(!fresh.events.lock().unwrap().iter().any(|e| matches!(e, Event::Resumed { .. })));
+    assert!(!WaxReader::open(&out).unwrap().contains("site/p11.html").unwrap());
+}

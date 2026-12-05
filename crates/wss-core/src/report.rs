@@ -11,7 +11,7 @@
 //! `<pack>.wss-report.json` and never read by a box or intake (contract §11,
 //! 2026-11-20).
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 pub const MAX_KEPT_NOTES: usize = 10_000;
 
 /// What happened to one source item.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NoteKind {
     /// Not carried: its media type is not one a pack carries yet (§11
@@ -74,7 +74,7 @@ impl NoteKind {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Note {
     pub kind: NoteKind,
     /// The source item: a file path relative to the source, or a URL.
@@ -83,7 +83,7 @@ pub struct Note {
 }
 
 /// Notes plus exact counts per kind.
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Notes {
     pub counts: BTreeMap<NoteKind, u64>,
     pub notes: Vec<Note>,

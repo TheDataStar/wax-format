@@ -78,12 +78,41 @@ pub enum Body {
 pub const FILE_AT: u64 = 8 * 1024 * 1024;
 
 pub struct Staging {
-    _tmp: tempfile::NamedTempFile,
-    /// Where spooled files live; removed with the staging area.
-    dir: tempfile::TempDir,
+    _tmp: Option<tempfile::NamedTempFile>,
+    /// Where spooled files live: removed with the staging area, or kept in
+    /// a work folder so a stopped capture can go on ([`Staging::open_kept`]).
+    dir: Dir,
     spooled: std::cell::Cell<u64>,
+    /// Order in which rows were added, so a kept staging area can be cut
+    /// back to a checkpoint ([`Staging::trim_after`]).
+    seq: std::cell::Cell<i64>,
     conn: rusqlite::Connection,
 }
+
+enum Dir {
+    Temp(tempfile::TempDir),
+    Kept(std::path::PathBuf),
+}
+
+impl Dir {
+    fn path(&self) -> &std::path::Path {
+        match self {
+            Dir::Temp(t) => t.path(),
+            Dir::Kept(p) => p,
+        }
+    }
+}
+
+const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS items (
+                 path TEXT PRIMARY KEY NOT NULL,
+                 mime TEXT, title TEXT,
+                 redirect_to TEXT,
+                 codec INTEGER NOT NULL DEFAULT 2,
+                 search INTEGER NOT NULL DEFAULT 0,
+                 bytes BLOB,
+                 file TEXT,
+                 seq INTEGER NOT NULL DEFAULT 0
+             ) WITHOUT ROWID;";
 
 /// Rows read back per query while iterating.
 const PAGE: i64 = 64;
@@ -93,19 +122,66 @@ impl Staging {
         let tmp = tempfile::Builder::new().prefix("wss-stage").suffix(".sqlite").tempfile()?;
         let dir = tempfile::Builder::new().prefix("wss-stage-files").tempdir()?;
         let conn = rusqlite::Connection::open(tmp.path())?;
-        conn.execute_batch(
-            "PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;
-             CREATE TABLE items (
-                 path TEXT PRIMARY KEY NOT NULL,
-                 mime TEXT, title TEXT,
-                 redirect_to TEXT,
-                 codec INTEGER NOT NULL DEFAULT 2,
-                 search INTEGER NOT NULL DEFAULT 0,
-                 bytes BLOB,
-                 file TEXT
-             ) WITHOUT ROWID;",
-        )?;
-        Ok(Staging { _tmp: tmp, dir, spooled: std::cell::Cell::new(0), conn })
+        conn.execute_batch(&format!("PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF; {SCHEMA}"))?;
+        Ok(Staging { _tmp: Some(tmp), dir: Dir::Temp(dir), spooled: std::cell::Cell::new(0), seq: std::cell::Cell::new(0), conn })
+    }
+
+    /// A staging area kept in `work` (`staging.sqlite` and `files/`), made
+    /// or reopened: what a stopped capture had saved is still there. Rows
+    /// added after the last checkpoint are cut with [`trim_after`].
+    pub fn open_kept(work: &std::path::Path) -> Result<Self> {
+        let files = work.join("files");
+        std::fs::create_dir_all(&files).with_context(|| format!("making {}", files.display()))?;
+        let conn = rusqlite::Connection::open(work.join("staging.sqlite"))?;
+        conn.execute_batch(&format!("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; {SCHEMA}"))?;
+        let seq: i64 = conn.query_row("SELECT COALESCE(MAX(seq), 0) FROM items", [], |r| r.get(0))?;
+        let spooled = std::fs::read_dir(&files)?
+            .filter_map(|e| e.ok()?.file_name().to_str()?.strip_suffix(".bin")?.parse::<u64>().ok())
+            .max()
+            .unwrap_or(0);
+        Ok(Staging { _tmp: None, dir: Dir::Kept(files), spooled: std::cell::Cell::new(spooled), seq: std::cell::Cell::new(seq), conn })
+    }
+
+    /// Where the rows stand now, for a checkpoint.
+    pub fn mark(&self) -> i64 {
+        self.seq.get()
+    }
+
+    /// Cut back to `mark`: rows added since go, and so do spooled files no
+    /// row refers to.
+    pub fn trim_after(&self, mark: i64) -> Result<()> {
+        self.conn.execute("DELETE FROM items WHERE seq > ?1", [mark])?;
+        self.seq.set(mark);
+        let mut used = std::collections::HashSet::new();
+        let mut st = self.conn.prepare("SELECT file FROM items WHERE file IS NOT NULL")?;
+        let mut rows = st.query([])?;
+        while let Some(r) = rows.next()? {
+            used.insert(std::path::PathBuf::from(r.get::<_, String>(0)?));
+        }
+        for e in std::fs::read_dir(self.dir())?.flatten() {
+            if !used.contains(&e.path()) {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+        Ok(())
+    }
+
+    /// A throwaway copy to finish the build on, leaving this one as it is:
+    /// its rows are copied, its files are read where they are, and anything
+    /// new is spooled to a temporary folder.
+    pub fn fork_temp(&self) -> Result<Self> {
+        let tmp = tempfile::Builder::new().prefix("wss-stage").suffix(".sqlite").tempfile()?;
+        self.conn.execute("VACUUM INTO ?1", [tmp.path().to_string_lossy()])?;
+        let dir = tempfile::Builder::new().prefix("wss-stage-files").tempdir()?;
+        let conn = rusqlite::Connection::open(tmp.path())?;
+        conn.execute_batch("PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;")?;
+        Ok(Staging { _tmp: Some(tmp), dir: Dir::Temp(dir), spooled: std::cell::Cell::new(0), seq: std::cell::Cell::new(self.seq.get()), conn })
+    }
+
+    fn next_seq(&self) -> i64 {
+        let n = self.seq.get() + 1;
+        self.seq.set(n);
+        n
     }
 
     /// A new, empty file in the staging folder for an importer to write a
@@ -160,8 +236,8 @@ impl Staging {
         codec: Codec,
     ) -> Result<bool> {
         let n = self.conn.execute(
-            "INSERT OR IGNORE INTO items (path, mime, title, codec, search, file) VALUES (?1, ?2, ?3, ?4, 0, ?5)",
-            params![path, mime, title, codec.as_i64(), file.to_string_lossy()],
+            "INSERT OR IGNORE INTO items (path, mime, title, codec, search, file, seq) VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6)",
+            params![path, mime, title, codec.as_i64(), file.to_string_lossy(), self.next_seq()],
         )?;
         Ok(n == 1)
     }
@@ -179,16 +255,16 @@ impl Staging {
         search: Search,
     ) -> Result<bool> {
         let n = self.conn.execute(
-            "INSERT OR IGNORE INTO items (path, mime, title, codec, search, bytes) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![path, mime, title, codec.as_i64(), matches!(search, Search::Html) as i64, bytes],
+            "INSERT OR IGNORE INTO items (path, mime, title, codec, search, bytes, seq) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![path, mime, title, codec.as_i64(), matches!(search, Search::Html) as i64, bytes, self.next_seq()],
         )?;
         Ok(n == 1)
     }
 
     pub fn add_redirect(&self, path: &str, to: &str, title: Option<&str>) -> Result<bool> {
         let n = self.conn.execute(
-            "INSERT OR IGNORE INTO items (path, title, redirect_to) VALUES (?1, ?2, ?3)",
-            params![path, title, to],
+            "INSERT OR IGNORE INTO items (path, title, redirect_to, seq) VALUES (?1, ?2, ?3, ?4)",
+            params![path, title, to, self.next_seq()],
         )?;
         Ok(n == 1)
     }
@@ -346,5 +422,34 @@ mod tests {
         })
         .unwrap();
         assert_eq!(n, PAGE * 2 + 5);
+    }
+
+    #[test]
+    fn a_kept_staging_area_is_cut_back_to_its_checkpoint() {
+        let d = tempfile::tempdir().unwrap();
+        let s = Staging::open_kept(d.path()).unwrap();
+        s.add("a.html", Some("text/html"), None, b"a", Codec::Text, Search::Html).unwrap();
+        let (mut f, kept_file) = s.spool().unwrap();
+        std::io::Write::write_all(&mut f, b"big").unwrap();
+        s.add_file("v.webm", Some("video/webm"), None, &kept_file, Codec::None).unwrap();
+        let mark = s.mark();
+        // then cut off mid-page: rows and a spooled file past the checkpoint
+        s.add("b.html", Some("text/html"), None, b"b", Codec::Text, Search::Html).unwrap();
+        let (_, late) = s.spool().unwrap();
+        drop(s);
+        let s = Staging::open_kept(d.path()).unwrap();
+        assert!(s.contains("b.html").unwrap(), "still there until trimmed");
+        s.trim_after(mark).unwrap();
+        assert!(!s.contains("b.html").unwrap() && s.contains("a.html").unwrap());
+        assert!(kept_file.exists() && !late.exists());
+        s.add("c.html", Some("text/html"), None, b"c", Codec::Text, Search::Html).unwrap();
+        assert_eq!(s.mark(), mark + 1);
+        let copy = s.fork_temp().unwrap();
+        copy.replace_bytes("a.html", b"changed").unwrap();
+        let a = |st: &Staging| match st.get("a.html").unwrap().unwrap().body {
+            Body::Data { bytes, .. } => bytes,
+            _ => unreachable!(),
+        };
+        assert_eq!((a(&s), a(&copy)), (b"a".to_vec(), b"changed".to_vec()), "the copy leaves the kept one as it was");
     }
 }

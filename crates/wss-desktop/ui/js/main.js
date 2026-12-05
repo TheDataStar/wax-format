@@ -649,7 +649,9 @@ function liveTab(body, id, data) {
     const elapsed = Date.now() / 1000 - j.started_at;
     if (P.kind === "website") {
       stats.replaceChildren(
-        h("div.stat", h("div.v.good", num(c.pages)), h("div.k", "Pages saved")),
+        j.resumed != null
+          ? h("div.stat", { id: "resumed" }, h("div.v.good", num(c.captured)), h("div.k", `Files saved, ${num(j.resumed)} of them before it stopped`))
+          : h("div.stat", h("div.v.good", num(c.pages)), h("div.k", "Pages saved")),
         h("div.stat", h("div.v", num(c.queued)), h("div.k", "Waiting in line")),
         h("div.stat", h("div.v", { class: c.skipped ? "warn" : "" }, num(c.skipped)), h("div.k", "Skipped")),
         h("div.stat", h("div.v", bytes(c.bytes)), h("div.k", "Downloaded")));
@@ -689,10 +691,17 @@ function liveTab(body, id, data) {
 function overviewTab(body, data) {
   const P = data.project;
   const b = P.last_build;
+  const kept = data.saved_capture;
   if (P.status === "failed" || P.status === "stopped") {
+    const goOn = kept && h("div.bar", { id: "kept-capture" },
+      h("button.primary", { type: "button", id: "go-on", onclick: async () => { await attempt(() => call("build", { id: P.id })); go(`#/p/${P.id}`); } }, ic("play"), "Go on with the capture"),
+      h("button.quiet", { type: "button", id: "start-over", onclick: async () => { await attempt(() => call("build", { id: P.id, start_over: true })); go(`#/p/${P.id}`); } }, "Start over"));
     body.append(h("section.card", h("div.done-hero.fail", h("span.badge", ic(P.status === "failed" ? "warn" : "stop")),
       h("div", h("h2", P.status === "failed" ? "The build didn't finish" : "You stopped the build"),
-        h("p.muted", P.last_error || ""), b ? h("p.muted", "The pack from the last finished build is kept, unchanged.") : null))));
+        kept && P.status === "stopped" ? null : h("p.muted", P.last_error || ""),
+        kept ? h("p.muted", `${num(kept.captured)} ${kept.captured === 1 ? "file was" : "files were"} saved before it stopped, with ${num(kept.queued)} ${kept.queued === 1 ? "address" : "addresses"} still to visit. Going on picks up from there without fetching them again.`) : null,
+        b ? h("p.muted", "The pack from the last finished build is kept, unchanged.") : null)),
+      goOn));
   }
   if (!b) {
     if (P.status === "new") body.append(h("div.empty", "This pack hasn't been built yet. Press Build to start."));

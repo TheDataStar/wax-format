@@ -117,6 +117,15 @@ pub fn convert(source: &str, output: &Path, recipe: &Recipe) -> Result<ConvertOu
 /// conversion ends with [`progress::Cancelled`] and leaves nothing at
 /// `output`. The bytes written are the same observed or not.
 pub fn convert_observed(source: &str, output: &Path, recipe: &Recipe, obs: &dyn Observer) -> Result<ConvertOutcome> {
+    convert_kept(source, output, recipe, obs, None)
+}
+
+/// [`convert_observed`], keeping a website capture's progress in `work`
+/// (`importers::web::import_kept`): stopped or cut off, it goes on from
+/// there the next time. Once the pack is written the capture's own files in
+/// `work` are removed (and `work` itself, when that leaves it empty).
+/// Other sources ignore `work`.
+pub fn convert_kept(source: &str, output: &Path, recipe: &Recipe, obs: &dyn Observer, work: Option<&Path>) -> Result<ConvertOutcome> {
     let kind = detect(source)?;
     recipe.validate()?;
     if kind == SourceKind::Zim {
@@ -170,7 +179,10 @@ pub fn convert_observed(source: &str, output: &Path, recipe: &Recipe, obs: &dyn 
         SourceKind::Folder => importers::html::import(Path::new(source), recipe)?,
         SourceKind::Epub => importers::epub::import(Path::new(source), recipe)?,
         SourceKind::Pdf => importers::pdf::import(Path::new(source), recipe)?,
-        SourceKind::Website => importers::web::import_observed(source, recipe, obs)?,
+        SourceKind::Website => match work {
+            Some(w) => importers::web::import_kept(source, recipe, obs, w)?,
+            None => importers::web::import_observed(source, recipe, obs)?,
+        },
         SourceKind::Zim => unreachable!(),
     };
     progress::check(obs)?;
@@ -212,6 +224,9 @@ pub fn convert_observed(source: &str, output: &Path, recipe: &Recipe, obs: &dyn 
         url_map: &staged.url_map,
     }
     .write(output)?;
+    if let (SourceKind::Website, Some(work)) = (kind, work) {
+        importers::web::forget_capture(work);
+    }
     Ok(ConvertOutcome {
         kind,
         archive: w.archive.clone(),
@@ -290,6 +305,19 @@ pub fn refresh_as(
     obs: &dyn Observer,
     next_version: Option<&str>,
 ) -> Result<RefreshOutcome> {
+    refresh_kept(pack, source, recipe, obs, next_version, None)
+}
+
+/// [`refresh_as`], keeping a website capture's progress in `work` as
+/// [`convert_kept`] does.
+pub fn refresh_kept(
+    pack: &Path,
+    source: &str,
+    recipe: &Recipe,
+    obs: &dyn Observer,
+    next_version: Option<&str>,
+    work: Option<&Path>,
+) -> Result<RefreshOutcome> {
     let r = wax_core::WaxReader::open(pack).with_context(|| format!("opening {}", pack.display()))?;
     let uuid = wax_builder::uuid_text(&r.header().archive_uuid);
     drop(r);
@@ -306,7 +334,7 @@ pub fn refresh_as(
         .prefix(".wss-candidate")
         .tempdir_in(pack.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new(".")))?;
     let cand = dir.path().join("candidate.wax");
-    let candidate = convert_observed(source, &cand, &cand_recipe, obs)?;
+    let candidate = convert_kept(source, &cand, &cand_recipe, obs, work)?;
     progress::check(obs)?;
     let update =
         manage::update_as(pack, &cand, recipe.build.zstd_level, recipe.created_at(), recipe.sign_key().as_deref(), next_version)?;
