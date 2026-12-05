@@ -125,35 +125,7 @@ pub struct QuietPage {
     pub asks_for_scripts: bool,
 }
 
-/// Fewer words than this and a page is listed as showing almost nothing.
-pub const FEW_WORDS: u64 = 8;
-
-/// What a page says when it cannot work without scripts.
-const NEEDS_SCRIPTS: [&str; 6] = [
-    "enable javascript",
-    "javascript is required",
-    "requires javascript",
-    "turn on javascript",
-    "javascript to run this app",
-    "javascript must be enabled",
-];
-
-/// How many words a page shows, and whether it says it needs scripts.
-pub fn page_words(html: &str) -> (u64, bool) {
-    let text = wax_core::text::html_to_text(html);
-    // what the page says, plus what it says only to a browser without scripts
-    let mut said = text.to_lowercase();
-    let raw = html.to_lowercase();
-    let mut rest = raw.as_str();
-    while let Some(a) = rest.find("<noscript") {
-        rest = &rest[a..];
-        let end = rest.find("</noscript").unwrap_or(rest.len());
-        said.push(' ');
-        said.push_str(&rest[..end]);
-        rest = &rest[end..];
-    }
-    (text.split_whitespace().count() as u64, NEEDS_SCRIPTS.iter().any(|p| said.contains(p)))
-}
+pub use wss_core::refs::{page_words, FEW_WORDS};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Group<T> {

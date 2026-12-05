@@ -161,6 +161,10 @@ impl Studio {
             "overview" => self.overview()?,
             // whether videos can be made smaller here (ffmpeg found)
             "video_tools" => serde_json::json!({ "ffmpeg": wss_core::media::find_ffmpeg().is_some() }),
+            "page_tools" => {
+                let b = wss_core::importers::render::find_browser();
+                serde_json::json!({ "browser": b.map(|b| wss_core::importers::render::browser_name(&b)) })
+            }
             "detect" => json!(wss_core::detect(&arg::<String>(a, "source")?)?),
             "check_site" => {
                 let mut r = Recipe::default();

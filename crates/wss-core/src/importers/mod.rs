@@ -9,6 +9,7 @@
 pub mod epub;
 pub mod html;
 pub mod pdf;
+pub mod render;
 pub mod web;
 pub mod zim;
 
@@ -131,7 +132,9 @@ impl Staged {
 
     /// [`note`](Self::note) standing for `n` occurrences in the build report.
     pub fn note_n(&mut self, kind: NoteKind, item: impl Into<String>, detail: impl Into<String>, n: u64) {
-        self.warnings.add(contract_code(kind), n);
+        if let Some(code) = contract_code(kind) {
+            self.warnings.add(code, n);
+        }
         self.notes.add(kind, item, detail);
     }
 
@@ -220,8 +223,8 @@ impl Staged {
 /// The Contract §11 warning code for each note kind. Every kind has one:
 /// the first three were already on the closed list; the other four were
 /// added to it with this importer set (contract §11, 2026-11-20).
-pub fn contract_code(kind: NoteKind) -> &'static str {
-    match kind {
+pub fn contract_code(kind: NoteKind) -> Option<&'static str> {
+    Some(match kind {
         NoteKind::UnsupportedType => zim2wax::convert::warn::UNSUPPORTED_MIMETYPE,
         NoteKind::InvalidPath => zim2wax::convert::warn::INVALID_PATH,
         NoteKind::ReservedPrefix => zim2wax::convert::warn::RESERVED_PREFIX_COLLISION,
@@ -230,7 +233,10 @@ pub fn contract_code(kind: NoteKind) -> &'static str {
         NoteKind::NoSearchableText => code::NO_SEARCHABLE_TEXT,
         NoteKind::NotExpanded | NoteKind::ObfuscatedFont => code::KEPT_UNOPENED,
         NoteKind::TranscodeFailed => zim2wax::convert::warn::TRANSCODE_FAILED,
-    }
+        // carried, and whole; only how it looks is in question, which is
+        // for the person reviewing the pack, not for intake
+        NoteKind::NotRendered => return None,
+    })
 }
 
 /// The codes this importer set added to the Contract §11 list.

@@ -268,6 +268,7 @@ try {
 
   // pictures from another site, and a page only scripts would fill
   site["/guide/app.html"] = ["text/html", `<!doctype html><html><head><title>Bird app</title><script src="app.js"></script></head><body><div id="root"></div><noscript>You need to enable JavaScript to run this app.</noscript></body></html>`];
+  site["/guide/app.js"] = ["text/javascript", `addEventListener("DOMContentLoaded", () => { document.getElementById("root").innerHTML = "<h1>Bird app</h1><p>Tap a bird to hear its song. The app lists twelve garden birds.</p>"; });`];
   site["/guide/birds.html"][1] += `<p><a href="app.html">app</a></p>`;
   const edsBefore = (await p.$$("#editions .items li")).length;
   await p.click("text=Capture again");
@@ -275,6 +276,7 @@ try {
   await p.click('role=tab[name="Things to check"]');
   await p.waitForSelector("details.group");
   ok(await p.isVisible('details.group:has-text("Pages that show almost nothing")'), "a page only scripts would fill is called out");
+  ok((await p.textContent('details.group:has-text("Pages that show almost nothing")')).includes("turn on “Save pages as they look”"), "and the way to fix it is named");
   await p.click('details.group:has-text("Other sites linked to") summary');
   await p.click(`li:has-text("${PICS}") .add-host`);
   await p.waitForSelector("text=Added. Capture again to save them.");
@@ -286,6 +288,45 @@ try {
   await p.click('.filters button:has-text("Pictures")').catch(() => p.click('button:has-text("Pictures")'));
   await p.waitForSelector(".filelist li:has-text(\"_sites/\")");
   ok(true, "the picture is kept in the pack, apart from the site's own files");
+
+  // a page built by scripts: the site check offers saving it as it looks
+  await p.click("#nav-home");
+  await p.fill("#home-url", `${SITE}app.html`);
+  await p.press("#home-url", "Enter");
+  await p.waitForSelector("text=This page builds its content with scripts");
+  ok(await p.isVisible("text=Saved as the site sends it, it shows 0 words"), "the site check sees a page scripts would fill");
+  ok(/Opened in .+, it shows 1\d words/.test(await p.textContent(".checks")), "and what it shows once its scripts run");
+  await shot("15-site-check-scripts", true);
+  await p.click("#use-render");
+  await p.waitForSelector("text=Each page is saved as it looks, opened in");
+  ok(true, "one click saves pages as they look");
+  await shot("15b-site-check-as-it-looks", true);
+
+  // the same setting on the existing pack, then capture again
+  await p.click("#nav-home");
+  await p.click(".packcard");
+  await p.click('role=tab[name="Settings"]');
+  await p.waitForSelector("#c-render");
+  await p.waitForFunction(() => document.querySelector('label[for="c-render"] .hint').textContent.startsWith("Opens each page in"));
+  ok(!(await p.isChecked("#c-render")), "saving pages as they look is off by default");
+  await p.check("#c-render");
+  await shot("16-as-it-looks-setting", true);
+  await p.click("text=Save changes");
+  await p.waitForSelector("text=Saved. Build again");
+  await p.click('role=tab[name="Overview"]');
+  await p.waitForSelector("#editions");
+  const edsThen = (await p.$$("#editions .items li")).length;
+  await p.click("text=Capture again");
+  await p.waitForFunction((n) => document.querySelectorAll("#editions .items li").length === n + 1, edsThen, { timeout: 120000 });
+  await p.click('role=tab[name="Pages"]');
+  await p.fill('input[aria-label="Find a page"]', "app.html");
+  await p.click('.filelist li:has-text("app.html")');
+  await frame.locator("text=Tap a bird to hear its song").waitFor();
+  ok(await frame.locator("script").count() === 0, "the page is saved as it looked, built and without its scripts");
+  await shot("17-as-it-looks-preview");
+  await p.click('role=tab[name="Things to check"]');
+  await p.waitForSelector("details.group");
+  ok(!(await p.isVisible('details.group:has-text("Pages that show almost nothing")')), "no page is left empty");
 
   // a second capture, stopped halfway
   await p.click("#nav-home");

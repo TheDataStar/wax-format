@@ -290,6 +290,16 @@ function crawlForm(c, probe) {
   };
   const [noScripts, noScriptsEl] = tick("c-noscripts", c.leave_out_scripts, "Leave out scripts",
     "Pages are saved without their scripts, showing what they show with scripts off. Good for sites whose pages already show their text; Things to check lists any page left almost empty.");
+  const lookHint = (b) => b
+    ? `Opens each page in ${b} on this computer, lets its scripts run, and saves what it then shows, without the scripts. For sites that build their pages in the browser. Each page takes a moment longer.`
+    : "Needs Google Chrome, Microsoft Edge or Chromium on this computer, and none was found.";
+  const [render, renderEl] = tick("c-render", c.render_pages, "Save pages as they look", lookHint(probe?.browser));
+  const setBrowser = (b) => {
+    renderEl.querySelector(".hint").textContent = lookHint(b);
+    render.disabled = !b && !render.checked;
+  };
+  if (probe) setBrowser(probe.browser);
+  else call("page_tools").then((t) => setBrowser(t.browser)).catch(() => {});
   const [sitemap, sitemapEl] = tick("c-sitemap", c.use_sitemap,
     probe && probe.sitemap_pages ? `Also start from the site's page list (${num(probe.sitemap_pages)} ${probe.sitemap_pages === 1 ? "page" : "pages"} here)` : "Also start from the site's page list",
     "Many sites list their pages in a sitemap. Pages there are saved even when no link leads to them, still inside this part of the site.");
@@ -300,7 +310,7 @@ function crawlForm(c, probe) {
       f("c-depth", "How many clicks deep", depth, "Counted from the start page. Leave empty for no limit."),
       f("c-delay", "Pause between requests (seconds)", delay, "Kinder to the site. Its robots.txt can only make this longer.")),
     f("c-excl", "Skip addresses containing", excl, "One per line, like /login or /search."),
-    h("div.field", noScriptsEl, sitemapEl),
+    h("div.field", renderEl, noScriptsEl, sitemapEl),
     f("c-hosts", "Also save pictures and styles from these sites", hosts, "One per line, like images.example.org. Only files pages need are saved from them, never their pages."));
   return {
     el,
@@ -314,6 +324,7 @@ function crawlForm(c, probe) {
         timeout_secs: c.timeout_secs,
         leave_out_scripts: noScripts.checked,
         use_sitemap: sitemap.checked,
+        render_pages: render.checked,
         file_hosts: hosts.value.split("\n").map((s) => s.trim()).filter(Boolean),
       };
     },
@@ -366,6 +377,23 @@ async function newWebsite(params) {
   checkBtn.addEventListener("click", check);
   url.addEventListener("keydown", (e) => e.key === "Enter" && check());
 
+  // Pages built by scripts: say so, and offer saving them as they look.
+  function scriptsLine(p) {
+    const words = (n) => `${num(n)} ${n === 1 ? "word" : "words"}`;
+    if (crawl.render_pages) {
+      if (!p.browser) return h("li.bad", ic("warn"), "Saving pages as they look needs Google Chrome, Microsoft Edge or Chromium on this computer, and none was found.");
+      return h("li.ok", ic("check"), `Each page is saved as it looks, opened in ${p.browser}${p.words_rendered != null ? ` (the start page shows ${words(p.words_rendered)})` : ""}.`);
+    }
+    if (!p.needs_scripts) return null;
+    const empty = `This page builds its content with scripts. Saved as the site sends it, it shows ${words(p.words)}.`;
+    if (!p.browser) return h("li.warn", ic("warn"), `${empty} Saving it as it looks needs Google Chrome, Microsoft Edge or Chromium on this computer.`);
+    if (p.words_rendered != null && p.words_rendered < 8) {
+      return h("li.warn", ic("warn"), `${empty} Even after its scripts run in ${p.browser} it shows ${words(p.words_rendered)}, so it may need a sign-in or a click.`);
+    }
+    const turnOn = h("button.link.inline", { type: "button", id: "use-render", onclick: () => { crawl = { ...crawl, render_pages: true }; showProbe(); } }, "Save pages as they look");
+    return h("li.warn", ic("warn"), h("span", `${empty} Opened in ${p.browser}, it shows ${p.words_rendered != null ? words(p.words_rendered) : "more"}. `, turnOn));
+  }
+
   function showProbe() {
     const p = probe;
     const okToGo = !p.problem;
@@ -387,7 +415,8 @@ async function newWebsite(params) {
       okToGo && p.links_elsewhere > 0 && h("li.warn", ic("ext"), `${num(p.links_elsewhere)} links go to other sites. Those stay as links and won't open offline.`),
       okToGo && p.sitemap_pages && h("li", { class: crawl.use_sitemap ? "ok" : "" }, ic(crawl.use_sitemap ? "check" : "info"),
         `The site lists ${num(p.sitemap_pages)} ${p.sitemap_pages === 1 ? "page" : "pages"} here in its sitemap. ${crawl.use_sitemap ? "We'll start from those too." : "Under “Change what's captured” you can start from that list too."}`),
-      crawl.leave_out_scripts && h("li", ic("info"), "Scripts will be left out."));
+      okToGo && scriptsLine(p),
+      crawl.leave_out_scripts && !crawl.render_pages && h("li", ic("info"), "Scripts will be left out."));
 
     const cf = crawlForm(crawl, p);
     const apply = h("button", { type: "button", onclick: () => { crawl = cf.read(); check(); } }, ic("reload"), "Check again with these settings");
@@ -921,7 +950,7 @@ async function checkTab(body, data) {
       (row) => h("li", h("div.what", ic("ext"), h("span.mono", row.target), row.resource ? h("span.tag.warn", "Files pages load come from here") : null,
         row.resource && P.kind === "website" && !fileHosts.has(hostOfOrigin(row.target).toLowerCase())
           ? h("button.link.add-host", { type: "button", onclick: (e) => addHost(row.target, e.currentTarget) }, "Save files from this site too") : null), pagesOf(row))),
-    group("Pages that show almost nothing", "These pages have almost no words, or say they need JavaScript. Their content is probably built by scripts in the browser, so the pack holds an empty page. Open one to see.", r.quiet,
+    group("Pages that show almost nothing", `These pages have almost no words, or say they need JavaScript. Their content is probably built by scripts in the browser, so the pack holds an empty page. Open one to see.${P.kind === "website" && !P.recipe?.crawl?.render_pages ? " To save them as they look, turn on “Save pages as they look” in Settings and capture again." : ""}`, r.quiet,
       (row) => h("li", h("div.what", ic("page"), h("button.link", { type: "button", onclick: () => openPage(row.path) }, row.path),
         h("span.tag", row.asks_for_scripts ? "Says it needs JavaScript" : `${num(row.words)} ${row.words === 1 ? "word" : "words"}`)))),
   ].filter(Boolean);

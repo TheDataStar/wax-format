@@ -146,6 +146,12 @@ pub struct CrawlSettings {
     /// styles, fonts) are fetched from too, e.g. `images.example.org`.
     /// Pages there are never followed.
     pub file_hosts: Vec<String>,
+    /// Save each page as it looks once its scripts have run, through a
+    /// headless Chrome, Edge or Chromium on this computer
+    /// (`importers::render`), for sites that build their pages in the
+    /// browser. Saved pages are kept without their scripts, so scripts are
+    /// not fetched either.
+    pub render_pages: bool,
 }
 
 impl Default for CrawlSettings {
@@ -160,6 +166,7 @@ impl Default for CrawlSettings {
             leave_out_scripts: false,
             use_sitemap: false,
             file_hosts: Vec::new(),
+            render_pages: false,
         }
     }
 }
