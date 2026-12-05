@@ -172,7 +172,7 @@ async function home() {
 // ---------------------------------------------------------------- the pack form
 
 /** "About this pack": name, kind, licence, credit, edition, who can run it. */
-function aboutForm(init, { needsLicence = true } = {}) {
+function aboutForm(init, { needsLicence = true, clues = null, site = false } = {}) {
   const pack = init.pack || {};
   const name = h("input", { type: "text", id: "f-name", value: init.name || "", autocomplete: "off" });
 
@@ -216,6 +216,47 @@ function aboutForm(init, { needsLicence = true } = {}) {
   reqs.addEventListener("change", syncReq);
   syncReq();
 
+  // What the site itself says about its licence and credit: shown with
+  // the site's own words and where, applied only when the person clicks.
+  const found = h("div.found", { id: "lic-found", "aria-live": "polite" });
+  const shortPage = (u) => { try { const x = new URL(u); return x.pathname + x.search; } catch { return u; } };
+  function showClues(c, emptyNote) {
+    const rows = [];
+    for (const st of c.licences || []) {
+      const l = OPTIONS.licenses.find((x) => x.value === st.license);
+      rows.push(l
+        ? h("li.ok", ic("check"), h("span", `The site says “${st.said}” on ${shortPage(st.page)}. `,
+            h("button.link.inline", { type: "button", "data-use": l.value, onclick: () => { lic.value = l.value; syncLic(); errs.license.hidden = true; lic.focus(); } }, `Use ${l.label}`)))
+        : h("li.warn", ic("warn"), h("span", `The site says “${st.said}” on ${shortPage(st.page)}: ${st.why_not}.`)));
+    }
+    if (c.all_rights_reserved) rows.push(h("li.warn", ic("warn"), "The site says “All rights reserved” and names no licence packs carry. Ask the owner before sharing a pack of it."));
+    if (c.credit) rows.push(h("li.ok", ic("check"), h("span", `It credits “${c.credit}” on ${shortPage(c.credit_page)}. `,
+      h("button.link.inline", { type: "button", id: "use-credit", onclick: () => { attr.value = c.credit; errs.attribution.hidden = true; attr.focus(); } }, "Use it as the credit line"))));
+    if (!rows.length && emptyNote) rows.push(h("li", ic("info"), emptyNote));
+    found.replaceChildren(rows.length ? h("ul.checks", rows) : "");
+  }
+  if (clues) showClues(clues, `Nothing about a licence on the ${clues.pages_read.length === 1 ? "start page" : `${clues.pages_read.length} pages read`}. If the site states it on another page, read it below.`);
+  let readFrom = null;
+  if (site) {
+    const addr = h("input", { type: "url", id: "f-lic-page", placeholder: "https://example.org/about/licence", spellcheck: "false" });
+    const readBtn = h("button", { type: "button", id: "f-lic-read" }, "Read it");
+    const doRead = async () => {
+      if (!addr.value.trim()) return addr.focus();
+      readBtn.disabled = true;
+      try {
+        showClues(await call("read_licence", { url: addr.value.trim() }), "That page says nothing we can read about a licence or who made it.");
+      } catch (e) {
+        found.replaceChildren(h("ul.checks", h("li.bad", ic("warn"), String(e.message || e))));
+      } finally {
+        readBtn.disabled = false;
+      }
+    };
+    readBtn.addEventListener("click", doRead);
+    addr.addEventListener("keydown", (e) => e.key === "Enter" && (e.preventDefault(), doRead()));
+    readFrom = h("div.field", h("label", { for: "f-lic-page" }, "Licence stated on another page?"),
+      h("div.inline-row", addr, readBtn), h("div.hint", "Give the page's address and we'll show what it says. Nothing is chosen until you click."));
+  }
+
   const errs = {};
   const err = (k) => (errs[k] = h("div.err", { role: "alert", hidden: true }));
   const el = h("div",
@@ -224,6 +265,8 @@ function aboutForm(init, { needsLicence = true } = {}) {
     h("div.row2",
       h("div.field", h("label", { for: "f-lic" }, needsLicence ? "Licence" : "Licence, if the file doesn't say"), lic, licOther, licHelp, err("license")),
       h("div.field", h("label", { for: "f-attr" }, needsLicence ? "Credit line" : "Credit line, if the file doesn't say"), attr, h("div.hint", "Who made it, shown with the pack. Required by most licences."), err("attribution"))),
+    found,
+    readFrom,
     h("div.row2",
       h("div.field", h("label", { for: "f-ver" }, "Edition"), version, h("div.hint", "Year, month and a number: the first edition this month is .1. A newer edition needs a higher one."), err("version")),
       h("div.field", h("label", { for: "f-lang" }, "Language"), langs, h("div.hint", "Language code, like en or es. Left empty, the site's own is used."))),
@@ -435,11 +478,11 @@ async function newWebsite(params) {
 
   function about() {
     stepsBox.replaceChildren(steps(1));
-    const form = aboutForm({ name: probe.title || new URL(probe.final_url).host, pack: { languages: probe.language } });
+    const form = aboutForm({ name: probe.title || new URL(probe.final_url).host, pack: { languages: probe.language } }, { clues: probe.licence, site: true });
     const startBtn = h("button.primary.big", { type: "button" }, ic("play"), "Start capture");
     const back = h("button.quiet", { type: "button", onclick: () => { stepsBox.replaceChildren(steps(0)); showProbe(); } }, ic("back"), "Back");
     result.replaceChildren(
-      h("section.card", h("h2", "About this pack"), h("p.muted", "DeltOS shows this with the pack. Nothing here is guessed for you: a website doesn't say what licence it uses in a way we can read, so you choose it."), form.el),
+      h("section.card", h("h2", "About this pack"), h("p.muted", "DeltOS shows this with the pack. Nothing here is chosen for you: below the licence is what the site itself says about it, and you decide."), form.el),
       h("div.bar", back, h("span.grow"), startBtn));
     $("#f-name").focus();
     startBtn.addEventListener("click", async () => {
@@ -1012,7 +1055,7 @@ function videoForm(b) {
 function settingsTab(body, data) {
   const P = data.project;
   const R = P.recipe;
-  const form = aboutForm({ name: P.name, pack: R.pack }, { needsLicence: P.kind === "website" });
+  const form = aboutForm({ name: P.name, pack: R.pack }, { needsLicence: P.kind === "website", site: P.kind === "website" });
   const cf = P.kind === "website" ? crawlForm(R.crawl, null) : null;
   const vf = videoForm(R.build || {});
   const save = h("button.primary", { type: "button" }, "Save changes");

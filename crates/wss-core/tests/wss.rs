@@ -1111,3 +1111,26 @@ fn pages_built_by_scripts_are_saved_as_they_look() {
     assert!(o.notes.notes.iter().all(|n| n.kind != NoteKind::NotRendered), "{:?}", o.notes.notes);
     assert_only_contract_codes(&build_report(&out));
 }
+
+#[test]
+fn the_site_check_reads_what_a_site_says_about_its_licence() {
+    let base = serve(vec![
+        ("/robots.txt", "text/plain", b"User-agent: *\nDisallow: /private/\n".to_vec()),
+        ("/guide/", "text/html", br#"<!doctype html><title>Guide</title><h1>Garden birds</h1><p>Robins, wrens and blackbirds visit gardens all year.</p><a href="/private/licence.html">Licence (private)</a> <a href="/about/reuse.html">Reusing our pages</a>"#.to_vec()),
+        ("/about/reuse.html", "text/html", "<p>Text is shared under the Creative Commons Attribution-ShareAlike 4.0 licence. © 2021–2024 Garden Club of Springfield. All rights reserved for videos.</p>".as_bytes().to_vec()),
+        ("/private/licence.html", "text/html", b"<p>MIT License</p>".to_vec()),
+        ("/closed/", "text/html", "<p>Clinical skills videos. © 2024 Medical Videos Ltd. All rights reserved.</p>".as_bytes().to_vec()),
+    ]);
+    let mut r = recipe();
+    r.crawl.delay_ms = 0;
+    let p = wss_core::importers::web::probe(&format!("{base}/guide/"), &r).unwrap();
+    let l = &p.licence;
+    assert_eq!(l.single(), Some("CC-BY-SA-4.0"), "read from the linked page, never the one robots.txt keeps out: {l:?}");
+    assert!(l.licences[0].page.ends_with("/about/reuse.html"));
+    assert_eq!(l.credit.as_deref(), Some("Garden Club of Springfield"));
+    assert_eq!(l.pages_read.len(), 2);
+
+    let closed = wss_core::importers::web::read_licence_page(&format!("{base}/closed/"), &r).unwrap();
+    assert!(closed.all_rights_reserved && closed.single().is_none());
+    assert!(wss_core::importers::web::read_licence_page(&format!("{base}/nothing.html"), &r).unwrap_err().to_string().contains("404"));
+}

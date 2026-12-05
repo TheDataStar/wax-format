@@ -8,6 +8,7 @@
 
 pub mod epub;
 pub mod html;
+pub mod licence;
 pub mod pdf;
 pub mod render;
 pub mod web;

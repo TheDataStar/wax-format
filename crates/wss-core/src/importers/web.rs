@@ -29,6 +29,7 @@
 //! Not yet: re-crawls that ask the server what changed (B8), pages built by
 //! scripts at view time (a headless browser), logins.
 
+use super::licence::{self, Clues};
 use super::render::{self, Renderer};
 use super::{bare_mime, html_title, is_html_mime, Staged};
 use crate::progress::{self, Event, Fetch, Observer, Phase};
@@ -404,6 +405,10 @@ pub struct Probe {
     /// Words the start page shows once its scripts have run, when it needs
     /// scripts and a browser was found to try it.
     pub words_rendered: Option<u64>,
+    /// What the start page, and the licence or about pages it links to,
+    /// say about the licence and who made it (`importers::licence`). Only
+    /// shown to the person; never applied for them.
+    pub licence: Clues,
     /// When the start page cannot be fetched or is on another site.
     pub problem: Option<String>,
 }
@@ -448,6 +453,7 @@ pub fn probe(start: &str, recipe: &Recipe) -> Result<Probe> {
         needs_scripts: false,
         browser: render::find_browser().map(|b| render::browser_name(&b)),
         words_rendered: None,
+        licence: Clues::default(),
         problem: None,
     };
     if !p.start_allowed {
@@ -485,6 +491,7 @@ pub fn probe(start: &str, recipe: &Recipe) -> Result<Probe> {
         let text = String::from_utf8_lossy(&bytes);
         p.title = html_title(&text);
         p.language = super::html_lang(&text).filter(|l| super::valid_language(l));
+        let mut rendered: Option<String> = None;
         let (words, asks) = refs::page_words(&text);
         p.words = words;
         p.needs_scripts = words < refs::FEW_WORDS || asks;
@@ -493,6 +500,7 @@ pub fn probe(start: &str, recipe: &Recipe) -> Result<Probe> {
                 let r = Renderer::new(b, Duration::from_secs(c.timeout_secs.max(1) + render::SCRIPT_TIME_MS / 1000 + 30))?;
                 if let Ok(dom) = r.render(&final_url) {
                     p.words_rendered = Some(refs::page_words(&refs::strip_scripts_after_render(&dom)).0);
+                    rendered = Some(dom);
                 }
             }
         }
@@ -516,8 +524,55 @@ pub fn probe(start: &str, recipe: &Recipe) -> Result<Probe> {
                 p.links_in_scope += 1;
             }
         }
+        // the licence: the start page first (as it looks, when it builds
+        // itself), then up to two of its licence or about pages if it names
+        // none packs allow
+        let shown = rendered.as_deref().unwrap_or(&text);
+        p.licence = licence::read_page(shown, &final_url);
+        if p.licence.single().is_none() {
+            let delay = Duration::from_millis(p.delay_ms);
+            for page in licence::licence_pages(shown, &final_url).into_iter().filter(|u| robots.allows(u.path())).take(2) {
+                std::thread::sleep(delay);
+                if let Ok(Some(html)) = fetch_page(&http, &page) {
+                    p.licence.add(licence::read_page(&html, &page));
+                }
+                if p.licence.single().is_some() {
+                    break;
+                }
+            }
+        }
     }
     Ok(p)
+}
+
+/// A page's HTML, when the address answers with a page on the same site.
+fn fetch_page(http: &Http, u: &Url) -> std::result::Result<Option<String>, String> {
+    let resp = http.get(u)?;
+    let final_url = Url::parse(resp.get_url()).unwrap_or_else(|_| u.clone());
+    if !same_site(&final_url, u) {
+        return Ok(None);
+    }
+    let mime = bare_mime(resp.header("content-type").unwrap_or(""));
+    let mut bytes = Vec::new();
+    resp.into_reader().take(16 * 1024 * 1024).read_to_end(&mut bytes).ok();
+    let mime = sniff(if mime.is_empty() { super::guess_mime(final_url.path()) } else { mime }, &bytes);
+    Ok(is_html_mime(&mime).then(|| String::from_utf8_lossy(&bytes).into_owned()))
+}
+
+/// What one page the person names says about the licence and who made it:
+/// for a site that states its licence on a page the site check did not
+/// reach.
+pub fn read_licence_page(address: &str, recipe: &Recipe) -> Result<Clues> {
+    let u = Url::parse(address.trim()).with_context(|| format!("{address:?} is not a web address"))?;
+    if !matches!(u.scheme(), "http" | "https") {
+        bail!("only http and https addresses can be read, not {}", u.scheme());
+    }
+    let http = Http::new(Duration::from_secs(recipe.crawl.timeout_secs.max(1)));
+    match fetch_page(&http, &u) {
+        Ok(Some(html)) => Ok(licence::read_page(&html, &key(&u))),
+        Ok(None) => bail!("{u} is not a page on that site"),
+        Err(why) => bail!("{u}: {why}"),
+    }
 }
 
 pub fn import(start: &str, recipe: &Recipe) -> Result<Staged> {
