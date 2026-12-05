@@ -159,6 +159,8 @@ impl Studio {
                 serde_json::to_value(self.reader.save_appearance(theme, arg(a, "colorblind")?)?)?
             }
             "overview" => self.overview()?,
+            // whether videos can be made smaller here (ffmpeg found)
+            "video_tools" => serde_json::json!({ "ffmpeg": wss_core::media::find_ffmpeg().is_some() }),
             "detect" => json!(wss_core::detect(&arg::<String>(a, "source")?)?),
             "check_site" => {
                 let mut r = Recipe::default();
@@ -613,7 +615,11 @@ impl Studio {
             warnings: o.warnings.clone(),
             version,
             update: None,
-            media: project::MediaCount::of(dest),
+            media: project::MediaCount {
+                made_smaller: o.videos_made_smaller,
+                saved_bytes: o.video_bytes_saved,
+                ..project::MediaCount::of(dest)
+            },
         }
     }
 

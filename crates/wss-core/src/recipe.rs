@@ -89,6 +89,13 @@ pub struct BuildSettings {
     /// The previous edition, whose shared dictionary is carried forward
     /// verbatim (SPEC §5.9). Set automatically by `wss update`.
     pub carry_dictionary_from: Option<PathBuf>,
+    /// Re-encode WebM and MP4 videos no taller than `video_height`, in the
+    /// same container, keeping a copy only when it is smaller
+    /// (`zim2wax::media`). Off by default: videos are carried as they are.
+    /// Needs `ffmpeg` (`$WSS_FFMPEG` or on `PATH`).
+    pub smaller_videos: bool,
+    /// Tallest video, in lines, when `smaller_videos` is on.
+    pub video_height: u32,
 }
 
 impl Default for BuildSettings {
@@ -100,6 +107,8 @@ impl Default for BuildSettings {
             archive_uuid: None,
             sign_key: None,
             carry_dictionary_from: None,
+            smaller_videos: false,
+            video_height: zim2wax::media::DEFAULT_MAX_HEIGHT,
         }
     }
 }
@@ -156,6 +165,24 @@ impl Default for CrawlSettings {
 }
 
 impl Recipe {
+    /// How to make videos smaller, when the recipe asks for it. Refused, in
+    /// words, when `ffmpeg` cannot be found, rather than building a pack with
+    /// its videos silently left as they are.
+    pub fn video_shrink(&self) -> anyhow::Result<Option<zim2wax::media::VideoShrink>> {
+        if !self.build.smaller_videos {
+            return Ok(None);
+        }
+        if !(144..=2160).contains(&self.build.video_height) {
+            anyhow::bail!("video height {} is not between 144 and 2160 lines", self.build.video_height);
+        }
+        let Some(ffmpeg) = zim2wax::media::find_ffmpeg() else {
+            anyhow::bail!(
+                "making videos smaller needs the ffmpeg program, which was not found; install it (or set WSS_FFMPEG to where it is), or turn \"Make videos smaller\" off"
+            );
+        };
+        Ok(Some(zim2wax::media::VideoShrink { max_height: self.build.video_height, ffmpeg }))
+    }
+
     /// Read a `wss.toml`.
     pub fn from_toml(text: &str) -> Result<Self> {
         Ok(toml::from_str(text)?)

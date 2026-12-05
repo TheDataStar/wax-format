@@ -87,6 +87,11 @@ pub struct MediaCount {
     pub sounds: u64,
     /// Their size together, which is most of the pack when there are many.
     pub bytes: u64,
+    /// Videos this build replaced by a smaller copy, and what that saved.
+    #[serde(default)]
+    pub made_smaller: u64,
+    #[serde(default)]
+    pub saved_bytes: u64,
 }
 
 impl MediaCount {

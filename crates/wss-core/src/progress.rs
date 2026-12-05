@@ -25,6 +25,8 @@ pub enum Phase {
     Reading,
     /// Pointing every captured link at its place in the pack (websites).
     Linking,
+    /// Making videos smaller, when asked for.
+    Videos,
     /// Compressing, indexing for search and writing the pack.
     Building,
 }
@@ -55,6 +57,8 @@ pub enum Event {
     /// Entries written while building (sent every few hundred entries and at
     /// the end), out of `total` staged.
     Built { written: u64, total: u64 },
+    /// Videos made smaller so far (or kept), out of `total`.
+    Videos { done: u64, total: u64 },
 }
 
 /// Receives events and answers "should I stop?".

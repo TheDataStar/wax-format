@@ -47,6 +47,8 @@ pub enum NoteKind {
     ObfuscatedFont,
     /// Not carried because the person chose so (scripts left out).
     LeftOut,
+    /// Carried as it was: making it smaller was asked for and failed.
+    TranscodeFailed,
 }
 
 impl NoteKind {
@@ -61,6 +63,7 @@ impl NoteKind {
             NoteKind::NotExpanded => "carried as a download, not opened up as a pack of its own",
             NoteKind::ObfuscatedFont => "carried, but the book scrambles this font, so browsers use another one",
             NoteKind::LeftOut => "left out, as you chose",
+            NoteKind::TranscodeFailed => "kept at its full size: it could not be made smaller",
         }
     }
 }

@@ -27,7 +27,8 @@ pub fn recipe() -> Recipe {
 }
 
 /// The Contract §11 closed warning vocabulary.
-pub const CONTRACT_CODES: [&str; 12] = [
+pub const CONTRACT_CODES: [&str; 13] = [
+    "transcode_failed",
     "unsupported_mimetype",
     "redirect_cycle",
     "redirect_dangling",

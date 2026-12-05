@@ -69,6 +69,8 @@ pub struct Snapshot {
     pub finished_at: Option<u64>,
     pub counts: Counts,
     pub built: Option<(u64, u64)>,
+    /// Videos made smaller so far, out of how many.
+    pub videos: Option<(u64, u64)>,
     pub limit: Option<LimitHit>,
     pub rows: Vec<Row>,
     /// The newest row number; pass it back as `since`.
@@ -83,6 +85,7 @@ struct State {
     finished_at: Option<u64>,
     counts: Counts,
     built: Option<(u64, u64)>,
+    videos: Option<(u64, u64)>,
     limit: Option<LimitHit>,
     rows: VecDeque<Row>,
     seq: u64,
@@ -111,6 +114,7 @@ impl Job {
                 finished_at: None,
                 counts: Counts::default(),
                 built: None,
+                videos: None,
                 limit: None,
                 rows: VecDeque::new(),
                 seq: 0,
@@ -155,6 +159,7 @@ impl Job {
             finished_at: s.finished_at,
             counts: s.counts.clone(),
             built: s.built,
+            videos: s.videos,
             limit: s.limit.clone(),
             rows: s.rows.iter().filter(|r| r.seq > since).take(ROWS_PER_SNAPSHOT).cloned().collect(),
             last_seq: s.seq,
@@ -176,6 +181,7 @@ impl Observer for Job {
             Event::Phase { phase } => s.phase = Some(phase),
             Event::LimitReached { limit, left } => s.limit = Some(LimitHit { limit, left }),
             Event::Built { written, total } => s.built = Some((written, total)),
+            Event::Videos { done, total } => s.videos = Some((done, total)),
             Event::Fetched { url, depth, done, queued, result } => {
                 s.counts.done = done;
                 s.counts.queued = queued;

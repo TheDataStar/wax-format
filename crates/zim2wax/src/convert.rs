@@ -28,7 +28,7 @@ pub const ICON_PATH: &str = "_assets/icon.png";
 /// Warning codes this converter emits into the §11 build report.
 ///
 /// Contract §11 pins a **closed** vocabulary; a builder must not ship a code
-/// that is not on it. The eight below are the whole list. Conditions this
+/// that is not on it. The nine below are the ones this converter emits. Conditions this
 /// converter detects that have no pinned code are folded into the nearest one
 /// ([`warn::INVALID_PATH`] for a canonical-path collision) or kept out of the
 /// report and surfaced only in [`ConvertStats`].
@@ -54,6 +54,9 @@ pub mod warn {
     pub const ATTRIBUTION_OPERATOR_SUPPLIED: &str = "attribution_operator_supplied";
     /// The source carried no illustration and a placeholder was generated.
     pub const ICON_GENERATED: &str = "icon_generated";
+    /// *(2026-12-05)* Making a video smaller was asked for and failed; the
+    /// original was carried instead.
+    pub const TRANSCODE_FAILED: &str = "transcode_failed";
 }
 
 /// The `(namespace, url) → dirent index` map hrefs resolve through, kept in a
@@ -245,6 +248,8 @@ pub struct ConvertOptions {
     /// (3). ADR-0003 recommends 19 for off-box builds; the Wax Service Shell
     /// passes it.
     pub zstd_level: Option<i32>,
+    /// Make videos smaller ([`crate::media`]). `None`: carried as they are.
+    pub video: Option<crate::media::VideoShrink>,
 }
 
 /// What the conversion did about the embedded search index.
@@ -371,6 +376,9 @@ pub struct ConvertStats {
     /// `Language` had no BCP-47 mapping; `languages` omitted. Observable in
     /// the manifest rather than the report.
     pub language_unmapped: bool,
+    /// Videos replaced by a smaller copy, and the bytes that saved.
+    pub videos_made_smaller: usize,
+    pub video_bytes_saved: u64,
 }
 
 #[derive(Debug)]
@@ -1000,6 +1008,24 @@ fn convert_inner(zim_path: &Path, output: &Path, opts: &ConvertOptions) -> Resul
                 pack.index_text(&index_path, Some(&shown), &body)?;
             }
             pack.add_entry(meta, &mut io::Cursor::new(out.into_bytes()))?;
+        } else if let Some(v) = opts.video.as_ref().filter(|_| crate::media::is_shrinkable(&bare)) {
+            let tmp_dir = output.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+            let mut src = tempfile::NamedTempFile::new_in(tmp_dir)?;
+            io::Write::write_all(&mut src, bytes)?;
+            match v.shrink(src.path(), &bare, tmp_dir) {
+                crate::media::Shrunk::Smaller(small) => {
+                    let len = std::fs::metadata(small.path())?.len();
+                    stats.videos_made_smaller += 1;
+                    stats.video_bytes_saved += bytes.len() as u64 - len;
+                    pack.add_entry(meta, &mut std::fs::File::open(small.path())?)?;
+                }
+                crate::media::Shrunk::Kept => pack.add_entry(meta, &mut &bytes[..]).map(|_| ())?,
+                crate::media::Shrunk::Failed(why) => {
+                    eprintln!("  video kept as it is, could not make it smaller: {index_path}: {why}");
+                    warnings.bump(warn::TRANSCODE_FAILED);
+                    pack.add_entry(meta, &mut &bytes[..])?;
+                }
+            }
         } else {
             // zero-copy from the decompressed cluster
             pack.add_entry(meta, &mut &bytes[..])?;
@@ -1202,6 +1228,7 @@ mod tests {
             carry_dictionary_from: None,
             search_index: true,
             zstd_level: None,
+            video: None,
         };
         assert!(o.validate().is_ok());
 

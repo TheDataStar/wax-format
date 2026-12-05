@@ -46,6 +46,7 @@ pub fn options(recipe: &Recipe) -> Result<zim2wax::ConvertOptions> {
         carry_dictionary_from: recipe.build.carry_dictionary_from.clone(),
         search_index: recipe.build.search_index,
         zstd_level: Some(recipe.build.zstd_level),
+        video: recipe.video_shrink()?,
     };
     o.validate()?;
     Ok(o)

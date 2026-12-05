@@ -514,8 +514,9 @@ async function projectPage(id, tab, params = new URLSearchParams()) {
   overviewTab(body, data);
 }
 
-function phaseList(phase, kind, finished) {
-  const list = kind === "website" ? PHASES : [["reading", "Read the source"], ["building", "Compress and index"]];
+function phaseList(phase, kind, finished, videos = false) {
+  let list = kind === "website" ? PHASES : [["reading", "Read the source"], ["building", "Compress and index"]];
+  if (videos || phase === "videos") list = [...list.slice(0, -1), ["videos", "Make videos smaller"], list[list.length - 1]];
   const at = list.findIndex(([p]) => p === phase);
   return h("ol.phases", { "aria-label": "Progress" },
     list.map(([p, label], i) => h("li", { class: finished || i < at ? "done" : i === at ? "now" : "" }, h("span.line"), label)));
@@ -572,7 +573,7 @@ function liveTab(body, id, data) {
     if (rows.length > 2000) rows.splice(0, rows.length - 2000);
     since = j.last_seq;
     const c = j.counts;
-    phaseBox.replaceChildren(phaseList(j.phase, P.kind, false));
+    phaseBox.replaceChildren(phaseList(j.phase, P.kind, false, !!P.recipe.build?.smaller_videos));
     const elapsed = Date.now() / 1000 - j.started_at;
     if (P.kind === "website") {
       stats.replaceChildren(
@@ -586,6 +587,10 @@ function liveTab(body, id, data) {
       bar.className = "progress";
       bar.firstChild.style.width = `${Math.round((100 * j.built[0]) / Math.max(1, j.built[1]))}%`;
       line.replaceChildren(h("span", `Compressing and indexing: ${num(j.built[0])} of ${num(j.built[1])} files`), h("span", duration(elapsed)));
+    } else if (j.phase === "videos" && j.videos) {
+      bar.className = "progress";
+      bar.firstChild.style.width = `${Math.round((100 * j.videos[0]) / Math.max(1, j.videos[1]))}%`;
+      line.replaceChildren(h("span", `Making videos smaller: ${num(j.videos[0])} of ${num(j.videos[1])} done`), h("span", duration(elapsed)));
     } else if (capture && P.kind === "website") {
       const cap = data.project.recipe.crawl.max_pages;
       const total = cap ? Math.min(c.done + c.queued, cap) : c.done + c.queued;
@@ -764,7 +769,9 @@ function mediaCard(P, b) {
     h("div.media-row", h("span.badge", ic("play")),
       h("div",
         h("h2", `${parts.join(" and ")}, ${bytes(m.bytes)}`),
-        h("p.muted", `${share >= 1 ? `That's ${Math.min(share, 100)}% of the pack. ` : ""}They're kept exactly as they were, so they play and skip ahead on a box without waiting for the whole file. Nothing is made smaller yet.`)),
+        h("p.muted", m.made_smaller
+          ? `${share >= 1 ? `That's ${Math.min(share, 100)}% of the pack. ` : ""}${num(m.made_smaller)} ${m.made_smaller === 1 ? "video was" : "videos were"} made smaller, saving ${bytes(m.saved_bytes)}. They play and skip ahead on a box without waiting for the whole file.`
+          : `${share >= 1 ? `That's ${Math.min(share, 100)}% of the pack. ` : ""}They're kept exactly as they were, so they play and skip ahead on a box without waiting for the whole file. To fit more people on the box's Wi-Fi, turn on “Make videos smaller” in Settings.`)),
       h("button", { type: "button", onclick: () => go(`#/p/${P.id}/pages?kind=media`) }, ic("eye"), "See them")));
 }
 
@@ -951,16 +958,40 @@ function searchTab(body, data, params) {
   if (q.value) run(); else q.focus();
 }
 
+/** "Videos": make them smaller, and how small. Says when ffmpeg is missing. */
+function videoForm(b) {
+  const box = h("input", { type: "checkbox", id: "v-smaller" });
+  box.checked = !!b.smaller_videos;
+  const height = h("select", { id: "v-height", "aria-label": "Tallest video" },
+    [[360, "360 lines: smallest, fine on a phone"], [480, "480 lines: phones and tablets (recommended)"], [720, "720 lines: sharper, about twice the size of 480"]].map(([v, l]) =>
+      h("option", { value: v, selected: (b.video_height || 480) === v }, l)));
+  const status = h("p.small.muted", { id: "v-status" });
+  call("video_tools").then((t) => {
+    status.replaceChildren(t.ffmpeg
+      ? "Uses ffmpeg, found on this computer."
+      : h("span", ic("warn"), " This needs the free ffmpeg program, which isn't installed on this computer. Install it from ffmpeg.org, then build again."));
+  }).catch(() => {});
+  const el = h("section.card", { id: "videos-card" },
+    h("h2", "Videos"),
+    h("p.muted", "Video is usually most of a pack, and the box's Wi-Fi decides how many people can watch at once. A smaller copy plays on more phones at the same time. Each video keeps its name and links; the original is kept whenever the smaller copy wouldn't be smaller."),
+    h("div.field", h("label.tick", { for: "v-smaller" }, box, h("span", h("span.t", "Make videos smaller"), h("span.hint", "WebM and MP4 videos are re-encoded no taller than the size below. Building takes longer: about as long as the videos play, sometimes more.")))),
+    h("div.field", h("label", { for: "v-height" }, "Tallest video"), height),
+    status);
+  return { el, read: () => ({ smaller_videos: box.checked, video_height: parseInt(height.value, 10) }) };
+}
+
 function settingsTab(body, data) {
   const P = data.project;
   const R = P.recipe;
   const form = aboutForm({ name: P.name, pack: R.pack }, { needsLicence: P.kind === "website" });
   const cf = P.kind === "website" ? crawlForm(R.crawl, null) : null;
+  const vf = videoForm(R.build || {});
   const save = h("button.primary", { type: "button" }, "Save changes");
   const del = h("button.danger", { type: "button" }, ic("trash"), "Delete this pack");
   body.replaceChildren(
     h("section.card", h("h2", "About this pack"), h("p.muted", "Changes apply the next time it's built."), form.el),
     cf ? h("section.card", h("h2", "What's captured"), cf.el) : null,
+    vf.el,
     h("section.card", h("h2", "The recipe file"), h("p.muted", "Everything above is saved in one file the command-line tool reads too, so the same pack can be built again anywhere:"), h("p.mono", data.recipe_file)),
     P.last_build ? h("section.card", h("h2", "Start over"),
       h("p.muted", "Build the whole pack again from nothing instead of adding only what changed. It stays the same pack with a newer edition, but a box downloads all of it, and earlier editions can no longer be brought back."),
@@ -972,6 +1003,7 @@ function settingsTab(body, data) {
     if (P.kind === "zim") { delete f.pack.version; delete f.pack.license; delete f.pack.attribution; }
     const recipe = { ...R, pack: { ...R.pack, ...f.pack } };
     if (cf) recipe.crawl = cf.read();
+    recipe.build = { ...R.build, ...vf.read() };
     await attempt(() => call("save_project", { id: P.id, name: f.name, recipe }));
     toast("Saved. Build again to use the changes.");
     refreshSide();
