@@ -10,6 +10,7 @@
 //! page, so a recipe that sets any of those for a ZIM is refused rather than
 //! silently ignored.
 
+use crate::progress::{Cancelled, Event, Observer, Phase};
 use crate::recipe::Recipe;
 use anyhow::{bail, Result};
 use std::path::Path;
@@ -54,4 +55,42 @@ pub fn options(recipe: &Recipe) -> Result<zim2wax::ConvertOptions> {
 
 pub fn convert(zim: &Path, output: &Path, recipe: &Recipe) -> Result<zim2wax::ConvertReport> {
     zim2wax::convert(zim, output, &options(recipe)?)
+}
+
+/// [`convert`], with its steps told to `obs` and stopped when `obs` asks.
+/// The same bytes either way: watching only reads counters.
+pub fn convert_observed(zim: &Path, output: &Path, recipe: &Recipe, obs: &dyn Observer) -> Result<zim2wax::ConvertReport> {
+    struct Bridge<'a>(&'a dyn Observer, std::sync::Mutex<Option<Phase>>);
+    impl Bridge<'_> {
+        fn phase(&self, p: Phase) {
+            let mut last = self.1.lock().unwrap_or_else(|e| e.into_inner());
+            if *last != Some(p) {
+                *last = Some(p);
+                self.0.event(Event::Phase { phase: p });
+            }
+        }
+    }
+    impl zim2wax::Watch for Bridge<'_> {
+        fn step(&self, s: zim2wax::Step) {
+            match s {
+                zim2wax::Step::Planning { done, total } => {
+                    self.phase(Phase::Reading);
+                    self.0.event(Event::Read { done, total });
+                }
+                zim2wax::Step::Writing { done, total } => {
+                    self.phase(Phase::Building);
+                    self.0.event(Event::Built { written: done, total });
+                }
+                zim2wax::Step::Sampling | zim2wax::Step::Redirects | zim2wax::Step::Finishing => self.phase(Phase::Building),
+            }
+        }
+        fn stop(&self) -> bool {
+            self.0.cancelled()
+        }
+    }
+    let bridge = Bridge(obs, std::sync::Mutex::new(None));
+    match zim2wax::convert_watched(zim, output, &options(recipe)?, &bridge) {
+        Err(e) if e.chain().any(|c| c.downcast_ref::<zim2wax::Stopped>().is_some()) => Err(Cancelled.into()),
+        r => r,
+    }
 }

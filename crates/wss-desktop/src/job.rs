@@ -69,6 +69,8 @@ pub struct Snapshot {
     pub finished_at: Option<u64>,
     pub counts: Counts,
     pub built: Option<(u64, u64)>,
+    /// Items of a file read so far (a ZIM's directory), out of how many.
+    pub read: Option<(u64, u64)>,
     /// Videos made smaller so far, out of how many.
     pub videos: Option<(u64, u64)>,
     pub limit: Option<LimitHit>,
@@ -88,6 +90,7 @@ struct State {
     finished_at: Option<u64>,
     counts: Counts,
     built: Option<(u64, u64)>,
+    read: Option<(u64, u64)>,
     videos: Option<(u64, u64)>,
     limit: Option<LimitHit>,
     resumed: Option<u64>,
@@ -118,6 +121,7 @@ impl Job {
                 finished_at: None,
                 counts: Counts::default(),
                 built: None,
+                read: None,
                 videos: None,
                 limit: None,
                 resumed: None,
@@ -164,6 +168,7 @@ impl Job {
             finished_at: s.finished_at,
             counts: s.counts.clone(),
             built: s.built,
+            read: s.read,
             videos: s.videos,
             limit: s.limit.clone(),
             resumed: s.resumed,
@@ -188,6 +193,7 @@ impl Observer for Job {
             Event::LimitReached { limit, left } => s.limit = Some(LimitHit { limit, left }),
             Event::Built { written, total } => s.built = Some((written, total)),
             Event::Videos { done, total } => s.videos = Some((done, total)),
+            Event::Read { done, total } => s.read = Some((done, total)),
             Event::Resumed { captured, queued } => {
                 s.resumed = Some(captured);
                 s.counts.captured = captured;

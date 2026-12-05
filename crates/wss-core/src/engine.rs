@@ -129,9 +129,8 @@ pub fn convert_kept(source: &str, output: &Path, recipe: &Recipe, obs: &dyn Obse
     let kind = detect(source)?;
     recipe.validate()?;
     if kind == SourceKind::Zim {
-        // zim2wax converts in one call; it is reported as one step.
-        obs.event(Event::Phase { phase: Phase::Building });
-        let r = importers::zim::convert(Path::new(source), output, recipe)?;
+        // zim2wax converts in one call; its steps are told as it goes.
+        let r = importers::zim::convert_observed(Path::new(source), output, recipe, obs)?;
         let notes = Notes::default();
         let empty = BTreeMap::new();
         let import_report = ImportReport {

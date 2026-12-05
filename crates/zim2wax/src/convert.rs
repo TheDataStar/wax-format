@@ -450,7 +450,58 @@ pub fn calver_from_zim_date(date: &str) -> Result<String> {
 /// killed outright (OOM, SIGKILL) cannot run cleanup at all, which is exactly
 /// why the output path goes untouched until the work has succeeded: what
 /// survives a kill is an obviously-incomplete `.partial`, not a counterfeit.
+/// A step of a ZIM conversion, for a window that shows it as it happens.
+/// Counts are dirents (planning) or entries (writing); `total` is known
+/// before the step starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// Reading the ZIM's directory: no content is touched.
+    Planning { done: u64, total: u64 },
+    /// Reading a sample of the text to train the compression dictionary.
+    Sampling,
+    /// Compressing and writing content entries.
+    Writing { done: u64, total: u64 },
+    /// Writing the other names pages go by (redirects).
+    Redirects,
+    /// Finishing the search index and the pack's tables.
+    Finishing,
+}
+
+/// Watches a conversion: told each step, asked whether to stop. Watching
+/// changes nothing about the bytes written.
+pub trait Watch: Sync {
+    fn step(&self, s: Step);
+    /// Asked every few hundred entries; `true` stops the conversion with
+    /// [`Stopped`], leaving nothing at the output path.
+    fn stop(&self) -> bool {
+        false
+    }
+}
+
+struct Unwatched;
+impl Watch for Unwatched {
+    fn step(&self, _: Step) {}
+}
+
+/// The error a conversion stopped by its [`Watch`] ends with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stopped;
+impl std::fmt::Display for Stopped {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("stopped before it finished; nothing was written")
+    }
+}
+impl std::error::Error for Stopped {}
+
+/// How often (in entries or dirents) a watcher hears and is asked to stop.
+const WATCH_EVERY: u64 = 256;
+
 pub fn convert(zim_path: &Path, output: &Path, opts: &ConvertOptions) -> Result<ConvertReport> {
+    convert_watched(zim_path, output, opts, &Unwatched)
+}
+
+/// [`convert`], told each step and asked whether to stop.
+pub fn convert_watched(zim_path: &Path, output: &Path, opts: &ConvertOptions, watch: &dyn Watch) -> Result<ConvertReport> {
     let mut partial = output.as_os_str().to_os_string();
     partial.push(".partial");
     let partial = PathBuf::from(partial);
@@ -460,7 +511,7 @@ pub fn convert(zim_path: &Path, output: &Path, opts: &ConvertOptions) -> Result<
     let _ = std::fs::remove_file(&partial);
     let _ = std::fs::remove_file(&partial_report);
 
-    match convert_inner(zim_path, &partial, opts) {
+    match convert_inner(zim_path, &partial, opts, watch) {
         Ok(mut report) => {
             std::fs::rename(&partial, output)
                 .with_context(|| format!("publishing {}", output.display()))?;
@@ -507,7 +558,14 @@ fn report_sibling(archive: &Path) -> PathBuf {
     PathBuf::from(p)
 }
 
-fn convert_inner(zim_path: &Path, output: &Path, opts: &ConvertOptions) -> Result<ConvertReport> {
+fn convert_inner(zim_path: &Path, output: &Path, opts: &ConvertOptions, watch: &dyn Watch) -> Result<ConvertReport> {
+    let tick = |s: Step| -> Result<()> {
+        watch.step(s);
+        if watch.stop() {
+            return Err(Stopped.into());
+        }
+        Ok(())
+    };
     opts.validate()?;
     let z = Zim::new(zim_path).with_context(|| format!("opening ZIM {}", zim_path.display()))?;
     let mut warnings = Warnings::new();
@@ -519,8 +577,13 @@ fn convert_inner(zim_path: &Path, output: &Path, opts: &ConvertOptions) -> Resul
     let mut fates: Vec<Fate> = Vec::new();
     let dirents = DirentIndex::create()?;
 
+    let dirent_total = z.header.article_count as u64;
+    tick(Step::Planning { done: 0, total: dirent_total })?;
     for (idx, e) in z.iterate_by_urls().enumerate() {
         let e = e.with_context(|| format!("reading dirent #{idx}"))?;
+        if idx as u64 % (WATCH_EVERY * 16) == 0 && idx > 0 {
+            tick(Step::Planning { done: idx as u64, total: dirent_total })?;
+        }
         let idx = idx as u32;
         stats.dirents += 1;
         dirents.insert(e.namespace.as_byte(), &e.url, idx)?;
@@ -841,6 +904,8 @@ fn convert_inner(zim_path: &Path, output: &Path, opts: &ConvertOptions) -> Resul
     // because zstd's trainer is deterministic per sequence but not
     // order-independent.
     // ------------------------------------------------------------------
+    tick(Step::Planning { done: dirent_total, total: dirent_total })?;
+    tick(Step::Sampling)?;
     let mut dict_samples: Vec<Vec<u8>> = Vec::new();
     let mut dict_sample_bytes = 0usize;
     {
@@ -858,7 +923,10 @@ fn convert_inner(zim_path: &Path, output: &Path, opts: &ConvertOptions) -> Resul
             let stride = (text_total / DICT_SAMPLE_MAX).max(1);
             let mut seen_text = 0usize;
             let mut sample_cluster: Option<(u32, zim::Cluster<'_>)> = None;
-            for &(cluster_idx, blob_idx, idx) in &content_order {
+            for (n, &(cluster_idx, blob_idx, idx)) in content_order.iter().enumerate() {
+                if n as u64 % WATCH_EVERY == 0 && n > 0 && watch.stop() {
+                    return Err(Stopped.into());
+                }
                 if dict_samples.len() >= DICT_SAMPLE_MAX || dict_sample_bytes >= DICT_SAMPLE_BYTES {
                     break;
                 }
@@ -954,7 +1022,12 @@ fn convert_inner(zim_path: &Path, output: &Path, opts: &ConvertOptions) -> Resul
     drop(dict_samples);
 
     let mut current: Option<(u32, zim::Cluster<'_>)> = None;
-    for &(cluster_idx, blob_idx, idx) in &content_order {
+    let content_total = content_order.len() as u64;
+    tick(Step::Writing { done: 0, total: content_total })?;
+    for (n, &(cluster_idx, blob_idx, idx)) in content_order.iter().enumerate() {
+        if n as u64 % WATCH_EVERY == 0 && n > 0 {
+            tick(Step::Writing { done: n as u64, total: content_total })?;
+        }
         let e = z.get_by_url_index(idx)?;
         let bare = bare_mime(mime_str(&e.mime_type).unwrap_or(""));
         let Disposition::Emit(path) = canonicalize(e.namespace, &e.url, &bare) else {
@@ -1035,6 +1108,8 @@ fn convert_inner(zim_path: &Path, output: &Path, opts: &ConvertOptions) -> Resul
     drop(current);
     drop(content_order);
 
+    tick(Step::Writing { done: content_total, total: content_total })?;
+    tick(Step::Redirects)?;
     // Redirects (no blob) in url order.
     for (idx, fate) in fates.iter().enumerate() {
         let Fate::Resolved { terminus } = *fate else { continue };
@@ -1066,6 +1141,7 @@ fn convert_inner(zim_path: &Path, output: &Path, opts: &ConvertOptions) -> Resul
     if let SearchIndexOutcome::Built { documents, .. } = &mut search {
         *documents = pack.indexed_count();
     }
+    tick(Step::Finishing)?;
     let write = pack
         .finish()
         .with_context(|| format!("building {}", output.display()))?;
