@@ -72,6 +72,9 @@ pub struct Snapshot {
     /// Videos made smaller so far, out of how many.
     pub videos: Option<(u64, u64)>,
     pub limit: Option<LimitHit>,
+    /// Files already saved when this capture went on from where an earlier
+    /// one stopped.
+    pub resumed: Option<u64>,
     pub rows: Vec<Row>,
     /// The newest row number; pass it back as `since`.
     pub last_seq: u64,
@@ -87,6 +90,7 @@ struct State {
     built: Option<(u64, u64)>,
     videos: Option<(u64, u64)>,
     limit: Option<LimitHit>,
+    resumed: Option<u64>,
     rows: VecDeque<Row>,
     seq: u64,
     error: Option<String>,
@@ -116,6 +120,7 @@ impl Job {
                 built: None,
                 videos: None,
                 limit: None,
+                resumed: None,
                 rows: VecDeque::new(),
                 seq: 0,
                 error: None,
@@ -161,6 +166,7 @@ impl Job {
             built: s.built,
             videos: s.videos,
             limit: s.limit.clone(),
+            resumed: s.resumed,
             rows: s.rows.iter().filter(|r| r.seq > since).take(ROWS_PER_SNAPSHOT).cloned().collect(),
             last_seq: s.seq,
             error: s.error.clone(),
@@ -182,6 +188,11 @@ impl Observer for Job {
             Event::LimitReached { limit, left } => s.limit = Some(LimitHit { limit, left }),
             Event::Built { written, total } => s.built = Some((written, total)),
             Event::Videos { done, total } => s.videos = Some((done, total)),
+            Event::Resumed { captured, queued } => {
+                s.resumed = Some(captured);
+                s.counts.captured = captured;
+                s.counts.queued = queued;
+            }
             Event::Fetched { url, depth, done, queued, result } => {
                 s.counts.done = done;
                 s.counts.queued = queued;

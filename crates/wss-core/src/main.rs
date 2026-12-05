@@ -34,6 +34,11 @@ enum Cmd {
         /// Also save the recipe used, so the build can be repeated exactly.
         #[arg(long)]
         save_recipe: Option<PathBuf>,
+        /// Website capture: keep progress in this folder, so a capture that
+        /// is interrupted goes on from there when run again (with the same
+        /// start address and settings). Removed once the pack is written.
+        #[arg(long)]
+        work_dir: Option<PathBuf>,
     },
     /// Re-convert a source as the next edition of a pack and append only what
     /// changed. Category, resources, arch, gpu, name, license and attribution
@@ -46,6 +51,11 @@ enum Cmd {
         source: String,
         #[command(flatten)]
         recipe: RecipeArgs,
+        /// Website capture: keep progress in this folder, so a capture that
+        /// is interrupted goes on from there when run again (with the same
+        /// start address and settings). Removed once the pack is written.
+        #[arg(long)]
+        work_dir: Option<PathBuf>,
     },
     /// Say what kind of source something is.
     Detect { source: String },
@@ -354,17 +364,17 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
     let json = cli.json;
     match cli.cmd {
-        Cmd::Convert { source, output, recipe, save_recipe } => {
+        Cmd::Convert { source, output, recipe, save_recipe, work_dir } => {
             let r = recipe.recipe()?;
-            let o = wss_core::convert(&source, &output, &r)?;
+            let o = wss_core::convert_kept(&source, &output, &r, &wss_core::progress::Silent, work_dir.as_deref())?;
             if let Some(p) = save_recipe {
                 std::fs::write(&p, r.to_toml()?)?;
             }
             emit(json, &o, print_convert)
         }
-        Cmd::Refresh { pack, source, recipe } => {
+        Cmd::Refresh { pack, source, recipe, work_dir } => {
             let r = recipe.recipe_for_refresh(&pack)?;
-            let o = wss_core::refresh(&pack, &source, &r)?;
+            let o = wss_core::refresh_kept(&pack, &source, &r, &wss_core::progress::Silent, None, work_dir.as_deref())?;
             emit(json, &o, |o| print_update(&o.update))
         }
         Cmd::Detect { source } => {

@@ -38,7 +38,9 @@ use crate::refs::{self, RefKind};
 use crate::report::NoteKind;
 use anyhow::{bail, Context, Result};
 use sha2::{Digest, Sha256};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::path::Path;
 use std::io::{Read, Write};
 use std::time::{Duration, Instant};
 use url::Url;
@@ -581,6 +583,104 @@ pub fn import(start: &str, recipe: &Recipe) -> Result<Staged> {
 
 /// [`import`], telling `obs` about every URL and stopping when it asks.
 pub fn import_observed(start: &str, recipe: &Recipe, obs: &dyn Observer) -> Result<Staged> {
+    import_inner(start, recipe, obs, None)
+}
+
+/// [`import_observed`], keeping its progress in the folder `work`: a
+/// capture that is stopped, fails or is cut off (the computer turned off)
+/// goes on from its last checkpoint the next time it is run with the same
+/// start address and crawl settings, instead of fetching everything again.
+/// With other settings it starts from the beginning. The caller removes
+/// `work` once the pack is written.
+pub fn import_kept(start: &str, recipe: &Recipe, obs: &dyn Observer, work: &Path) -> Result<Staged> {
+    import_inner(start, recipe, obs, Some(work))
+}
+
+/// How often a kept capture writes its checkpoint (and always when it is
+/// stopped).
+const SAVE_EVERY: Duration = Duration::from_secs(20);
+
+/// A kept capture's progress, as written to `work/capture.json`.
+#[derive(Serialize, Deserialize)]
+struct Checkpoint {
+    version: u32,
+    start: String,
+    crawl: CrawlSettings,
+    /// The staging area's row mark: rows after it were added after this
+    /// checkpoint and are cut on resume.
+    mark: i64,
+    saved_at: u64,
+    /// (URL, depth, is a picture or style rather than a link)
+    queue: Vec<(String, usize, bool)>,
+    seen: Vec<String>,
+    trap: HashMap<String, usize>,
+    trapped: BTreeMap<String, u64>,
+    external: BTreeMap<String, u64>,
+    scripts_left: u64,
+    too_deep: u64,
+    fetched: usize,
+    done: u64,
+    entry: Option<String>,
+    origin_of: BTreeMap<String, String>,
+    captured: u64,
+    notes: crate::report::Notes,
+    warnings: Vec<(String, u64)>,
+    skipped: u64,
+    url_map: BTreeMap<String, String>,
+    facts: super::SourceFacts,
+}
+
+const CHECKPOINT_VERSION: u32 = 1;
+
+/// What a kept capture had saved when it stopped, for a front end to offer
+/// going on with it.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct SavedCapture {
+    pub start: String,
+    /// Files saved so far (pages, pictures, …).
+    pub captured: u64,
+    /// Addresses still waiting.
+    pub queued: u64,
+    /// Seconds since 1970 when the checkpoint was written.
+    pub saved_at: u64,
+}
+
+fn read_checkpoint(work: &Path) -> Option<Checkpoint> {
+    let cp: Checkpoint = serde_json::from_slice(&std::fs::read(work.join("capture.json")).ok()?).ok()?;
+    (cp.version == CHECKPOINT_VERSION).then_some(cp)
+}
+
+/// The capture kept in `work`, if there is one to go on with.
+pub fn saved_capture(work: &Path) -> Option<SavedCapture> {
+    read_checkpoint(work).map(|cp| SavedCapture { start: cp.start, captured: cp.captured, queued: cp.queue.len() as u64, saved_at: cp.saved_at })
+}
+
+/// Remove a kept capture's own files from `work`, and `work` itself when
+/// that leaves it empty. Nothing else in the folder is touched.
+pub fn forget_capture(work: &Path) {
+    for f in ["capture.json", "capture.json.tmp", "staging.sqlite", "staging.sqlite-wal", "staging.sqlite-shm"] {
+        let _ = std::fs::remove_file(work.join(f));
+    }
+    let files = work.join("files");
+    if let Ok(rd) = std::fs::read_dir(&files) {
+        for e in rd.flatten() {
+            if e.file_name().to_string_lossy().ends_with(".bin") {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+    let _ = std::fs::remove_dir(&files);
+    let _ = std::fs::remove_dir(work);
+}
+
+fn write_checkpoint(work: &Path, cp: &Checkpoint) -> Result<()> {
+    let tmp = work.join("capture.json.tmp");
+    std::fs::write(&tmp, serde_json::to_vec(cp)?)?;
+    std::fs::rename(&tmp, work.join("capture.json"))?;
+    Ok(())
+}
+
+fn import_inner(start: &str, recipe: &Recipe, obs: &dyn Observer, work: Option<&Path>) -> Result<Staged> {
     let start = Url::parse(start).with_context(|| format!("{start:?} is not a URL"))?;
     if !matches!(start.scheme(), "http" | "https") {
         bail!("only http and https URLs can be captured, not {}", start.scheme());
@@ -599,7 +699,19 @@ pub fn import_observed(start: &str, recipe: &Recipe, obs: &dyn Observer) -> Resu
     } else {
         None
     };
-    let mut staged = Staged::new("web")?;
+    let (mut staged, resumed) = match work {
+        None => (Staged::new("web")?, None),
+        Some(w) => {
+            std::fs::create_dir_all(w).with_context(|| format!("making {}", w.display()))?;
+            let staging = crate::stage::Staging::open_kept(w)?;
+            // the pace and the timeout may change between runs; what is
+            // captured may not
+            let same = |a: &CrawlSettings| CrawlSettings { delay_ms: 0, timeout_secs: 0, ..a.clone() };
+            let cp = read_checkpoint(w).filter(|cp| cp.start == key(&start).as_str() && same(&cp.crawl) == same(c));
+            staging.trim_after(cp.as_ref().map_or(0, |cp| cp.mark))?;
+            (Staged::with_staging("web", staging)?, cp)
+        }
+    };
 
     obs.event(Event::Phase { phase: Phase::Checking });
     let (robots, _) = fetch_robots(&http, &start);
@@ -609,7 +721,7 @@ pub fn import_observed(start: &str, recipe: &Recipe, obs: &dyn Observer) -> Resu
 
     let mut queue: VecDeque<(Url, usize, RefKind)> = VecDeque::from([(key(&start), 0, RefKind::Link)]);
     let mut seen: HashSet<String> = HashSet::from([key(&start).to_string()]);
-    if c.use_sitemap {
+    if c.use_sitemap && resumed.is_none() {
         for u in read_sitemaps(&http, &start, &robots) {
             let wanted = same_site(&u, &start)
                 && u.path().starts_with(&prefix)
@@ -634,11 +746,68 @@ pub fn import_observed(start: &str, recipe: &Recipe, obs: &dyn Observer) -> Resu
     let mut origin_of: BTreeMap<String, Url> = BTreeMap::new();
 
     let mut done = 0u64;
+    let mut captured = 0u64;
+    if let Some(cp) = resumed {
+        let kind = |resource: bool| if resource { RefKind::Resource } else { RefKind::Link };
+        queue = cp.queue.into_iter().filter_map(|(u, d, r)| Some((Url::parse(&u).ok()?, d, kind(r)))).collect();
+        seen = cp.seen.into_iter().collect();
+        trap.variants = cp.trap;
+        (trapped, external, scripts_left, too_deep, fetched, done, entry, captured) =
+            (cp.trapped, cp.external, cp.scripts_left, cp.too_deep, cp.fetched, cp.done, cp.entry, cp.captured);
+        origin_of = cp.origin_of.into_iter().filter_map(|(p, u)| Some((p, Url::parse(&u).ok()?))).collect();
+        (staged.notes, staged.skipped, staged.url_map, staged.facts) = (cp.notes, cp.skipped, cp.url_map, cp.facts);
+        for (code, n) in cp.warnings {
+            staged.warnings.add(&code, n);
+        }
+        obs.event(Event::Resumed { captured, queued: queue.len() as u64 });
+    }
+    // Written between pages, so what it says always matches the staging
+    // area up to its mark.
+    macro_rules! checkpoint {
+        () => {
+            if let Some(w) = work {
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+                write_checkpoint(w, &Checkpoint {
+                    version: CHECKPOINT_VERSION,
+                    start: key(&start).to_string(),
+                    crawl: c.clone(),
+                    mark: staged.staging.mark(),
+                    saved_at: now,
+                    queue: queue.iter().map(|(u, d, k)| (u.to_string(), *d, *k == RefKind::Resource)).collect(),
+                    seen: seen.iter().cloned().collect(),
+                    trap: trap.variants.clone(),
+                    trapped: trapped.clone(),
+                    external: external.clone(),
+                    scripts_left,
+                    too_deep,
+                    fetched,
+                    done,
+                    entry: entry.clone(),
+                    origin_of: origin_of.iter().map(|(p, u)| (p.clone(), u.to_string())).collect(),
+                    captured,
+                    notes: staged.notes.clone(),
+                    warnings: staged.warnings.iter().map(|(k, v)| (k.to_string(), v)).collect(),
+                    skipped: staged.skipped,
+                    url_map: staged.url_map.clone(),
+                    facts: staged.facts.clone(),
+                })?;
+            }
+        };
+    }
+    let mut last_save = Instant::now();
     let report = |url: &Url, depth: usize, done: u64, queued: usize, result: Fetch| {
         obs.event(Event::Fetched { url: url.to_string(), depth, done, queued: queued as u64, result });
     };
-    while let Some((url, depth, _)) = queue.pop_front() {
-        progress::check(obs)?;
+    loop {
+        if work.is_some() && last_save.elapsed() >= SAVE_EVERY {
+            checkpoint!();
+            last_save = Instant::now();
+        }
+        if let Err(e) = progress::check(obs) {
+            checkpoint!();
+            return Err(e);
+        }
+        let Some((url, depth, _)) = queue.pop_front() else { break };
         if let Some(limit) = c.max_pages.filter(|&m| fetched >= m) {
             let left = queue.len() as u64 + 1;
             obs.event(Event::LimitReached { limit, left });
@@ -648,6 +817,7 @@ pub fn import_observed(start: &str, recipe: &Recipe, obs: &dyn Observer) -> Resu
                 format!("the page limit you set ({limit}) was reached; {left} queued URLs were not fetched"),
                 left,
             );
+            queue.clear();
             break;
         }
         done += 1;
@@ -847,7 +1017,15 @@ pub fn import_observed(start: &str, recipe: &Recipe, obs: &dyn Observer) -> Resu
                 queue.push_back((target, next_depth, kind));
             }
         }
+        captured += 1;
         report(&url, depth, done, queue.len(), Fetch::Captured { path, mime, bytes: size });
+    }
+    // The crawl is done and kept; the rest (notes, links pointed at the
+    // pack, the build) is done on a copy, so a stop from here on goes on
+    // from this point without fetching anything again.
+    if work.is_some() {
+        checkpoint!();
+        staged.staging = staged.staging.fork_temp()?;
     }
 
     if entry.is_none() {

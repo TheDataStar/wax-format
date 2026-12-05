@@ -59,6 +59,9 @@ pub enum Event {
     Built { written: u64, total: u64 },
     /// Videos made smaller so far (or kept), out of `total`.
     Videos { done: u64, total: u64 },
+    /// A kept capture goes on from where it stopped: `captured` files were
+    /// already saved and `queued` addresses are still waiting.
+    Resumed { captured: u64, queued: u64 },
 }
 
 /// Receives events and answers "should I stop?".

@@ -179,7 +179,7 @@ async fn a_website_goes_from_address_to_a_pack_the_preview_serves() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn stopping_a_build_leaves_no_pack_and_says_so() {
+async fn stopping_a_build_leaves_no_pack_keeps_the_capture_and_goes_on() {
     let base = garden(Duration::from_millis(40));
     let d = tempfile::tempdir().unwrap();
     let s = Arc::new(Studio::open(d.path()).unwrap());
@@ -199,8 +199,31 @@ async fn stopping_a_build_leaves_no_pack_and_says_so() {
     assert_eq!(pj["project"]["status"], "stopped");
     assert!(pj["pack"].is_null());
     assert!(s.reader().packs().is_empty());
-    let left: Vec<_> = std::fs::read_dir(d.path().join("projects").join(&id).join("build")).unwrap().collect();
-    assert!(left.is_empty(), "nothing half-built is left");
+    let build = d.path().join("projects").join(&id).join("build");
+    let left: Vec<String> = std::fs::read_dir(&build).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    assert_eq!(left, ["capture"], "nothing half-built is left, only the capture kept to go on with");
+    let kept = &pj["saved_capture"];
+    assert!(kept["captured"].as_u64().unwrap() >= 1, "{kept}");
+    assert!(pj["project"]["last_error"].as_str().unwrap().contains("next capture goes on from there"));
+
+    // going on finishes it, from where it stopped
+    call(&s, "build", json!({ "id": id })).await;
+    let j = wait(&s, &id).await;
+    assert_eq!(j["status"], "done", "{j}");
+    assert_eq!(j["resumed"], kept["captured"]);
+    assert!(!build.join("capture").exists(), "the kept capture goes once the pack is written");
+    assert!(call(&s, "project", json!({ "id": id })).await["saved_capture"].is_null());
+
+    // stopped again, then started over: nothing kept is used
+    call(&s, "build", json!({ "id": id, "fresh": true })).await;
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    call(&s, "stop", json!({ "project": id })).await;
+    wait(&s, &id).await;
+    assert!(build.join("capture").exists());
+    call(&s, "build", json!({ "id": id, "fresh": true, "start_over": true })).await;
+    let j = wait(&s, &id).await;
+    assert_eq!(j["status"], "done", "{j}");
+    assert!(j["resumed"].is_null(), "started over");
 }
 
 #[tokio::test(flavor = "multi_thread")]

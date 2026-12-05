@@ -352,7 +352,16 @@ try {
   await p.waitForSelector("text=Saved page");
   await p.click("#stop");
   await p.waitForSelector("text=You stopped the build", { timeout: 20000 });
-  ok(await p.isVisible(".chip.stopped"), "a stopped capture says so and keeps nothing half-made");
+  ok(await p.isVisible(".chip.stopped"), "a stopped capture says so");
+  await p.waitForSelector("#kept-capture");
+  ok(/files? (was|were) saved before it stopped/.test(await p.textContent(".done-hero")), "and what it had saved is kept");
+  await shot("18-stopped-kept", true);
+  await p.click("#go-on");
+  await p.waitForSelector("#resumed", { timeout: 20000 });
+  ok(/before it stopped/.test(await p.textContent("#resumed")), "going on starts from where it stopped");
+  await shot("19-going-on");
+  await p.waitForSelector("text=Nothing changed since the last capture", { timeout: 90000 });
+  ok(!(await p.isVisible("#kept-capture")), "and finishes the capture, with nothing left over");
 
   ok(errors.length === 0, `no errors in the page (${errors.join(" | ")})`);
   console.log(`\n${passed} checks passed`);

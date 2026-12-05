@@ -222,7 +222,12 @@ impl Studio {
             }
             "build" => {
                 let fresh: bool = opt(a, "fresh")?.unwrap_or(false);
-                serde_json::to_value(self.start_build(&arg::<String>(a, "id")?, fresh)?.snapshot(0))?
+                let id: String = arg(a, "id")?;
+                if opt(a, "start_over")?.unwrap_or(false) {
+                    self.refuse_while_building(&id)?;
+                    wss_core::importers::web::forget_capture(&self.capture_dir(&id)?);
+                }
+                serde_json::to_value(self.start_build(&id, fresh)?.snapshot(0))?
             }
             "undo_update" => {
                 let id: String = arg(a, "id")?;
@@ -347,6 +352,7 @@ impl Studio {
             "pack": pack,
             "job": job,
             "recipe_file": self.projects.recipe_path(id)?,
+            "saved_capture": wss_core::importers::web::saved_capture(&self.capture_dir(id)?),
         }))
     }
 
@@ -355,6 +361,12 @@ impl Studio {
     /// what changed is added, and it can be undone), unless `fresh` asks for
     /// a pack built from nothing; that keeps the pack's identity, so a box
     /// takes it as a newer edition of the same pack.
+    /// Where a website capture keeps what it has saved until its pack is
+    /// written, so a stopped capture goes on from there.
+    fn capture_dir(&self, id: &str) -> Result<PathBuf> {
+        Ok(self.projects.build_dir(id)?.join("capture"))
+    }
+
     pub fn start_build(self: &Arc<Self>, id: &str, fresh: bool) -> Result<Arc<Job>> {
         let p = self.projects.get(id)?;
         let recipe = self.projects.recipe(id)?;
@@ -440,7 +452,12 @@ impl Studio {
             Err(e) => {
                 let stopped = wss_core::progress::is_cancelled(&e);
                 let why = if stopped {
-                    if is_update { "you stopped it; the pack is as it was".to_string() } else { "you stopped it; nothing was written".to_string() }
+                    let kept = self.capture_dir(&p.id).ok().and_then(|w| wss_core::importers::web::saved_capture(&w));
+                    match (kept, is_update) {
+                        (Some(k), _) => format!("you stopped it; the {} files saved so far are kept, and the next capture goes on from there", k.captured),
+                        (None, true) => "you stopped it; the pack is as it was".to_string(),
+                        (None, false) => "you stopped it; nothing was written".to_string(),
+                    }
                 } else {
                     format!("{e:#}")
                 };
@@ -501,7 +518,8 @@ impl Studio {
         current: Option<String>,
     ) -> Result<BuildSummary> {
         let next = wss_core::manage::next_edition(current.as_deref(), project::now());
-        let out = wss_core::refresh_as(pack, &p.source, recipe, job, Some(&next))?;
+        let work = self.capture_dir(&p.id)?;
+        let out = wss_core::refresh_kept(pack, &p.source, recipe, job, Some(&next), Some(&work))?;
         let u = &out.update;
         let file = pack.file_name().and_then(|f| f.to_str()).unwrap_or_default().to_string();
         let lib_report = wss_core::report::path_for(pack);
@@ -565,7 +583,8 @@ impl Studio {
         let file = format!("{}.wax", p.id);
         let out = build.join(&file);
         let _ = std::fs::remove_file(&out);
-        let o = wss_core::convert_observed(&p.source, &out, &recipe, job)?;
+        let work = self.capture_dir(&p.id)?;
+        let o = wss_core::convert_kept(&p.source, &out, &recipe, job, Some(&work))?;
         let lib = self.reader.library_dir();
         if let Some(prev) = &p.last_build {
             let _ = std::fs::remove_file(lib.join(&prev.pack_file));

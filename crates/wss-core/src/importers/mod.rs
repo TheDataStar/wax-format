@@ -21,7 +21,7 @@ use wax_builder::Warnings;
 
 /// What a source states about itself. `None` means the source is silent and
 /// the recipe must supply the value (or the build stops).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct SourceFacts {
     pub name: Option<String>,
     pub license: Option<String>,
@@ -98,9 +98,14 @@ pub fn shrink_videos(staged: &mut Staged, v: &zim2wax::media::VideoShrink, obs: 
 
 impl Staged {
     pub fn new(importer: &'static str) -> anyhow::Result<Self> {
+        Self::with_staging(importer, Staging::create()?)
+    }
+
+    /// [`new`](Self::new) on a staging area made elsewhere (a kept one).
+    pub fn with_staging(importer: &'static str, staging: Staging) -> anyhow::Result<Self> {
         Ok(Staged {
             importer,
-            staging: Staging::create()?,
+            staging,
             facts: SourceFacts::default(),
             notes: Notes::default(),
             warnings: Warnings::new(),
