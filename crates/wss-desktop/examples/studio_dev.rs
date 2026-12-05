@@ -60,8 +60,25 @@ async fn call(State(app): State<App>, AxPath(cmd): AxPath<String>, body: axum::b
     json(status, &v)
 }
 
+/// What the file picker "chooses": `WSS_DEV_PICK_<KIND>`, or each of its
+/// `|`-separated paths in turn (the last one again after that).
 async fn pick(AxPath(kind): AxPath<String>) -> Response<Body> {
-    let v = std::env::var(format!("WSS_DEV_PICK_{}", kind.to_ascii_uppercase())).ok();
+    static TURN: std::sync::Mutex<Vec<(String, usize)>> = std::sync::Mutex::new(Vec::new());
+    let v = std::env::var(format!("WSS_DEV_PICK_{}", kind.to_ascii_uppercase())).ok().map(|all| {
+        let list: Vec<&str> = all.split('|').collect();
+        let mut turns = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let n = match turns.iter_mut().find(|(k, _)| *k == kind) {
+            Some((_, n)) => {
+                *n += 1;
+                *n
+            }
+            None => {
+                turns.push((kind.clone(), 0));
+                0
+            }
+        };
+        list[n.min(list.len() - 1)].to_string()
+    });
     json(StatusCode::OK, &serde_json::json!(v))
 }
 

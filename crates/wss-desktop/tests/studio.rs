@@ -393,3 +393,49 @@ async fn capturing_again_updates_the_pack_and_an_update_can_be_undone_signed_and
     call(&s, "save_notes", json!({ "id": id, "notes": "Check the newt photo." })).await;
     assert_eq!(call(&s, "project", json!({ "id": id })).await["project"]["notes"], "Check the newt photo.");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_zim_pack_builds_keeps_building_and_takes_a_newer_zim_as_an_update() {
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../zim2wax/tests/fixtures");
+    let zim = fixtures.join("small-ns6.1.zim");
+    let other = fixtures.join("small-ns5.zim");
+    let d = tempfile::tempdir().unwrap();
+    let s = Arc::new(Studio::open(d.path().join("data")).unwrap());
+    // what the window sends for a ZIM that states no licence
+    let r = json!({ "pack": { "category": "reference", "arch": "any", "min_ram_bytes": 67108864, "min_storage_bytes": 67108864, "license": "CC-BY-SA-4.0" } });
+    let p = call(&s, "create_project", json!({ "name": "Test ZIM file", "source": zim.to_str().unwrap(), "recipe": r })).await;
+    let id = p["id"].as_str().unwrap().to_string();
+    call(&s, "build", json!({ "id": id })).await;
+    let j = wait(&s, &id).await;
+    assert_eq!(j["status"], "done", "{j}");
+    let first = call(&s, "project", json!({ "id": id })).await;
+    let uuid = first["project"]["last_build"]["archive_uuid"].as_str().unwrap().to_string();
+    assert_eq!(first["project"]["last_build"]["version"], "2021.06.2", "a ZIM's edition is its own");
+
+    // the settings saved as the window saves them, then built again
+    let mut recipe = first["project"]["recipe"].clone();
+    recipe["pack"]["category"] = json!("education");
+    call(&s, "save_project", json!({ "id": id, "name": "Test ZIM file", "recipe": recipe })).await;
+    call(&s, "build", json!({ "id": id })).await;
+    let j = wait(&s, &id).await;
+    assert_eq!(j["status"], "done", "{j}");
+
+    // a newer copy of the source: an update of the same pack
+    let before = call(&s, "project", json!({ "id": id })).await["project"]["editions"].as_array().unwrap().len();
+    let refused = s.call("set_source", json!({ "id": id, "source": d.path().to_str().unwrap() })).await.unwrap_err();
+    assert!(refused.contains("choose another ZIM file"), "{refused}");
+    call(&s, "set_source", json!({ "id": id, "source": other.to_str().unwrap() })).await;
+    call(&s, "build", json!({ "id": id })).await;
+    let j = wait(&s, &id).await;
+    assert_eq!(j["status"], "done", "{j}");
+    assert_eq!(j["summary"]["update"]["appended"], true, "{j}");
+    let p = call(&s, "project", json!({ "id": id })).await;
+    assert_eq!(p["project"]["last_build"]["archive_uuid"], uuid, "the same pack");
+    assert_eq!(p["project"]["editions"].as_array().unwrap().len(), before + 1);
+    assert_eq!(p["project"]["source"], other.to_str().unwrap());
+
+    // and built from nothing, it is still the same pack
+    call(&s, "build", json!({ "id": id, "fresh": true })).await;
+    let j = wait(&s, &id).await;
+    assert_eq!(j["status"], "done", "{j}");
+}

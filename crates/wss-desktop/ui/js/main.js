@@ -1128,6 +1128,39 @@ function videoForm(b) {
   return { el, read: () => ({ smaller_videos: box.checked, video_height: parseInt(height.value, 10) }) };
 }
 
+/** The file a pack is made from, and choosing a newer copy of it. */
+function sourceCard(P) {
+  const k = KIND[P.kind];
+  const what = P.kind === "folder" ? "folder" : P.kind === "epub" ? "book" : "file";
+  const found = h("div", { id: "new-source" });
+  const choose = h("button", { type: "button", id: "choose-source" }, ic(k.icon), P.kind === "folder" ? "Choose another folder…" : `Choose a newer ${k.label.replace(/^[A-Z](?=[a-z])/, (x) => x.toLowerCase())}…`);
+  choose.addEventListener("click", async () => {
+    const source = await attempt(() => pick(P.kind));
+    if (!source) return;
+    found.replaceChildren(h("p.mono", source), h("p.muted", "Reading what it says about itself…"));
+    let c;
+    try {
+      c = await call("check_file", { source });
+    } catch (e) {
+      found.replaceChildren(h("p.mono", source), h("ul.checks", h("li.bad", ic("warn"), String(e.message || e))));
+      return;
+    }
+    const use = h("button.primary", { type: "button", id: "use-source", disabled: c.problems.length > 0 || c.kind !== P.kind }, ic("check"), `Use this ${what}`);
+    use.addEventListener("click", async () => {
+      if (!(await attempt(() => call("set_source", { id: P.id, source })))) return;
+      toast(`Now made from the newer ${what}. Build again to add what changed as the next edition.`);
+      go(`#/p/${P.id}`);
+    });
+    found.replaceChildren(h("p.mono", source),
+      c.kind !== P.kind ? h("ul.checks", h("li.bad", ic("warn"), `That is not a ${k.label.toLowerCase()}.`)) : fileChecks(c, P.kind),
+      h("div.bar", h("span.grow"), use));
+  });
+  return h("section.card", h("h2", `The ${what} it's made from`),
+    h("p.mono", P.source),
+    h("p.muted", `When a newer copy comes out (next month's ZIM, a corrected book), choose it here. The next build adds only what changed, as the next edition of the same pack, so a box downloads just the difference.`),
+    h("div.bar", choose), found);
+}
+
 function settingsTab(body, data) {
   const P = data.project;
   const R = P.recipe;
@@ -1139,6 +1172,7 @@ function settingsTab(body, data) {
   body.replaceChildren(
     h("section.card", h("h2", "About this pack"), h("p.muted", "Changes apply the next time it's built."), form.el),
     cf ? h("section.card", h("h2", "What's captured"), cf.el) : null,
+    P.kind !== "website" ? sourceCard(P) : null,
     vf.el,
     h("section.card", h("h2", "The recipe file"), h("p.muted", "Everything above is saved in one file the command-line tool reads too, so the same pack can be built again anywhere:"), h("p.mono", data.recipe_file)),
     P.last_build ? h("section.card", h("h2", "Start over"),
