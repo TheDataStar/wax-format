@@ -116,6 +116,15 @@ targets (Fitts's law). Look and tokens are the WebOS shell's.
   A ZIM "with videos" was coming out without them. The overview says how
   many videos and sound files a pack has and how much of it they are, and
   Pages has a "Video and sound" filter.
+* **No page limit on a website capture** (stage 7). The 1,000-page,
+  8-click default was never a format limit (a pack has none; SPEC uses u64
+  offsets and a SQLite index): it guarded against sites that make up
+  addresses forever. A trap guard does that job now (500 query versions of
+  one path, a folder repeated a fourth time, paths past 1,024 characters),
+  so a site of any size is captured whole. A limit can still be set per
+  pack and is reported when reached, as is anything the guard stops. The
+  pause between requests stays (1 s, or longer when the site's robots.txt
+  asks), because it is what keeps a big capture from hammering the site.
 * **Signing happens when the pack is saved for a box**, not at every build,
   and the key's password is asked each time and never stored. Updates and
   undo remove the old signature, which no longer matches.
@@ -167,7 +176,15 @@ the source and licence when they live on another page.
    sound" filter in Pages, and a video or sound file chosen there keeps its
    own address in the preview.
 
+7. **No page limit (done, this stage):** limits off by default, the trap
+   guard, a depth limit that is reported instead of silently skipping.
+
 ## 5. Open, not invented
+
+* **One file over 256 MiB on a website** is still refused: a fetched file is
+  held whole while it is staged (SQLite blobs, 1 GB ceiling). Long lecture
+  videos on a site need staging that streams big files to disk; ZIMs and
+  folders are not affected the same way (zim2wax reads its own clusters).
 
 * **Smaller video for a box's radio**: nothing is re-encoded. A 480p copy
   (and the `transcode_failed` code, contract §11) is a later step; the size,
@@ -202,7 +219,7 @@ the source and licence when they live on another page.
 * `cargo test -p wss-core`: observed builds write the same bytes, every URL
   is reported, a stopped build leaves nothing, the site check.
 * `crates/wss-desktop/tests/ui-e2e/run.sh`: the real page in Chromium through
-  the development server, 52 checks from an empty home through Pages,
+  the development server, 54 checks from an empty home through Pages,
   Things to check and Search, a changed site captured again as an update and
   undone, notes, saving for a box, the sitemap noticed, a page only scripts
   would fill, pictures from another site added and captured, a real WebM video and Ogg
