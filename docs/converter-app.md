@@ -167,9 +167,9 @@ redirect to a sign-in page anywhere in a crawl is skipped and said plainly
 (the start page stops the capture); a page served as plain text or bytes is
 read as a page; starting from `sitemap.xml` (or robots.txt's `Sitemap:`
 lines, following sitemap indexes, compressed ones not read) with the page
-count shown first. **Still open from the review:** "save the page as I see
-it" through a headless browser, scripts an app loads later, and entering
-the source and licence when they live on another page.
+count shown first. **Still open from the review:** scripts an app loads
+later (moot for pages saved as they look, stage 10), `#…` views of one
+page, and entering the source and licence when they live on another page.
 
 6. **Video and sound (done, this stage):** carried verbatim everywhere,
    counted on the overview with their share of the pack, a "Video and
@@ -195,6 +195,23 @@ the source and licence when they live on another page.
    **1,209 MiB before, 89 MiB after** (folder), 89 MiB from a website (which
    refused it before, over 256 MiB). Pages and stylesheets over 256 MiB are
    still refused, since they are read whole to find their links.
+10. **Pages saved as they look (done, this stage):** "Save pages as they
+   look" in what's captured (off by default). Each page is fetched as
+   before, then opened in a headless Google Chrome, Microsoft Edge or
+   Chromium already on the computer (found as `$WSS_BROWSER`, else in the
+   usual places; not bundled, Firefox cannot hand the finished page back),
+   given up to 10 s of the browser's own clock for its scripts, and what it
+   then holds is saved **without its scripts or `<noscript>` text**, marked
+   UTF-8. Its links, pictures and styles are followed as usual, so a site
+   whose links are made by scripts is now crawled at all. The browser runs
+   with a fresh empty profile (none of the person's sign-ins), no sound,
+   sandboxed except as root on Linux. A page the browser cannot show is kept
+   as the site sent it, scripts and all, and listed ("not rendered", in the
+   import report only: no §11 code, since the page is carried whole). The
+   site check counts the start page's words as sent and as shown, and when
+   a page builds itself with scripts offers this in one click; Things to
+   check points to it from "Pages that show almost nothing". Asking for it
+   with no browser found is refused in words.
 
 ## 5. Open, not invented
 
@@ -219,9 +236,11 @@ the source and licence when they live on another page.
   search tables, about 50 KB whatever changed. Nothing on a large pack; on a
   very small site an update can be most of the pack's size. Measured on the
   browser check's 16-file site, not on real sites yet.
-* **Pages built by scripts in the browser and sites behind a login** are not
-  captured (`wss-core` NOTES, "Not yet"); the check and the problems list say
-  what was missed.
+* **Sites behind a login** are not captured (`wss-core` NOTES, "Not yet");
+  pages built by scripts are, with "Save pages as they look" (stage 10).
+  Still not: a page's `#…` views, and anything that needs a click or a
+  scroll to appear. The browser loads each page and its files itself, beside
+  the crawl's own paced requests; it is not held to the crawl's pause.
 
 ## 6. Checks
 
@@ -235,10 +254,10 @@ the source and licence when they live on another page.
 * `cargo test -p wss-core`: observed builds write the same bytes, every URL
   is reported, a stopped build leaves nothing, the site check.
 * `crates/wss-desktop/tests/ui-e2e/run.sh`: the real page in Chromium through
-  the development server, 54 checks from an empty home through Pages,
+  the development server, 62 checks from an empty home through Pages,
   Things to check and Search, a changed site captured again as an update and
   undone, notes, saving for a box, the sitemap noticed, a page only scripts
-  would fill, pictures from another site added and captured, a real WebM video and Ogg
+  would fill offered and then saved as it looks, pictures from another site added and captured, a real WebM video and Ogg
   sound file (made by ffmpeg) opened from the pack, the video skipped ahead
   with the box answering in parts (206), to a stopped
   capture, no page errors. `SHOTS=<folder>` also saves screenshots.

@@ -219,6 +219,17 @@ pub fn rewrite_css(css: &str, f: &mut dyn FnMut(RefKind, &str) -> Option<String>
 /// Comments are left as they are. Returns the page and how many scripts
 /// went.
 pub fn strip_scripts(html: &str) -> (String, usize) {
+    strip(html, true)
+}
+
+/// [`strip_scripts`] for a page saved after its scripts ran
+/// (`importers::render`): the `<noscript>` fallbacks go too, contents and
+/// all, since the page already shows what the scripts made.
+pub fn strip_scripts_after_render(html: &str) -> String {
+    strip(html, false).0
+}
+
+fn strip(html: &str, show_noscript: bool) -> (String, usize) {
     let lower = html.to_ascii_lowercase();
     let b = lower.as_bytes();
     let mut out = String::with_capacity(html.len());
@@ -260,6 +271,9 @@ pub fn strip_scripts(html: &str) -> (String, usize) {
                 n += 1;
             }
             i = end;
+        } else if !show_noscript && tag_at(at, "<noscript") {
+            let close = lower[at..].find("</noscript").map(|e| at + e).unwrap_or(b.len());
+            i = if close < b.len() { tag_end(close) } else { b.len() };
         } else if tag_at(at, "<noscript") || tag_at(at, "</noscript") {
             i = tag_end(at);
         } else if tag_at(at, "<link") {
@@ -298,6 +312,37 @@ pub fn collect_css(css: &str) -> Vec<String> {
         None
     });
     v
+}
+
+/// Fewer words than this and a page shows almost nothing: its content is
+/// probably built by scripts.
+pub const FEW_WORDS: u64 = 8;
+
+/// What a page says when it cannot work without scripts.
+const NEEDS_SCRIPTS: [&str; 6] = [
+    "enable javascript",
+    "javascript is required",
+    "requires javascript",
+    "turn on javascript",
+    "javascript to run this app",
+    "javascript must be enabled",
+];
+
+/// How many words a page shows, and whether it says it needs scripts.
+pub fn page_words(html: &str) -> (u64, bool) {
+    let text = wax_core::text::html_to_text(html);
+    // what the page says, plus what it says only to a browser without scripts
+    let mut said = text.to_lowercase();
+    let raw = html.to_lowercase();
+    let mut rest = raw.as_str();
+    while let Some(a) = rest.find("<noscript") {
+        rest = &rest[a..];
+        let end = rest.find("</noscript").unwrap_or(rest.len());
+        said.push(' ');
+        said.push_str(&rest[..end]);
+        rest = &rest[end..];
+    }
+    (text.split_whitespace().count() as u64, NEEDS_SCRIPTS.iter().any(|p| said.contains(p)))
 }
 
 #[cfg(test)]
@@ -344,6 +389,14 @@ mod tests {
             r#"<head><script type="application/ld+json">{"a":1}</script><link rel="stylesheet" href="s.css"></head><body><!-- <script>kept</script> --><p>Turn on scripts</p><p data-x='>'>Text</p><scripted-thing>ok</scripted-thing></body>"#
         );
         assert_eq!(strip_scripts("<p>none</p>"), ("<p>none</p>".to_string(), 0));
+    }
+
+    #[test]
+    fn after_render_noscript_fallbacks_go_too() {
+        let h = r#"<body><div id="app"><h1>Built</h1></div><noscript>You need to enable JavaScript.</noscript><script src="a.js"></script><p>end</p></body>"#;
+        assert_eq!(strip_scripts_after_render(h), r#"<body><div id="app"><h1>Built</h1></div><p>end</p></body>"#);
+        let (words, asks) = page_words(&strip_scripts_after_render(h));
+        assert_eq!((words, asks), (2, false));
     }
 
     #[test]

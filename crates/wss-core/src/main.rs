@@ -181,6 +181,10 @@ struct RecipeArgs {
     /// Website capture: pause between requests, in ms.
     #[arg(long)]
     delay_ms: Option<u64>,
+    /// Website capture: save each page as it looks once its scripts have
+    /// run, through a headless Chrome, Edge or Chromium (or $WSS_BROWSER).
+    #[arg(long)]
+    render_pages: bool,
 }
 
 impl RecipeArgs {
@@ -264,6 +268,9 @@ impl RecipeArgs {
         c.exclude.extend(self.exclude);
         if let Some(v) = self.delay_ms {
             c.delay_ms = v;
+        }
+        if self.render_pages {
+            c.render_pages = true;
         }
         r.validate()?;
         Ok(r)

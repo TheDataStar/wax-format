@@ -1038,3 +1038,76 @@ fn a_capture_can_leave_scripts_out_fetch_named_file_hosts_and_start_from_the_sit
     assert_eq!(hidden.title.as_deref(), Some("Hidden"));
     assert_only_contract_codes(&build_report(&out));
 }
+
+fn browser_or_skip(test: &str) -> bool {
+    match wss_core::importers::render::find_browser() {
+        Some(_) => true,
+        None if std::env::var_os("WSS_REQUIRE_BROWSER").is_some() => panic!("{test}: a browser is required (WSS_REQUIRE_BROWSER) but none was found"),
+        None => {
+            eprintln!("SKIPPED ({test}): no Chrome, Edge or Chromium found; set WSS_BROWSER or put one on PATH");
+            false
+        }
+    }
+}
+
+#[test]
+fn pages_built_by_scripts_are_saved_as_they_look() {
+    if !browser_or_skip("pages_built_by_scripts_are_saved_as_they_look") {
+        return;
+    }
+    let shell = |title: &str| {
+        format!(
+            r#"<!doctype html><html lang="en"><head><meta charset="windows-1252"><title>{title}</title><script src="/js/build.js"></script></head><body><div id="app"></div><noscript>You need to enable JavaScript to run this app.</noscript></body></html>"#
+        )
+        .into_bytes()
+    };
+    let base = serve(vec![
+        ("/robots.txt", "text/plain", b"User-agent: *\nAllow: /\n".to_vec()),
+        ("/guide/", "text/html", shell("Garden birds")),
+        ("/guide/wren.html", "text/html", shell("Wren")),
+        (
+            "/js/build.js",
+            "text/javascript",
+            br#"addEventListener("DOMContentLoaded", () => setTimeout(() => {
+  const here = location.pathname.endsWith("wren.html");
+  document.getElementById("app").innerHTML = here
+    ? "<h1>Wren</h1><p>The wren is small, brown and very loud for its size.</p>"
+    : "<h1>Garden birds</h1><p>Robins, wrens and blackbirds visit gardens all year.</p><a href=\"wren.html\">Wren</a><img src=\"/img/wren.png\" alt=\"wren\">";
+}, 200));"#
+                .to_vec(),
+        ),
+        ("/img/wren.png", "image/png", png()),
+    ]);
+    let mut r = recipe();
+    r.crawl.delay_ms = 0;
+
+    // the site check sees the empty shell and what it shows once built
+    let p = wss_core::importers::web::probe(&format!("{base}/guide/"), &r).unwrap();
+    assert!(p.needs_scripts && p.browser.is_some(), "{p:?}");
+    assert!(p.words_rendered.unwrap() >= 8, "{p:?}");
+
+    // a plain capture keeps the shell
+    let d = tempfile::tempdir().unwrap();
+    let plain = d.path().join("plain.wax");
+    convert(&format!("{base}/guide/"), &plain, &r).unwrap();
+    let rd = WaxReader::open(&plain).unwrap();
+    assert!(!rd.contains("guide/wren.html").unwrap(), "no link to follow in the shell");
+
+    // as it looks: the built page, its link followed, its picture saved
+    r.crawl.render_pages = true;
+    let out = d.path().join("rendered.wax");
+    let o = convert(&format!("{base}/guide/"), &out, &r).unwrap();
+    let rd = WaxReader::open(&out).unwrap();
+    let home = String::from_utf8(rd.read("guide/index.html").unwrap()).unwrap();
+    assert!(home.contains("<h1>Garden birds</h1>") && home.contains("visit gardens all year"), "{home}");
+    assert!(!home.contains("<script") && !home.contains("enable JavaScript"), "{home}");
+    let utf8 = home.find("charset=\"utf-8\"").expect("saved as UTF-8 and says so");
+    assert!(utf8 < home.find("windows-1252").unwrap(), "said before the page's own charset: {home}");
+    let wren = String::from_utf8(rd.read("guide/wren.html").unwrap()).unwrap();
+    assert!(wren.contains("very loud for its size"), "{wren}");
+    assert!(rd.contains("img/wren.png").unwrap());
+    assert!(!rd.contains("js/build.js").unwrap(), "the scripts that built the pages are not needed");
+    assert_eq!(rd.entry("guide/wren.html").unwrap().title.as_deref(), Some("Wren"));
+    assert!(o.notes.notes.iter().all(|n| n.kind != NoteKind::NotRendered), "{:?}", o.notes.notes);
+    assert_only_contract_codes(&build_report(&out));
+}

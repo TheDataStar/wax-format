@@ -29,6 +29,7 @@
 //! Not yet: re-crawls that ask the server what changed (B8), pages built by
 //! scripts at view time (a headless browser), logins.
 
+use super::render::{self, Renderer};
 use super::{bare_mime, html_title, is_html_mime, Staged};
 use crate::progress::{self, Event, Fetch, Observer, Phase};
 use crate::recipe::{CrawlSettings, Recipe};
@@ -393,6 +394,16 @@ pub struct Probe {
     /// Pages the site's sitemap lists in the part of the site captured,
     /// when it has a sitemap that lists any.
     pub sitemap_pages: Option<u64>,
+    /// Words the start page shows as the site sends it.
+    pub words: u64,
+    /// The start page shows almost nothing as sent, or says it needs
+    /// JavaScript: its content is built by scripts in the browser.
+    pub needs_scripts: bool,
+    /// The browser that would save pages as they look, when one is found.
+    pub browser: Option<String>,
+    /// Words the start page shows once its scripts have run, when it needs
+    /// scripts and a browser was found to try it.
+    pub words_rendered: Option<u64>,
     /// When the start page cannot be fetched or is on another site.
     pub problem: Option<String>,
 }
@@ -433,6 +444,10 @@ pub fn probe(start: &str, recipe: &Recipe) -> Result<Probe> {
         links_in_scope: 0,
         links_elsewhere: 0,
         sitemap_pages: None,
+        words: 0,
+        needs_scripts: false,
+        browser: render::find_browser().map(|b| render::browser_name(&b)),
+        words_rendered: None,
         problem: None,
     };
     if !p.start_allowed {
@@ -470,6 +485,17 @@ pub fn probe(start: &str, recipe: &Recipe) -> Result<Probe> {
         let text = String::from_utf8_lossy(&bytes);
         p.title = html_title(&text);
         p.language = super::html_lang(&text).filter(|l| super::valid_language(l));
+        let (words, asks) = refs::page_words(&text);
+        p.words = words;
+        p.needs_scripts = words < refs::FEW_WORDS || asks;
+        if p.needs_scripts {
+            if let Some(b) = render::find_browser() {
+                let r = Renderer::new(b, Duration::from_secs(c.timeout_secs.max(1) + render::SCRIPT_TIME_MS / 1000 + 30))?;
+                if let Ok(dom) = r.render(&final_url) {
+                    p.words_rendered = Some(refs::page_words(&refs::strip_scripts_after_render(&dom)).0);
+                }
+            }
+        }
         // the start page itself (a "Home" link) is not a page to follow
         let mut seen = HashSet::from([start.to_string(), final_url.to_string()]);
         for (kind, raw) in refs::collect_html(&text) {
@@ -507,6 +533,17 @@ pub fn import_observed(start: &str, recipe: &Recipe, obs: &dyn Observer) -> Resu
     let c: &CrawlSettings = &recipe.crawl;
     let prefix = c.path_prefix.clone().unwrap_or_else(|| default_prefix(&start));
     let http = Http::new(Duration::from_secs(c.timeout_secs.max(1)));
+    let renderer = if c.render_pages {
+        let Some(browser) = render::find_browser() else {
+            bail!(
+                "saving pages as they look needs Chrome, Edge or Chromium, which was not found; install one (or set WSS_BROWSER to where it is), or turn \"Save pages as they look\" off"
+            );
+        };
+        let per_page = Duration::from_secs(c.timeout_secs.max(1) * 2 + render::SCRIPT_TIME_MS / 1000 + 30);
+        Some(Renderer::new(browser, per_page)?)
+    } else {
+        None
+    };
     let mut staged = Staged::new("web")?;
 
     obs.event(Event::Phase { phase: Phase::Checking });
@@ -647,7 +684,20 @@ pub fn import_observed(start: &str, recipe: &Recipe, obs: &dyn Observer) -> Resu
             report(&url, depth, done, queue.len(), Fetch::Skipped { reason: WHY.into() });
             continue;
         }
-        if c.leave_out_scripts && is_html_mime(&mime) {
+        // Saved as it looks: the finished page, without the scripts that
+        // built it (they would build it again on top). A page the browser
+        // cannot show is kept as the site sent it, scripts and all.
+        let mut rendered = false;
+        if let (Some(r), true) = (&renderer, home && is_html_mime(&mime)) {
+            match r.render(&final_url) {
+                Ok(dom) => {
+                    bytes = refs::strip_scripts_after_render(&dom).into_bytes();
+                    rendered = true;
+                }
+                Err(why) => staged.note(NoteKind::NotRendered, url.as_str(), why),
+            }
+        }
+        if c.leave_out_scripts && !rendered && is_html_mime(&mime) {
             let (page, n) = refs::strip_scripts(&String::from_utf8_lossy(&bytes));
             scripts_left += n as u64;
             bytes = page.into_bytes();

@@ -2,9 +2,10 @@
 //! plain words (WSS spec: "nothing is dropped silently").
 //!
 //! This is **not** the Contract §11 build report, whose warning codes are a
-//! closed list the catalog's intake routes on. Every note kind here maps to
-//! one of those codes ([`crate::importers::contract_code`]), so the build
-//! report counts everything; this file adds the item names and reasons in
+//! closed list the catalog's intake routes on. Every note kind about a
+//! missing or altered item maps to one of those codes
+//! ([`crate::importers::contract_code`]), so the build report counts them
+//! all (only "not rendered", about how a carried page looks, has none); this file adds the item names and reasons in
 //! plain words for the person running the build, plus a captured website's
 //! URL → pack path map. It is written beside the pack as
 //! `<pack>.wss-report.json` and never read by a box or intake (contract §11,
@@ -49,6 +50,10 @@ pub enum NoteKind {
     LeftOut,
     /// Carried as it was: making it smaller was asked for and failed.
     TranscodeFailed,
+    /// Carried as the site sent it: saving it as it looks after its scripts
+    /// run was asked for, and the browser could not show it. No §11 code:
+    /// the page is there, only how it looks is in question.
+    NotRendered,
 }
 
 impl NoteKind {
@@ -64,6 +69,7 @@ impl NoteKind {
             NoteKind::ObfuscatedFont => "carried, but the book scrambles this font, so browsers use another one",
             NoteKind::LeftOut => "left out, as you chose",
             NoteKind::TranscodeFailed => "kept at its full size: it could not be made smaller",
+            NoteKind::NotRendered => "saved as the site sent it: the browser could not show it, so its scripts did not run",
         }
     }
 }

@@ -312,6 +312,7 @@ details.group[open] summary svg { transform: rotate(180deg); }
 button.link { border: 0; background: none; color: var(--accent-ink); text-decoration: underline; padding: 0; min-height: 0; font: inherit; font-size: 13px; font-family: var(--mono); cursor: pointer; }
 button.link.big { font: 600 16px var(--ui); text-decoration: none; }
 button.link.big:hover { text-decoration: underline; }
+button.link.inline { font: inherit; }
 .hits { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .hits li { padding: 14px 16px; border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--line); }
 .snip { margin: 6px 0 0; font-size: 14px; color: var(--ink-2); }

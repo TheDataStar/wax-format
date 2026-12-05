@@ -136,8 +136,9 @@ a GUI would receive.
 Publishing targets (box, USB shelf — layout undefined, WSS spec open question
 2 — catalog), video/audio re-encoding (they are carried verbatim since
 2026-12-04), Kolibri and IIAB migration, Markdown
-and office documents, re-crawls that ask the server what changed, the
-headless-browser check for web apps that call a server, exporting the update
+and office documents, re-crawls that ask the server what changed, a
+check for web apps that call a server at run time (pages built by scripts
+are saved as they look since 2026-12-05, `importers::render`), exporting the update
 as a separate delta file, and the desktop GUI. ZIM conversion and
 `wax-builder` still default to level 3 when run directly (ADR-0003 follow-up);
 `wss` always passes 19.
