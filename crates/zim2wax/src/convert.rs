@@ -1131,6 +1131,11 @@ pub struct Probe {
     pub derived_version: Result<String>,
     pub languages: Option<String>,
     pub illustration: Option<String>,
+    /// Every MIME type the ZIM holds (its MIME list, read from the header,
+    /// not by walking entries).
+    pub mime_types: Vec<String>,
+    /// Front articles (the ZIM's title-ordered article list), when it has one.
+    pub articles: Option<u64>,
 }
 
 pub fn probe(zim_path: &Path) -> Result<Probe> {
@@ -1157,7 +1162,13 @@ pub fn probe(zim_path: &Path) -> Result<Probe> {
     };
     let languages = metadata.get("Language").and_then(|l| languages_field(l));
     let illustration = find_illustration(&z)?.1;
+    let articles = match z.article_list_by_title() {
+        Ok(Some(l)) => l.len().ok().map(|n| n as u64),
+        _ => None,
+    };
     Ok(Probe {
+        mime_types: z.mime_table.clone(),
+        articles,
         version: (z.header.version_major, z.header.version_minor),
         dirents: z.header.article_count,
         metadata,

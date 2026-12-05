@@ -169,6 +169,7 @@ impl Studio {
                 serde_json::to_value(wss_core::importers::web::read_licence_page(&arg::<String>(a, "url")?, &Recipe::default())?)?
             }
             "detect" => json!(wss_core::detect(&arg::<String>(a, "source")?)?),
+            "check_file" => serde_json::to_value(wss_core::check::check_file(&arg::<String>(a, "source")?)?)?,
             "check_site" => {
                 let mut r = Recipe::default();
                 if let Some(c) = opt(a, "crawl")? {

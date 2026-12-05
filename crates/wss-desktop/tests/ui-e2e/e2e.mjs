@@ -363,6 +363,38 @@ try {
   await p.waitForSelector("text=Nothing changed since the last capture", { timeout: 90000 });
   ok(!(await p.isVisible("#kept-capture")), "and finishes the capture, with nothing left over");
 
+  // a book: what it says about itself, and only what it leaves out asked
+  await p.click("#nav-home");
+  await p.click('button.tile:has-text("EPUB")');
+  await p.click("text=Choose an EPUB book…");
+  await p.waitForSelector("#file-checks");
+  const bookSays = await p.textContent("#file-checks");
+  ok(bookSays.includes("It's called “The Seed Saver”") && bookSays.includes("It credits “Ada Writer”"), "a book's title and author are read from it");
+  ok(bookSays.includes("2 chapters"), "and what it holds");
+  ok(await p.isVisible('#lic-found button[data-use="CC-BY-SA-4.0"]'), "the licence its copyright page states is offered");
+  ok(!(await p.isVisible("#f-attr")), "the credit it states is not asked again");
+  await shot("20-book-check", true);
+  await p.click('#lic-found button[data-use="CC-BY-SA-4.0"]');
+  ok((await p.inputValue("#f-lic")) === "CC-BY-SA-4.0", "one click uses it");
+
+  // a ZIM that states no licence (as current Wikipedia ZIMs): asked, then built
+  await p.click("#nav-home");
+  await p.click('button.tile:has-text("ZIM")');
+  await p.click("text=Choose a ZIM file…");
+  await p.waitForSelector("#file-checks");
+  const zimSays = await p.textContent("#file-checks");
+  ok(zimSays.includes("Its edition is 2021.06.2") && zimSays.includes("doesn't state its licence"), "a ZIM's edition is read and the missing licence named");
+  ok(!(await p.isVisible("#f-name")) && !(await p.isVisible("#f-ver")), "a ZIM's own name and edition are not asked");
+  await p.click('label.choice:has-text("Reference")');
+  await p.click("text=Build the pack");
+  ok(await p.isVisible(".err:has-text(\"Choose the licence it is shared under\")"), "the licence it leaves out is required");
+  await shot("21-zim-check", true);
+  await p.selectOption("#f-lic", "CC-BY-SA-4.0");
+  await p.click("text=Build the pack");
+  await p.waitForSelector(".done-hero", { timeout: 60000 });
+  ok(/Test ZIM file/.test(await p.textContent("h1")), "the ZIM builds with the licence given");
+  await shot("22-zim-built");
+
   ok(errors.length === 0, `no errors in the page (${errors.join(" | ")})`);
   console.log(`\n${passed} checks passed`);
 } finally {

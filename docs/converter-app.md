@@ -228,7 +228,7 @@ page. The licence on another page was closed in stage 11.
    page the person gives (`wss_core::importers::licence`,
    `web::read_licence_page`).
 
-12. **A stopped capture goes on where it stopped (done, this stage):** a
+12. **A stopped capture goes on where it stopped (done):** a
    website capture keeps what it has saved, and its list of addresses still
    to visit, in the project's `build/capture/` folder (the staging area as a
    kept SQLite file plus big files, and `capture.json`), with a checkpoint
@@ -244,6 +244,22 @@ page. The licence on another page was closed in stage 11.
    write a pack byte-identical to a capture never stopped, fetching each
    page once across both runs. The folder is removed once the pack is
    written. CLI: `wss convert|refresh --work-dir DIR`.
+
+13. **What a file says, before converting it (done, this stage):** after a
+   ZIM, EPUB, PDF or folder is chosen, the app reads what it states about
+   itself (`wss_core::check::check_file`: name, licence, credit, language,
+   a ZIM's edition from its `Date`, what it holds, from a ZIM's `Counter`
+   metadata without walking it) and anything that would stop it converting
+   (a book with DRM, a ZIM with no date or main page, a folder with no start
+   page). What the file states goes into the pack as it is, so the form asks
+   only for what it leaves out, and requires it. **This fixes Wikipedia
+   ZIMs, which state no licence:** the app used to throw away the licence
+   and credit for every ZIM, so such a ZIM could not be built from the
+   window. Words about a licence found inside the file (a book's copyright
+   pages, a PDF's XMP rights and first and last pages, a folder's `LICENSE`
+   or about page, a ZIM's description) are shown with a **Use** button, as
+   for websites; nothing is chosen until clicked. A ZIM's maker written as
+   "N/A" is pointed out, since the pack keeps what the ZIM says.
 
 ## 5. Open, not invented
 

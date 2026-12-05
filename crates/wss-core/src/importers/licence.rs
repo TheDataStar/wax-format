@@ -218,10 +218,29 @@ fn credit_in(text: &str) -> Option<String> {
 
 /// What one page says, read from its HTML; `page` is its address.
 pub fn read_page(html: &str, page: &Url) -> Clues {
-    let mut c = Clues { pages_read: vec![page.to_string()], ..Default::default() };
+    read_html(html, page, page.as_str())
+}
+
+/// What a page inside a file says (a book's copyright page, a folder's
+/// `LICENSE`), named by `label`, its place in the file. Links are read
+/// against `base`.
+pub fn read_in_file(html: &str, label: &str) -> Clues {
+    read_html(html, &Url::parse("file:///").expect("a valid URL"), label)
+}
+
+/// What plain text says (a licence file, a PDF page, a book's rights
+/// line), named by `label`.
+pub fn read_words(text: &str, label: &str) -> Clues {
+    let html: String = text.lines().map(|l| format!("<p>{}</p>\n", super::esc(l))).collect();
+    read_in_file(&html, label)
+}
+
+fn read_html(html: &str, base: &Url, label: &str) -> Clues {
+    let page = base;
+    let mut c = Clues { pages_read: vec![label.to_string()], ..Default::default() };
     let push = |c: &mut Clues, license: Option<String>, said: String, norm: &str| {
         let why = license.is_none().then(|| why_not(norm).to_string());
-        let s = Stated { license, said, why_not: why, page: page.to_string() };
+        let s = Stated { license, said, why_not: why, page: label.to_string() };
         if !c.licences.iter().any(|x| x.license == s.license && (s.license.is_some() || x.said == s.said)) {
             c.licences.push(s);
         }
@@ -259,7 +278,7 @@ pub fn read_page(html: &str, page: &Url) -> Clues {
     }
     if let Some(who) = credit_in(&text) {
         c.credit = Some(who);
-        c.credit_page = Some(page.to_string());
+        c.credit_page = Some(label.to_string());
     }
     c.all_rights_reserved = norm.contains("all rights reserved") && !c.licences.iter().any(|s| s.license.is_some());
     c

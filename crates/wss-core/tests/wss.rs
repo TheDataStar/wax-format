@@ -1197,3 +1197,60 @@ fn a_stopped_capture_goes_on_where_it_stopped_and_writes_the_same_pack() {
     assert!(!fresh.events.lock().unwrap().iter().any(|e| matches!(e, Event::Resumed { .. })));
     assert!(!WaxReader::open(&out).unwrap().contains("site/p11.html").unwrap());
 }
+
+// ---------------------------------------------------------------- file check
+
+#[test]
+fn the_file_check_says_what_a_zim_states_and_what_it_leaves_out() {
+    let c = wss_core::check::check_file(committed_zim("small-ns6.1.zim").to_str().unwrap()).unwrap();
+    assert_eq!(c.kind, SourceKind::Zim);
+    assert!(c.source_decides);
+    assert_eq!(c.title.as_deref(), Some("Test ZIM file"));
+    assert_eq!(c.edition.as_deref(), Some("2021.06.2"));
+    assert_eq!(c.languages.as_deref(), Some("en"));
+    assert_eq!(c.licence, None);
+    assert!(c.notes.iter().any(|n| n.contains("doesn't state its licence")), "{:?}", c.notes);
+    assert!(c.notes.iter().any(|n| n.contains("“N/A”")), "{:?}", c.notes);
+    assert_eq!(c.counts[0], wss_core::check::Count { what: "pages", n: 1 });
+    assert!(c.problems.is_empty(), "{:?}", c.problems);
+}
+
+#[test]
+fn the_file_check_reads_a_books_details_and_its_copyright_page() {
+    let d = tempfile::tempdir().unwrap();
+    let book = d.path().join("garden.epub");
+    std::fs::write(
+        &book,
+        common::epub(
+            "Garden Book",
+            Some("© 2024 Ada Writer"),
+            &[("Copyright", "This book is shared under the Creative Commons Attribution-ShareAlike 4.0 licence."), ("One", "Seeds.")],
+            &[],
+        ),
+    )
+    .unwrap();
+    let c = wss_core::check::check_file(book.to_str().unwrap()).unwrap();
+    assert_eq!(c.kind, SourceKind::Epub);
+    assert_eq!(c.title.as_deref(), Some("Garden Book"));
+    assert_eq!(c.credit.as_deref(), Some("Ada Writer"));
+    assert_eq!(c.licence.as_deref(), Some("© 2024 Ada Writer"), "the pack gets the rights line as the book states it");
+    assert_eq!(c.licence_id, None);
+    assert_eq!(c.clues.single(), Some("CC-BY-SA-4.0"));
+    assert_eq!(c.clues.licences[0].page, "OEBPS/text/ch0.xhtml");
+    assert!(c.counts.contains(&wss_core::check::Count { what: "chapters", n: 2 }));
+}
+
+#[test]
+fn the_file_check_reads_a_pdfs_details_and_pages() {
+    let d = tempfile::tempdir().unwrap();
+    let f = d.path().join("notes.pdf");
+    std::fs::write(&f, common::pdf("Field Notes", "Sam Grower", &["Licensed under CC BY 4.0", "Second page"])).unwrap();
+    let c = wss_core::check::check_file(f.to_str().unwrap()).unwrap();
+    assert_eq!(c.kind, SourceKind::Pdf);
+    assert_eq!(c.title.as_deref(), Some("Field Notes"));
+    assert_eq!(c.credit.as_deref(), Some("Sam Grower"));
+    assert_eq!(c.licence, None, "a PDF states no licence the pack takes");
+    assert_eq!(c.clues.single(), Some("CC-BY-4.0"));
+    assert_eq!(c.clues.licences[0].page, "page 1");
+    assert_eq!(c.counts, vec![wss_core::check::Count { what: "pages", n: 2 }]);
+}
