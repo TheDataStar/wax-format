@@ -392,8 +392,16 @@ try {
   await p.selectOption("#f-lic", "CC-BY-SA-4.0");
   await p.click("text=Build the pack");
   await p.waitForSelector(".done-hero", { timeout: 60000 });
-  ok(/Test ZIM file/.test(await p.textContent("h1")), "the ZIM builds with the licence given");
+  ok(!(await p.isVisible(".done-hero.fail")) && /Test ZIM file/.test(await p.textContent("h1")), `the ZIM builds with the licence given (${await p.textContent(".done-hero")})`);
   await shot("22-zim-built");
+  await p.click('role=tab[name="Settings"]');
+  await p.waitForSelector("text=Save changes");
+  await p.click("text=Save changes");
+  await p.waitForSelector("text=Saved. Build again");
+  await p.click('role=tab[name="Overview"]');
+  await p.click("text=Build again");
+  await p.waitForSelector("text=Nothing changed since the last", { timeout: 60000 });
+  ok(!(await p.isVisible(".done-hero.fail")), "saving a ZIM pack's settings keeps it building");
 
   ok(errors.length === 0, `no errors in the page (${errors.join(" | ")})`);
   console.log(`\n${passed} checks passed`);
