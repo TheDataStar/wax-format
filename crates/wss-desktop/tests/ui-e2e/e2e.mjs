@@ -277,6 +277,34 @@ try {
   ok(ex.includes("Saved") && ex.includes("Not signed"), "the pack is saved to a folder, said plainly unsigned");
   await shot("13-save-for-a-box", true);
 
+  // the person's publisher key: made once in Settings, then it signs by default
+  const projectUrl = p.url();
+  await p.goto(projectUrl.split("#")[0] + "#/settings");
+  await p.waitForSelector("#make-key");
+  await p.fill("#pk-password", "short");
+  await p.fill("#pk-again", "short");
+  await p.click("#make-key");
+  ok(await p.isVisible("text=The password needs at least 10 characters."), "a publisher key's password must be at least 10 characters");
+  await p.fill("#pk-password", "garden club 2026");
+  await p.fill("#pk-again", "garden club 2026");
+  await p.click("#make-key");
+  await p.waitForSelector("#public-key");
+  const pub = (await p.textContent("#public-key")).trim();
+  ok(pub.startsWith("RW") && pub.length === 56, `Settings shows the public key to give each box (${pub})`);
+  ok((await p.textContent("#publisher-card")).includes("Packs, then Trusted publisher"), "and says where on the box it goes");
+  await shot("13b-publisher-key", true);
+  await p.click("#copy-key");
+  await p.waitForSelector("text=Saved a copy in");
+  ok(true, "a copy of the key is saved to a folder to keep safe");
+  await p.goto(projectUrl);
+  await p.waitForSelector("#export-card");
+  ok((await p.textContent("#export-card")).includes("Your publisher key ("), "saving for a box now signs with the publisher key");
+  await p.fill("#key-password", "garden club 2026");
+  await p.click("#export");
+  await p.waitForSelector("#export-card li.ok:has-text('Signed')");
+  ok(true, "the pack is saved signed with the publisher key");
+  await shot("13c-saved-signed", true);
+
   // pictures from another site, and a page only scripts would fill
   site["/guide/app.html"] = ["text/html", `<!doctype html><html><head><title>Bird app</title><script src="app.js"></script></head><body><div id="root"></div><noscript>You need to enable JavaScript to run this app.</noscript></body></html>`];
   site["/guide/app.js"] = ["text/javascript", `addEventListener("DOMContentLoaded", () => { document.getElementById("root").innerHTML = "<h1>Bird app</h1><p>Tap a bird to hear its song. The app lists twelve garden birds.</p>"; });`];

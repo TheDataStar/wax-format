@@ -181,13 +181,17 @@ fn run(a: Args) -> Result<(), String> {
         let (n, d) = s.split_once('=').ok_or_else(|| format!("--pack-source {s:?}: NAME=DIR"))?;
         pack_folders.push((n.to_string(), PathBuf::from(d)));
     }
+    let pack_layout = packs::Layout::under(&a.root);
     let pack_trust = match &a.pack_key {
         Some(p) => PackTrust::from_file(p).map_err(|e| e.to_string())?,
         None => {
-            eprintln!("deltos-shelld: no --pack-key: pack installs will be refused");
+            if !pack_layout.publisher_key.is_file() {
+                eprintln!("deltos-shelld: no --pack-key and no publisher key chosen yet: pack installs will be refused");
+            }
             PackTrust::none()
         }
-    };
+    }
+    .with_chosen(&pack_layout);
     let mut update_folders = Vec::new();
     for s in &a.update_source {
         let (n, d) = s.split_once('=').ok_or_else(|| format!("--update-source {s:?}: NAME=DIR"))?;
@@ -224,7 +228,7 @@ fn run(a: Args) -> Result<(), String> {
         addon_folders: folders,
         drives: DrivesDir(a.drives),
         trust,
-        packs: packs::Layout::under(&a.root),
+        packs: pack_layout,
         pack_trust,
         pack_check: packs::Helper { program: a.pack_check, user: if am_root { helper_user } else { None } },
         pack_data_owner: data_owner,

@@ -555,6 +555,22 @@ keys separately so either custody can be chosen, and the image may point
 both flags at the same file. Packs baked into the image (Track F §4,
 "starter packs") are in place before the first boot and need no install.
 
+**The admin's own publisher key (2026-12-06, `trust_pack_key`).** Commander
+decided the custody: one DeltOS publisher key, made by the publisher on
+their own computer in the converter app ("Your publisher key", password
+protected, the secret half never leaves that computer), and boxes trust
+that key. The admin pastes its public key in Box settings → Packs →
+Trusted publisher; `trust_pack_key {key}` (the `.pub` file's two lines or
+the `RW…` line alone; `content.install`, **the password asked again**)
+writes it to `/var/lib/deltos/shelld/pack-key.pub` (beside, then renamed).
+When that file is there it is the key, in place of `--pack-key`; a second
+`trust_pack_key` replaces it, so the box trusts one publisher at a time.
+Packs already installed stay; later installs, updates and rollbacks are
+checked against the new key. `GET /installs` (the `packs` listing) carries
+`publisher_key` (`key_id` as minisign prints it, `public_key`,
+`chosen_by_admin`) or `null`. Nothing is trusted on first use: a box with
+neither key still refuses every pack.
+
 ### 7.4 An older edition is refused (Track A §6)
 
 A validly signed older edition of a pack still verifies (SPEC §8.4), so a
@@ -626,7 +642,7 @@ hidden:
 
 ## 8. Tests
 
-`crates/deltos-shelld/tests/packs.rs`, six tests, against the same real
+`crates/deltos-shelld/tests/packs.rs`, seven tests, against the same real
 `identityd` and the real `deltos-pack-check`:
 
 - a pack installed from a source listing, byte for byte, with its storage
@@ -638,6 +654,11 @@ hidden:
 - signed by another key, a box with no key, a byte changed after signing,
   no signature, another pack's genuine signature: each `failed_signature`,
   nothing placed;
+- the admin's publisher key, on a box with no key and on one started with
+  another: refused without the password, a key that is not one refused and
+  nothing kept, then trusted, shown in the listing, and the pack it signed
+  installed; the bare key line replacing it, after which an update signed
+  by the old key is refused and the installed pack stays;
 - a lying helper (no ranges, not where the header points, the header
   counted twice, past the end, overlapping): each refused, nothing placed;
 - a pack built for another architecture, one needing more memory than the

@@ -8,9 +8,15 @@ the Tauri window. Design: [`docs/converter-app.md`](../../docs/converter-app.md)
 
 ## Installing it
 
+**Download it from the latest release:**
+<https://github.com/TheDataStar/wax-format/releases/latest>. Plain
+step-by-step instructions for each system, and a first pack from a small
+Wikipedia file: [`docs/install-converter.md`](../../docs/install-converter.md).
+
 Installers are built on GitHub by `.github/workflows/converter-app.yml`
-(Actions → *Converter app installers* → *Run workflow*, or a `wss-v*` tag).
-Each run keeps them for 30 days at the bottom of its page:
+(Actions → *Converter app installers* → *Run workflow*, or a `wss-v*` tag,
+which also publishes the Release). Each run keeps them for 30 days at the
+bottom of its page as well:
 
 | Computer | Download | Then |
 |---|---|---|

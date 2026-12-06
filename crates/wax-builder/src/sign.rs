@@ -167,6 +167,54 @@ pub fn write_unencrypted_keypair(seckey: &Path, pubkey: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Make a minisign keypair locked with `password` at `seckey` and `pubkey`
+/// (as `minisign -G`): the publisher key a person makes in the converter
+/// app. An existing file is never overwritten; the secret key is readable
+/// by its owner only.
+pub fn write_password_keypair(seckey: &Path, pubkey: &Path, password: &str) -> Result<()> {
+    if password.is_empty() {
+        bail!("a publisher key needs a password");
+    }
+    for p in [seckey, pubkey] {
+        if p.exists() {
+            bail!("{} already exists", p.display());
+        }
+    }
+    let kp = minisign::KeyPair::generate_encrypted_keypair(Some(password.to_string())).map_err(|e| anyhow!("making a key: {e}"))?;
+    let sk = kp.sk.to_box(Some("DeltOS publisher key, secret half: keep it, and a copy, private")).map_err(|e| anyhow!("{e}"))?.into_string();
+    let pk = kp.pk.to_box().map_err(|e| anyhow!("{e}"))?.into_string();
+    // written beside, then renamed, so a key is never half there
+    let tmp = seckey.with_extension("key-part");
+    {
+        use std::io::Write;
+        let mut o = std::fs::OpenOptions::new();
+        o.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            o.mode(0o600);
+        }
+        let _ = std::fs::remove_file(&tmp);
+        let mut f = o.open(&tmp).with_context(|| format!("writing {}", tmp.display()))?;
+        f.write_all(sk.as_bytes())?;
+        f.sync_all()?;
+    }
+    std::fs::write(pubkey, pk).with_context(|| format!("writing {}", pubkey.display()))?;
+    std::fs::rename(&tmp, seckey).with_context(|| format!("writing {}", seckey.display()))?;
+    Ok(())
+}
+
+/// A public key's id as minisign prints it (16 hex digits) and its base64
+/// line, read from the `.pub` file's two lines or the line alone.
+pub fn public_key_id(text: &str) -> Option<(String, String)> {
+    let line = text.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with("untrusted comment:"))?;
+    let raw = Base64::decode_to_vec(line, None).ok()?;
+    if raw.len() != 42 || &raw[..2] != b"Ed" {
+        return None;
+    }
+    Some((raw[2..10].iter().rev().map(|b| format!("{b:02X}")).collect(), line.to_string()))
+}
+
 /// Outcome of a sidecar check.
 #[derive(Debug)]
 pub struct SignatureReport {

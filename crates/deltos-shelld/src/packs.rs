@@ -111,6 +111,10 @@ pub enum Action {
     InstallPack { source: String, archive_uuid: String },
     RemovePack { archive_uuid: String },
     RollBackPack { archive_uuid: String },
+    /// Trust packs signed by this publisher key from now on, in place of
+    /// the key the box trusted before (`docs/shelld.md` §7.3). `key` is a
+    /// minisign public key: the `.pub` file's two lines, or the key alone.
+    TrustPackKey { key: String },
 }
 
 impl Action {
@@ -119,6 +123,7 @@ impl Action {
             Action::InstallPack { .. } => "install_pack",
             Action::RemovePack { .. } => "remove_pack",
             Action::RollBackPack { .. } => "roll_back_pack",
+            Action::TrustPackKey { .. } => "trust_pack_key",
         }
     }
 
@@ -126,9 +131,10 @@ impl Action {
         PERMISSION
     }
 
-    /// Privilege boundary §8: only removing asks for the password again.
+    /// Privilege boundary §8: removing a pack and changing which publisher
+    /// the box trusts ask for the password again.
     pub fn needs_reconfirm(&self) -> bool {
-        matches!(self, Action::RemovePack { .. })
+        matches!(self, Action::RemovePack { .. } | Action::TrustPackKey { .. })
     }
 
     /// Installs copy a whole pack, which can be gigabytes: a job.
@@ -140,6 +146,8 @@ impl Action {
         match self {
             Action::InstallPack { source, archive_uuid } => format!("source={source}\narchive_uuid={archive_uuid}"),
             Action::RemovePack { archive_uuid } | Action::RollBackPack { archive_uuid } => format!("archive_uuid={archive_uuid}"),
+            // the key as base64, so the two-line and bare forms digest alike
+            Action::TrustPackKey { key } => format!("key={}", parse_key(key).map(|k| key_base64(&k)).unwrap_or_else(|_| key.trim().to_string())),
         }
     }
 
@@ -163,8 +171,41 @@ impl Action {
                 check_uuid(archive_uuid).map(|_| ())
             }
             Action::RemovePack { archive_uuid } | Action::RollBackPack { archive_uuid } => check_uuid(archive_uuid).map(|_| ()),
+            Action::TrustPackKey { key } => parse_key(key).map(|_| ()),
         }
     }
+}
+
+/// A minisign public key, read from the `.pub` file's two lines or the
+/// key alone, with its base64 line (SPEC §8.2: `Ed`, key id, key).
+#[derive(Clone)]
+pub struct Key {
+    key: minisign_verify::PublicKey,
+    base64: String,
+}
+
+impl Key {
+    /// The key id as minisign prints it: 16 hex digits, most significant first.
+    pub fn id(&self) -> String {
+        use base64::Engine;
+        let b = base64::engine::general_purpose::STANDARD.decode(&self.base64).unwrap_or_default();
+        b.get(2..10).map(|id| id.iter().rev().map(|x| format!("{x:02X}")).collect()).unwrap_or_default()
+    }
+}
+
+fn parse_key(text: &str) -> Result<Key> {
+    let bad = || Error::Invalid("that is not a publisher key: paste the public key the converter app shows (it starts with RW)".into());
+    if text.len() > 1024 {
+        return Err(bad());
+    }
+    let line = text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("untrusted comment:")).collect::<Vec<_>>();
+    let [line] = line[..] else { return Err(bad()) };
+    let key = minisign_verify::PublicKey::from_base64(line).map_err(|_| bad())?;
+    Ok(Key { key, base64: line.to_string() })
+}
+
+fn key_base64(k: &Key) -> String {
+    k.base64.clone()
 }
 
 pub(crate) fn hex(b: &[u8]) -> String {
@@ -275,6 +316,9 @@ pub struct Layout {
     pub register: PathBuf,
     /// `/var/lib/deltos/capability.json` (contract §9).
     pub capability: PathBuf,
+    /// `/var/lib/deltos/shelld/pack-key.pub`: the publisher key the admin
+    /// chose with `trust_pack_key`; when there, it is the key (`docs/shelld.md` §7.3).
+    pub publisher_key: PathBuf,
 }
 
 impl Layout {
@@ -284,6 +328,7 @@ impl Layout {
             packs_data: root.join("var/lib/deltos/packs-data"),
             register: root.join("var/lib/deltos/shelld/packs.json"),
             capability: root.join("var/lib/deltos/capability.json"),
+            publisher_key: root.join("var/lib/deltos/shelld/pack-key.pub"),
         }
     }
     /// On the packs' own filesystem, so placing a pack is a rename. `deltd`
@@ -441,30 +486,57 @@ impl Sources for Folders {
     }
 }
 
-/// The key packs must be signed with (Track F §8, "the project key").
-/// `None` when the box has none: every install is then refused.
+/// The key packs must be signed with (Track F §8, "the project key"): the
+/// publisher key the admin chose (`Layout::publisher_key`) when there is
+/// one, otherwise the one shelld started with (`--pack-key`). Neither: every
+/// install is refused.
 pub struct Trust {
-    key: Option<minisign_verify::PublicKey>,
+    key: Option<Key>,
+    chosen: Option<PathBuf>,
 }
 
 impl Trust {
     pub fn none() -> Trust {
-        Trust { key: None }
+        Trust { key: None, chosen: None }
     }
     /// A minisign `.pub` file (two lines, or the key alone).
     pub fn from_file(p: &Path) -> Result<Trust> {
         let text = fs::read_to_string(p).map_err(|e| Error::Io(format!("{}: {e}", p.display())))?;
-        let key = minisign_verify::PublicKey::decode(&text)
-            .or_else(|_| minisign_verify::PublicKey::from_base64(text.trim()))
-            .map_err(|e| Error::Invalid(format!("{}: {e}", p.display())))?;
-        Ok(Trust { key: Some(key) })
+        let key = parse_key(&text).map_err(|e| Error::Invalid(format!("{}: {e}", p.display())))?;
+        Ok(Trust { key: Some(key), chosen: None })
+    }
+    /// Let the admin's choice, kept at `layout.publisher_key`, win.
+    pub fn with_chosen(mut self, layout: &Layout) -> Trust {
+        self.chosen = Some(layout.publisher_key.clone());
+        self
+    }
+
+    /// The key in force now, and whether the admin chose it.
+    pub fn current(&self) -> Result<Option<(Key, bool)>> {
+        if let Some(p) = &self.chosen {
+            match fs::read_to_string(p) {
+                Ok(t) => return parse_key(&t).map(|k| Some((k, true))).map_err(|e| Error::Io(format!("{}: {e}", p.display()))),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(Error::Io(format!("{}: {e}", p.display()))),
+            }
+        }
+        Ok(self.key.clone().map(|k| (k, false)))
+    }
+
+    /// What the packs listing says about the key: its id, and who chose it.
+    pub fn describe(&self) -> serde_json::Value {
+        match self.current() {
+            Ok(Some((k, chosen))) => serde_json::json!({ "key_id": k.id(), "public_key": key_base64(&k), "chosen_by_admin": chosen }),
+            Ok(None) => serde_json::Value::Null,
+            Err(e) => serde_json::json!({ "problem": e.to_string() }),
+        }
     }
 
     /// SPEC §8.2/§8.3: a prehashed minisign signature over the 32-byte
     /// digest, by the pack key, whose trusted comment (when it names one)
     /// names this archive.
     fn verify(&self, digest: &[u8; 32], sig: &Path, uuid: &[u8; 16]) -> Result<()> {
-        let key = self.key.as_ref().ok_or_else(|| Error::Signature("this box has no pack signing key set, so it installs no pack".into()))?;
+        let key = self.current()?.map(|(k, _)| k.key).ok_or_else(|| Error::Signature("this box trusts no publisher key yet, so it installs no pack".into()))?;
         let st = fs::read_to_string(sig).map_err(|_| Error::Signature("the pack has no signature beside it".into()))?;
         let s = minisign_verify::Signature::decode(&st).map_err(|e| Error::Signature(format!("the signature cannot be read: {e}")))?;
         // false: a legacy (not prehashed) signature is refused (SPEC §8.2, -H)
@@ -608,6 +680,7 @@ pub enum Outcome {
     Updated { archive_uuid: String, name: String, version: String, previous: String, can_roll_back: bool },
     RolledBack { archive_uuid: String, version: String },
     Removed { archive_uuid: String },
+    KeyTrusted { key_id: String },
 }
 
 /// Everything `perform` needs from the box.
@@ -628,7 +701,27 @@ pub fn perform(env: &Env, a: Authorized, progress: &mut dyn FnMut(&str)) -> Resu
         Action::InstallPack { source, archive_uuid } => install(env, &by, &source, &archive_uuid, progress),
         Action::RemovePack { archive_uuid } => remove(env, &archive_uuid),
         Action::RollBackPack { archive_uuid } => roll_back(env, &archive_uuid),
+        Action::TrustPackKey { key } => trust_key(env.layout, &key),
     }
+}
+
+/// Keep the chosen publisher key (written beside, then renamed, so a box
+/// never holds half a key). Packs already installed stay; only later
+/// installs and updates are checked against it.
+fn trust_key(layout: &Layout, text: &str) -> Result<Outcome> {
+    let k = parse_key(text)?;
+    let id = k.id();
+    let p = &layout.publisher_key;
+    let dir = p.parent().ok_or_else(|| Error::Io("the publisher key has no folder".into()))?;
+    fs::create_dir_all(dir)?;
+    let tmp = dir.join(".pack-key.pub.new");
+    {
+        let mut f = fs::File::create(&tmp)?;
+        write!(f, "untrusted comment: DeltOS publisher key {id}\n{}\n", key_base64(&k))?;
+        f.sync_all()?;
+    }
+    fs::rename(&tmp, p)?;
+    Ok(Outcome::KeyTrusted { key_id: id })
 }
 
 /// One installed pack file, found by reading headers (shelld reads only the

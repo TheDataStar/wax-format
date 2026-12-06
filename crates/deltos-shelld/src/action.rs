@@ -54,6 +54,7 @@ pub const BUILT: &[&str] = &[
     "install_pack",
     "remove_pack",
     "roll_back_pack",
+    "trust_pack_key",
     "restart_service",
     "mount_removable",
     "eject_removable",
@@ -188,6 +189,11 @@ struct InstallPack {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Key {
+    key: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct PackId {
     archive_uuid: String,
 }
@@ -276,6 +282,7 @@ impl Action {
             }
             "remove_pack" => Action::Pack(packs::Action::RemovePack { archive_uuid: args::<PackId>(a)?.archive_uuid }),
             "roll_back_pack" => Action::Pack(packs::Action::RollBackPack { archive_uuid: args::<PackId>(a)?.archive_uuid }),
+            "trust_pack_key" => Action::Pack(packs::Action::TrustPackKey { key: args::<Key>(a)?.key }),
             "restart_service" => Action::Service(services::Action::RestartService { name: args::<Name>(a)?.name }),
             "mount_removable" => {
                 let x: storage::MountArgs = args(a)?;

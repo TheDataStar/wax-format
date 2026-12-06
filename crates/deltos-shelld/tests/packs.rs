@@ -177,7 +177,8 @@ fn start_with(key: Key, arch: &str) -> Box_ {
             packs::Trust::from_file(&pub_file).unwrap()
         }
         Key::None => packs::Trust::none(),
-    };
+    }
+    .with_chosen(&lay);
     let cfg = Config {
         identityd: deltos_identity::Client::with_connections(&id_shelld, 2),
         log: ActionLog::open(&root.join("actions.log")).unwrap(),
@@ -322,6 +323,44 @@ fn a_pack_not_signed_by_the_pack_key_is_never_installed() {
     b.offer("science.wax", SCIENCE, &m, 1_700_000_000);
     std::fs::copy(sidecar(&atlas), sidecar(&b.incoming().join("science.wax"))).unwrap();
     assert_eq!(b.install("science.wax", SCIENCE_ID)["state"], "failed_signature");
+}
+
+#[test]
+fn the_admin_chooses_which_publisher_key_the_box_trusts() {
+    let m = manifest("Science", "2026.09.1", "any", 64 * MIB);
+    for start_key in [Key::None, Key::Other] {
+        let b = start_with(start_key, "aarch64");
+        b.offer("science.wax", SCIENCE, &m, 1_700_000_000);
+        assert_eq!(b.install("science.wax", SCIENCE_ID)["state"], "failed_signature");
+
+        let public = b.key.pk.to_box().unwrap().into_string();
+        // changing whom the box trusts asks for the password again
+        assert_eq!(b.act("trust_pack_key", json!({ "key": public })).unwrap_err()["code"], "confirmation_required");
+        for bad in ["", "hello", "RWQ", &"RW".repeat(600)] {
+            assert_eq!(b.act_confirmed("trust_pack_key", json!({ "key": bad })).unwrap_err()["code"], "invalid_request", "{bad:?}");
+        }
+        assert!(!b.layout().publisher_key.exists(), "nothing kept from a refused key");
+        let r = b.act_confirmed("trust_pack_key", json!({ "key": public })).unwrap();
+        assert_eq!(r["done"], "key_trusted", "{r}");
+        let id = r["key_id"].as_str().unwrap().to_string();
+        assert_eq!(id.len(), 16);
+        assert!(public.contains(&id), "the id minisign prints in the key's own comment: {public}");
+
+        let ls = b.list("packs");
+        assert_eq!(ls["publisher_key"]["key_id"], id.as_str(), "{ls}");
+        assert_eq!(ls["publisher_key"]["chosen_by_admin"], true);
+        assert_eq!(b.install("science.wax", SCIENCE_ID)["state"], "done", "signed by the chosen key, so it installs");
+
+        // the bare key line works the same, and replaces it
+        let other = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
+        let line = other.pk.to_base64();
+        assert_eq!(b.act_confirmed("trust_pack_key", json!({ "key": line })).unwrap()["done"], "key_trusted");
+        append(&b.incoming().join("science.wax"), SCIENCE, &manifest("Science", "2026.10.1", "any", 64 * MIB), 1_700_100_000);
+        sign(&b.incoming().join("science.wax"), &b.key);
+        assert_eq!(b.install("science.wax", SCIENCE_ID)["state"], "failed_signature", "the old key is no longer trusted");
+        assert!(b.layout().packs.join(format!("{SCIENCE_ID}.wax")).exists(), "what is installed stays");
+        assert!(b.log().lines().any(|l| l.contains("trust_pack_key") && l.contains("\"result\":\"ok\"")));
+    }
 }
 
 /// The segment ranges, as an honest reader sees them.

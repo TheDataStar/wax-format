@@ -601,6 +601,7 @@ async function projectPage(id, tab, params = new URLSearchParams()) {
   let data;
   try {
     data = await call("project", { id });
+    data.publisher = await call("publisher_key");
   } catch (e) {
     render(h("div.empty", String(e.message || e)));
     return;
@@ -801,7 +802,7 @@ function overviewTab(body, data) {
     data.pack ? h("div.bar",
       problems.length ? h("button.big", { type: "button", onclick: () => go(`#/p/${P.id}/check`) }, ic("warn"), "See every problem") : null,
       h("button.primary.big", { type: "button", onclick: () => go(`#/p/${P.id}/pages`) }, ic("eye"), "Look through the pages")) : null);
-  if (data.pack) body.append(editionsCard(data), exportCard(data), notesCard(data));
+  if (data.pack) body.append(editionsCard(data), exportCard(data, data.publisher), notesCard(data));
 }
 
 /** What an update changed, in a sentence. */
@@ -846,12 +847,14 @@ function editionsCard(data) {
 }
 
 /** Save the pack to a folder or drive for a box, signed when a key is chosen. */
-function exportCard(data) {
+function exportCard(data, mine) {
   const P = data.project;
-  let key = null;
-  const keyName = h("span.muted.small", "No key chosen: the pack is saved unsigned.");
+  // the person's publisher key signs by default, once they have made one
+  let key = mine?.exists ? mine.key_file : null;
+  const unsigned = "No key chosen: the pack is saved unsigned.";
+  const keyName = h("span.muted.small", key ? `Your publisher key (${mine.key_id})` : unsigned);
   const pw = h("input", { type: "password", id: "key-password", placeholder: "Only if the key has one", autocomplete: "off" });
-  const pwField = h("div.field", { hidden: true }, h("label", { for: "key-password" }, "The key's password"), pw);
+  const pwField = h("div.field", { hidden: !key }, h("label", { for: "key-password" }, key ? "Your publisher key's password" : "The key's password"), pw);
   const result = h("div", { role: "status" });
   const chooseKey = h("button", { type: "button", onclick: async () => {
     const k = await attempt(() => pick("key"));
@@ -860,8 +863,8 @@ function exportCard(data) {
     keyName.textContent = k;
     pwField.hidden = false;
     clearKey.hidden = false;
-  } }, ic("key"), "Choose a signing key");
-  const clearKey = h("button.link", { type: "button", hidden: true, onclick: () => { key = null; keyName.textContent = "No key chosen: the pack is saved unsigned."; pwField.hidden = true; pw.value = ""; clearKey.hidden = true; } }, "Don't sign");
+  } }, ic("key"), key ? "Choose another key" : "Choose a signing key");
+  const clearKey = h("button.link", { type: "button", hidden: !key, onclick: () => { key = null; keyName.textContent = unsigned; pwField.hidden = true; pw.value = ""; clearKey.hidden = true; } }, "Don't sign");
   const save = h("button.primary", { type: "button", id: "export", onclick: async () => {
     const folder = await attempt(() => pick("folder"));
     if (!folder) return;
@@ -874,6 +877,7 @@ function exportCard(data) {
       h("li.ok", ic("check"), `Saved ${bytes(r.bytes)} to ${r.path}.`),
       r.signed ? h("li.ok", ic("shield"), "Signed: a box can check it came from you, unchanged.")
         : h("li.warn", ic("info"), "Not signed. A DeltOS box only installs signed packs from a drive, so sign it before it goes to one.")));
+    if (!r.signed && !mine?.exists) result.append(h("p.muted.small", "Make your publisher key in ", h("a", { href: "#/settings" }, "Settings"), " to sign your packs."));
     toast("Saved for a box.");
   } }, ic("download"), "Save to a folder or drive");
   return h("section.card", { id: "export-card" },
@@ -1227,7 +1231,63 @@ async function settingsPage() {
     h("div.head", h("div.titles", h("h1", "Settings"))),
     h("section.card", h("h2", "Look"), h("div.field", theme),
       h("label", { style: "display:flex;gap:10px;align-items:center;font-weight:400;min-height:44px" }, cb, "Colour-blind friendly colours (success shows in blue, not green)")),
+    await publisherCard(),
     h("section.card", h("h2", "Where packs are kept"), h("p.muted", "Finished packs are saved here, ready to copy to a DeltOS box:"), h("p.mono", o.library)));
+}
+
+/** The person's publisher key: made once, here, with a password. Boxes that
+ * trust it install the packs it signs. */
+async function publisherCard() {
+  const k = await call("publisher_key");
+  const card = h("section.card", { id: "publisher-card" }, h("h2", "Your publisher key"));
+  if (!k.exists) {
+    const pw = h("input", { type: "password", id: "pk-password", autocomplete: "new-password", minlength: 10 });
+    const again = h("input", { type: "password", id: "pk-again", autocomplete: "new-password" });
+    const err = h("p.err", { role: "alert", hidden: true });
+    const make = h("button.primary", { type: "button", id: "make-key", onclick: async () => {
+      err.hidden = true;
+      const bad = pw.value.length < 10 ? "The password needs at least 10 characters." : pw.value !== again.value ? "The two passwords are not the same." : "";
+      if (bad) { err.textContent = bad; err.hidden = false; return; }
+      make.disabled = true;
+      const r = await attempt(() => call("make_publisher_key", { password: pw.value }));
+      make.disabled = false;
+      pw.value = again.value = "";
+      if (!r) return;
+      toast("Your publisher key is made.");
+      card.replaceWith(await publisherCard());
+    } }, ic("key"), "Make my publisher key");
+    card.append(
+      h("p.muted", "A DeltOS box installs a pack only when it is signed with a key the box trusts. Make your key once, here: it signs every pack you save for a box, and each box you set up trusts it."),
+      h("ul.checks",
+        h("li", ic("shield"), "It has two halves. The secret half stays on this computer, locked with your password. The public half is what you give to a box."),
+        h("li.warn", ic("warn"), "Choose a password you will remember. No one can get it back for you, and without it you cannot sign.")),
+      h("div.field", h("label", { for: "pk-password" }, "Password (at least 10 characters)"), pw),
+      h("div.field", h("label", { for: "pk-again" }, "The same password again"), again),
+      err,
+      h("div.bar", h("span.grow"), make));
+    return card;
+  }
+  const shown = h("p.mono", { id: "public-key", style: "word-break:break-all;user-select:all" }, k.public_key);
+  const copied = h("span.muted.small", { role: "status" });
+  card.append(
+    h("p.muted", `Your key is ${k.key_id}. Packs you save for a box are signed with it.`),
+    h("h3", "Give this to each box"),
+    h("p.muted", "In the box's Box settings, open Packs, then Trusted publisher, and paste this. It is safe to share: it can only check your signature, never make one."),
+    shown,
+    h("div.bar",
+      h("button", { type: "button", id: "copy-public", onclick: async () => {
+        try { await navigator.clipboard.writeText(k.public_key); copied.textContent = "Copied."; }
+        catch { copied.textContent = "Select the key above and copy it."; }
+      } }, ic("copy"), "Copy the public key"),
+      copied, h("span.grow"),
+      h("button", { type: "button", id: "copy-key", onclick: async () => {
+        const folder = await attempt(() => pick("folder"));
+        if (!folder) return;
+        const r = await attempt(() => call("copy_publisher_key", { folder }));
+        if (r) toast(`Saved a copy in ${folder}.`);
+      } }, ic("download"), "Save a copy of the key")),
+    h("ul.checks", h("li.warn", ic("warn"), "Keep a copy on a USB stick somewhere safe. If this computer is lost, the copy (and your password) lets you go on signing updates that boxes accept.")));
+  return card;
 }
 
 function applyLook(s) {

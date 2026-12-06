@@ -848,6 +848,7 @@ dependencies = [
 name = "deltos-shelld"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "clap",
  "deltos-apps",
  "deltos-backup",

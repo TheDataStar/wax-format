@@ -423,7 +423,7 @@ impl Shell {
                         })
                     })
                     .collect();
-                Ok(json!({ "packs": items }))
+                Ok(json!({ "packs": items, "publisher_key": self.cfg.pack_trust.describe() }))
             }
             "pack_sources" => {
                 self.reader(req, packs::PERMISSION)?;
