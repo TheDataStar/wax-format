@@ -89,6 +89,8 @@ fn route(method: &Method, segs: &[&str]) -> Option<Result<Route, &'static str>> 
         (["installs"], _) => return Some(Err("GET, POST")),
         (["installs", "sources"], "GET") => List("pack_sources", "content.install"),
         (["installs", "sources"], _) => return Some(Err("GET")),
+        (["installs", "publisher-key"], "PUT") => Act("trust_pack_key", vec![]),
+        (["installs", "publisher-key"], _) => return Some(Err("PUT")),
         (["packs", id], "DELETE") => Act("remove_pack", vec![("archive_uuid", s(id))]),
         (["packs", id, "rollback"], "POST") => Act("roll_back_pack", vec![("archive_uuid", s(id))]),
         (["packs", _, "rollback"], _) => return Some(Err("POST")),
@@ -423,7 +425,7 @@ mod tests {
     #[test]
     fn every_route_names_a_built_action_or_listing() {
         let built = [
-            "install_pack", "remove_pack", "roll_back_pack", "start_backup", "review_backup", "restore_backup",
+            "install_pack", "remove_pack", "roll_back_pack", "trust_pack_key", "start_backup", "review_backup", "restore_backup",
             "configure_ap", "approve_name", "remove_name", "set_address_reservation", "remove_address_reservation",
             "set_uplink_sharing", "join_network", "leave_network", "install_addon", "update_addon", "roll_back_addon", "remove_addon", "set_addon_running",
         ];
@@ -431,6 +433,7 @@ mod tests {
             ("POST", &["installs"]),
             ("DELETE", &["packs", "x"]),
             ("POST", &["packs", "x", "rollback"]),
+            ("PUT", &["installs", "publisher-key"]),
             ("POST", &["backups"]),
             ("POST", &["backups", "x", "review"]),
             ("POST", &["backups", "x", "restore"]),

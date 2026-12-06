@@ -546,6 +546,18 @@ await step("admin", async () => {
   const lib = await page.textContent(`${W} .saved`);
   check("Packs lists the packs on the box, and a pack on the drive that is not signed cannot be installed", (await page.locator(`${W} .row.item`).count()) >= 3 && lib.includes("Cannot install") && lib.includes("not signed"), lib.slice(0, 400));
   check("a file named like a pack that is not one is shown as not a pack", lib.includes("Not a pack"), lib.slice(0, 400));
+  // Trusted publisher: the converter app's public key, pasted, then the password again
+  check("a box with no publisher key says it installs no packs yet", lib.includes("trusts no publisher"), lib.slice(0, 400));
+  const keyBytes = Buffer.concat([Buffer.from("Ed"), Buffer.from([1, 2, 3, 4, 5, 6, 7, 8]), Buffer.alloc(32, 7)]);
+  const keyId = "0807060504030201";
+  await page.locator(`${W} button`, { hasText: "Trust a publisher" }).click();
+  await page.fill(".ask textarea", `untrusted comment: minisign public key ${keyId}\n${keyBytes.toString("base64")}\n`);
+  await page.click(".ask button[type=submit]");
+  await page.fill(".ask input[type=password]", state.admin.password);
+  await page.click(".ask button[type=submit]");
+  await page.waitForSelector(`.toast:has-text('now trusts publisher key ${keyId}')`, { timeout: 15000 });
+  await page.waitForSelector(`${W} .card2:has-text('Trusted publisher') dd:text-is('${keyId}')`);
+  check("the admin pastes a publisher key, gives the password again, and the box shows the key it now trusts", true);
   await shot(page, "18-admin-packs.png");
 
   await page.locator(`${W} .side button`, { hasText: "Backups" }).click();

@@ -42,6 +42,7 @@ getrandom = "0.2"
 # Verify-only, pure Rust, no dependencies: the key holder checks a bundle's
 # signature itself rather than starting a program on it.
 minisign-verify = "0.2"
+base64 = "0.22"
 
 # Signs updates in deltos-make-update and test bundles; deltos-shelld itself
 # only verifies (minisign-verify) and never calls it.

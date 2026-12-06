@@ -339,9 +339,23 @@ const PAGES = {
           try { await change("POST", "/installs", { source: s.source, archive_uuid: s.archive_uuid }, { working: t("admin.installing") }); toast(t("admin.installed")); redraw(); } catch (e) { failed(e); }
         }, ".primary")
         : h("span.pill.warn", { "data-tip": t("admin.unsigned.more") }, t("admin.cannotInstall"))));
+    // the one publisher whose packs this box installs (docs/shelld.md §7.3)
+    const pk = installed.publisher_key;
+    const trustKey = async () => {
+      const key = await ask({ title: t("admin.publisher.ask"), more: t("admin.publisher.ask.more"), placeholder: "RW…", multiline: true, max: 1024, ok: t("admin.publisher.trust") });
+      if (!key) return;
+      try {
+        const r = await change("PUT", "/installs/publisher-key", { key });
+        if (r) { toast(t("admin.publisher.trusted", { id: r.key_id })); redraw(); }
+      } catch (e) { failed(e); }
+    };
     return [
       head(t("admin.library")),
       card(t("admin.onThisBox", { n: served.length }), served.length ? h("div.rows", rows) : empty("book", t("admin.noPacks"))),
+      card(t("admin.publisher"),
+        h("p.muted", t(pk?.key_id ? "admin.publisher.more" : "admin.publisher.none")),
+        pk?.key_id ? h("dl.kv", h("dt", t("admin.publisher.id")), h("dd.mono", pk.key_id)) : null,
+        h("div.acts", btn(t(pk?.key_id ? "admin.publisher.change" : "admin.publisher.trust"), "check", trustKey, pk?.key_id ? "" : ".primary"))),
       card(t("admin.addPacks"), h("p.muted", t("admin.addPacks.more")),
         offered.length ? h("div.rows", offered) : empty("download", t("admin.noSources"), t("admin.noSources.more"))),
     ];

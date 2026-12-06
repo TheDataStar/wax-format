@@ -145,6 +145,7 @@ The first version of the closed list. Permission names are contract §4 names; `
 | `install_pack` | Install or update a signed pack | source id from a catalog, drive, peer or upload listing; expected `archive_uuid` | `content.install` | No |
 | `remove_pack` | Remove an installed pack | `archive_uuid` | `content.install` | **Yes** |
 | `roll_back_pack` | Undo a pack's last update (SPEC §7.5) | `archive_uuid` | `content.install` | No |
+| `trust_pack_key` | Trust the publisher key packs must be signed with, in place of the one before (added 2026-12-06, `docs/shelld.md` §7.3) | `key`: a minisign public key | `content.install` | **Yes** |
 | `mount_removable` / `eject_removable` | Read a USB drive, or safely eject it | drive id from the drive listing; `for_backup` to open it writable | `content.install`; `backup.manage` when `for_backup` (rule 19, 2026-11-30) | No |
 | `convert_zim_from_drive` | Convert a ZIM on a mounted drive into a pack, in the background, when measured storage allows (decided 2026-11-15) | drive id, file id from that drive's listing | `content.install` | No |
 | `stage_upload` | Accept an uploaded pack file into staging for `install_pack` | upload id; declared size | `content.install` | No |

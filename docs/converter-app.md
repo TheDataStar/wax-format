@@ -272,7 +272,7 @@ page. The licence on another page was closed in stage 11.
    with or without a watcher (tested); `zim2wax::convert` on a box is
    unchanged.
 
-15. **A newer copy of the file, added as an update (done, this stage):**
+15. **A newer copy of the file, added as an update (done):**
    a pack made from a file or folder says, in Settings, which one it is
    made from and offers **Choose a newer ...**: the file is read first (the
    same check as stage 13), then **Use this file** points the pack at it
@@ -285,14 +285,29 @@ page. The licence on another page was closed in stage 11.
    ZIM build from the window failed (stage 13 fixed the first build; Build
    again, an update and Build from nothing now leave out what a ZIM states
    itself, `for_source`).
+16. **Your publisher key, and boxes that trust it (done, this stage,
+   2026-12-06):** Commander decided one DeltOS publisher key, made by the
+   publisher in this app. Settings → **Your publisher key**: made once with
+   a password of at least 10 characters (minisign, the secret half locked
+   with it in the app's data folder, `publisher/`, owner-only; never made
+   again over an existing one, since boxes trust it), its public key shown
+   with **Copy the public key**, and **Save a copy of the key** to a folder
+   or stick. **Save for a box** then signs with it by default, asking its
+   password each time (never kept). On the box, Box settings → Packs →
+   **Trusted publisher** takes the pasted public key (`trust_pack_key`,
+   password asked again; `docs/shelld.md` §7.3), and from then on the box
+   installs packs that key signed. Installers are published as a GitHub
+   Release on a `wss-v*` tag, with `docs/install-converter.md` (download,
+   the unsigned-app warning on each system, a first Wikipedia ZIM, the key)
+   as its notes.
 
 ## 5. Open, not invented
 
 
-* **ffmpeg is not bundled** with the installers: "Make videos smaller"
-  needs it installed (or `WSS_FFMPEG`), and says so in words when it is
-  missing. Bundling it means shipping x264 (GPL) inside the app, which is a
-  licensing choice for the project, not made here.
+* **ffmpeg is not bundled** with the installers (**decided by Commander,
+  2026-12-06**: not unless the project makes its own encoder): "Make videos
+  smaller" needs it installed (or `WSS_FFMPEG`), and says so in words when
+  it is missing.
 * **Smaller video settings are not measured on real lectures yet**: CRF 26
   (H.264) and 36 (VP9) were chosen as common defaults; quality and size on
   real medical videos, and encode time on a normal laptop, still to measure.
@@ -301,10 +316,9 @@ page. The licence on another page was closed in stage 11.
 
 * **The icon set** (contract §13.2): the window uses the WebOS shell's
   placeholder line icons and the Delt reader's placeholder app icon.
-* **Which key boxes trust**: the app signs with any minisign key the person
-  chooses, but no pack key that boxes trust exists yet, so a real box still
-  refuses every pack from a drive (`docs/shelld.md`). Who holds that key, and
-  whether the app should make one, is not decided here.
+* **Losing the publisher key**: a box trusts one key; a publisher who loses
+  theirs (and the copy) makes a new one and pastes it on each box again.
+  There is no recovery and no second key, by design.
 * **An update's fixed cost**: each appended update carries its own index and
   search tables, about 50 KB whatever changed. Nothing on a large pack; on a
   very small site an update can be most of the pack's size. Measured on the

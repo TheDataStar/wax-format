@@ -389,6 +389,39 @@ async fn capturing_again_updates_the_pack_and_an_update_can_be_undone_signed_and
     wax_builder::sign::verify(&saved, &wax_builder::sign::PubKey::File(pk)).unwrap();
     assert!(s.call("export", json!({ "id": id, "folder": d.path().join("nowhere") })).await.unwrap_err().contains("not there"));
 
+    // The person's own publisher key: made once with a password, used to sign.
+    assert_eq!(call(&s, "publisher_key", json!({})).await["exists"], false);
+    assert!(s.call("make_publisher_key", json!({ "password": "short" })).await.unwrap_err().contains("10 characters"));
+    let k = call(&s, "make_publisher_key", json!({ "password": "pond life 2026" })).await;
+    assert_eq!(k["exists"], true, "{k}");
+    let key_id = k["key_id"].as_str().unwrap();
+    assert_eq!(key_id.len(), 16);
+    assert!(k["public_key"].as_str().unwrap().starts_with("RW"), "{k}");
+    assert!(k["public_text"].as_str().unwrap().contains(key_id), "minisign's own comment names the same id");
+    let secret = std::fs::read_to_string(k["key_file"].as_str().unwrap()).unwrap();
+    assert!(!secret.contains("pond life"), "the password is never written");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(k["key_file"].as_str().unwrap()).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    assert!(s.call("make_publisher_key", json!({ "password": "another password" })).await.unwrap_err().contains("already have"));
+    assert_eq!(call(&s, "publisher_key", json!({})).await["key_id"], key_id, "the same key every time");
+    let wrong = s.call("export", json!({ "id": id, "folder": out, "key": k["key_file"], "password": "not the password" })).await.unwrap_err();
+    assert!(wrong.contains("password does not unlock"), "{wrong}");
+    let e = call(&s, "export", json!({ "id": id, "folder": out, "key": k["key_file"], "password": "pond life 2026" })).await;
+    assert_eq!(e["signed"], true);
+    let public = std::path::PathBuf::from(k["public_file"].as_str().unwrap());
+    wax_builder::sign::verify(&saved, &wax_builder::sign::PubKey::File(public.clone())).unwrap();
+    wax_builder::sign::verify(&saved, &wax_builder::sign::PubKey::Inline(k["public_key"].as_str().unwrap().into())).unwrap();
+    // a copy to keep safe, never over a file already there
+    let stick = d.path().join("stick");
+    std::fs::create_dir_all(&stick).unwrap();
+    let c = call(&s, "copy_publisher_key", json!({ "folder": stick })).await;
+    assert_eq!(c["saved"].as_array().unwrap().len(), 2);
+    assert_eq!(std::fs::read_to_string(stick.join("publisher.pub")).unwrap(), std::fs::read_to_string(&public).unwrap());
+    assert!(s.call("copy_publisher_key", json!({ "folder": stick })).await.unwrap_err().contains("already there"));
+
     // Notes are the person's own and kept.
     call(&s, "save_notes", json!({ "id": id, "notes": "Check the newt photo." })).await;
     assert_eq!(call(&s, "project", json!({ "id": id })).await["project"]["notes"], "Check the newt photo.");

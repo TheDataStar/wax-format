@@ -259,6 +259,15 @@ impl Studio {
                 let password: Option<String> = opt(a, "password")?;
                 self.export(&id, &folder, key.as_deref(), password.as_deref().filter(|p| !p.is_empty()))?
             }
+            "publisher_key" => self.publisher_key()?,
+            "make_publisher_key" => {
+                let password: String = arg(a, "password")?;
+                self.make_publisher_key(&password)?
+            }
+            "copy_publisher_key" => {
+                let folder: PathBuf = arg(a, "folder")?;
+                self.copy_publisher_key(&folder)?
+            }
             "save_notes" => {
                 let id: String = arg(a, "id")?;
                 let notes: String = arg(a, "notes")?;
@@ -708,6 +717,59 @@ impl Studio {
             p.last_error = None;
         })?;
         Ok(())
+    }
+
+    /// The person's publisher key (docs/converter-app.md, stage 16): made
+    /// once, here, locked with their password; its secret half never leaves
+    /// this computer unless they save a copy.
+    fn publisher_files(&self) -> (PathBuf, PathBuf) {
+        let d = self.data_dir.join("publisher");
+        (d.join("publisher.key"), d.join("publisher.pub"))
+    }
+
+    fn publisher_key(&self) -> Result<Value> {
+        let (key, public) = self.publisher_files();
+        if !key.is_file() || !public.is_file() {
+            return Ok(json!({ "exists": false }));
+        }
+        let text = std::fs::read_to_string(&public)?;
+        let (id, line) = wax_builder::sign::public_key_id(&text).ok_or_else(|| anyhow!("the publisher key at {} cannot be read", public.display()))?;
+        Ok(json!({ "exists": true, "key_id": id, "public_key": line, "public_text": text, "key_file": key, "public_file": public }))
+    }
+
+    /// At least 10 characters, as a box backup's passphrase (`docs/box-backup.md`).
+    fn make_publisher_key(&self, password: &str) -> Result<Value> {
+        let (key, public) = self.publisher_files();
+        if key.exists() || public.exists() {
+            bail!("you already have a publisher key; a new one would stop boxes that trust it from taking your updates");
+        }
+        if password.chars().count() < 10 {
+            bail!("the password needs at least 10 characters");
+        }
+        std::fs::create_dir_all(key.parent().unwrap())?;
+        wax_builder::sign::write_password_keypair(&key, &public, password)?;
+        self.publisher_key()
+    }
+
+    /// Both halves into `folder` (a USB stick to keep safe), never over a file.
+    fn copy_publisher_key(&self, folder: &Path) -> Result<Value> {
+        let (key, public) = self.publisher_files();
+        if !key.is_file() {
+            bail!("there is no publisher key to copy yet");
+        }
+        if !folder.is_dir() {
+            bail!("the folder {} is not there", folder.display());
+        }
+        let mut saved = Vec::new();
+        for f in [&key, &public] {
+            let dest = folder.join(f.file_name().unwrap());
+            if dest.exists() {
+                bail!("{} is already there; choose another folder", dest.display());
+            }
+            std::fs::copy(f, &dest).with_context(|| format!("copying to {}", dest.display()))?;
+            saved.push(dest);
+        }
+        Ok(json!({ "saved": saved }))
     }
 
     /// Copy the pack to `folder` for a box, signed first when a key is

@@ -278,7 +278,8 @@ These endpoints never act themselves. They check, then hand the job to `deltos-s
 | `POST /system-updates/{id}/apply` and `POST /system-updates/rollback` | `apply_update` / `roll_back_update` | `system.update` · re-confirm |
 | `GET /audit` | Read the action log | `admin.console` |
 | `POST /drives/{id}/support-file` and `POST /drives/{id}/activity` | Write the support file (how the box is: no names, no personal data, addresses masked) or the action log as kept to a drive open for writing; answers `{drive, file, bytes}` (shelld `save_support_file` / `export_activity`, `docs/shelld.md` §3.6, added 2026-11-30) | `admin.console` · **Secure** |
-| `GET /installs` and `GET /installs/sources` | listings: the packs shelld installed (with whether each can roll back), and the pack files on drives and staging folders that `POST /installs` takes (added 2026-11-27) | `content.install` |
+| `PUT /installs/publisher-key` | `trust_pack_key` `{"key"}`: the publisher key packs must be signed with from now on (added 2026-12-06, `docs/shelld.md` §7.3) | `content.install` · re-confirm |
+| `GET /installs` and `GET /installs/sources` | listings: the packs shelld installed (with whether each can roll back, and since 2026-12-06 `publisher_key`: the key in force or `null`), and the pack files on drives and staging folders that `POST /installs` takes (added 2026-11-27) | `content.install` |
 | `GET /network/leases` | listing (`docs/box-network-plan.md` §7) | `network.configure` |
 | `POST /network/names` and `DELETE /network/names/{name}` | `approve_name` / `remove_name` (added 2026-11-27) | `network.configure` |
 | `PUT /network/reservations/{mac}` and `DELETE /network/reservations/{mac}` | `set_address_reservation` / `remove_address_reservation` (added 2026-11-27) | `network.configure` |
