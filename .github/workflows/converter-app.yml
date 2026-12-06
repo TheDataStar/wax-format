@@ -6,7 +6,8 @@
 #
 # Runs when asked (Actions > Converter app installers > Run workflow), on a
 # tag named wss-v* (for example wss-v0.1.0), and on pull requests that touch
-# the app. A wss-v* tag also publishes a GitHub Release with every installer
+# the app. A wss-v* tag, or Run workflow with a version typed in, also
+# publishes a GitHub Release with every installer
 # attached and docs/install-converter.md as its notes, so the downloads are
 # at github.com/TheDataStar/wax-format/releases/latest. The installers are not signed with an Apple or Microsoft
 # certificate yet, so each system warns the first time the app opens
@@ -16,6 +17,11 @@ name: Converter app installers
 
 on:
   workflow_dispatch:
+    inputs:
+      release:
+        description: "To publish a release, its version (for example 0.1.0). Leave empty to only build."
+        required: false
+        default: ""
   push:
     tags: ["wss-v*"]
   pull_request:
@@ -96,9 +102,10 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # A wss-v* tag: one Release with the installers as direct downloads.
+  # A wss-v* tag, or Run workflow with a version: one Release with the
+  # installers as direct downloads (the tag is made here when it is new).
   release:
-    if: startsWith(github.ref, 'refs/tags/wss-v')
+    if: startsWith(github.ref, 'refs/tags/wss-v') || (github.event_name == 'workflow_dispatch' && inputs.release != '')
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -112,7 +119,7 @@ jobs:
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && format('wss-v{0}', inputs.release) || github.ref_name }}
         run: |
           # the file names hold spaces ("Wax Service Shell_0.1.0_…")
           mapfile -t files < <(find installers -type f | sort)
@@ -121,6 +128,6 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" --clobber "${files[@]}"
           else
-            gh release create "$TAG" --title "Wax Service Shell $version" \
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "Wax Service Shell $version" \
               --notes-file docs/install-converter.md --latest "${files[@]}"
           fi
