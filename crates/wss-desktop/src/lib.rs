@@ -37,6 +37,12 @@ use std::sync::{Arc, Mutex, RwLock};
 use wss_core::{Recipe, SourceKind};
 
 /// The converter's state: projects, running builds and the preview reader.
+/// Where "Save for a box" puts the pack.
+enum ExportTo {
+    Folder(PathBuf),
+    File(PathBuf),
+}
+
 pub struct Studio {
     data_dir: PathBuf,
     projects: Projects,
@@ -254,10 +260,15 @@ impl Studio {
             }
             "export" => {
                 let id: String = arg(a, "id")?;
-                let folder: PathBuf = arg(a, "folder")?;
+                // `file`: the name chosen in the computer's Save dialog;
+                // `folder`: a folder, the pack keeping its own file name
+                let target = match opt::<PathBuf>(a, "file")? {
+                    Some(f) => ExportTo::File(f),
+                    None => ExportTo::Folder(arg(a, "folder")?),
+                };
                 let key: Option<PathBuf> = opt(a, "key")?;
                 let password: Option<String> = opt(a, "password")?;
-                self.export(&id, &folder, key.as_deref(), password.as_deref().filter(|p| !p.is_empty()))?
+                self.export(&id, &target, key.as_deref(), password.as_deref().filter(|p| !p.is_empty()))?
             }
             "publisher_key" => self.publisher_key()?,
             "make_publisher_key" => {
@@ -374,8 +385,19 @@ impl Studio {
             })
         });
         let job = self.job_of(id).map(|j| j.snapshot(u64::MAX));
+        // the two files as they are now, so the size shown is never an old figure
+        let sizes = view.project.last_build.as_ref().map(|b| {
+            let pack = std::fs::metadata(self.reader.library_dir().join(&b.pack_file)).map(|m| m.len()).ok();
+            let source = match view.project.kind {
+                SourceKind::Website => None,
+                SourceKind::Folder => Some(folder_bytes(Path::new(&view.project.source))),
+                _ => std::fs::metadata(&view.project.source).map(|m| m.len()).ok(),
+            };
+            json!({ "pack_bytes": pack, "source_bytes": source })
+        });
         Ok(json!({
             "project": view,
+            "sizes": sizes,
             "pack": pack,
             "job": job,
             "recipe_file": self.projects.recipe_path(id)?,
@@ -775,11 +797,33 @@ impl Studio {
     /// Copy the pack to `folder` for a box, signed first when a key is
     /// given. Without one, no signature goes with it, since an old one would
     /// not match.
-    fn export(&self, id: &str, folder: &Path, key: Option<&Path>, password: Option<&str>) -> Result<Value> {
+    fn export(&self, id: &str, target: &ExportTo, key: Option<&Path>, password: Option<&str>) -> Result<Value> {
         self.refuse_while_building(id)?;
         let (pack, _) = self.pack_files(id)?;
-        if !folder.is_dir() {
-            bail!("the folder {} is not there", folder.display());
+        let dest = match target {
+            ExportTo::Folder(folder) => {
+                if !folder.is_dir() {
+                    bail!("the folder {} is not there", folder.display());
+                }
+                folder.join(pack.file_name().ok_or_else(|| anyhow!("the pack has no file name"))?)
+            }
+            ExportTo::File(f) => {
+                // a box looks for packs by their .wax ending
+                let mut f = f.clone();
+                if !f.extension().is_some_and(|e| e.eq_ignore_ascii_case("wax")) {
+                    let mut name = f.file_name().ok_or_else(|| anyhow!("choose a name for the pack"))?.to_os_string();
+                    name.push(".wax");
+                    f.set_file_name(name);
+                }
+                match f.parent() {
+                    Some(d) if d.is_dir() => {}
+                    _ => bail!("the folder for {} is not there", f.display()),
+                }
+                f
+            }
+        };
+        if dest.canonicalize().ok().is_some_and(|d| Some(d) == pack.canonicalize().ok()) {
+            bail!("that is the app's own copy of the pack; choose another place");
         }
         let sidecar = wax_builder::sign::sidecar_path(&pack);
         let signed = match key {
@@ -792,8 +836,7 @@ impl Studio {
                 false
             }
         };
-        let name = pack.file_name().ok_or_else(|| anyhow!("the pack has no file name"))?;
-        let dest = folder.join(name);
+        let folder = dest.parent().unwrap_or(Path::new("."));
         let dest_sig = wax_builder::sign::sidecar_path(&dest);
         let part = dest.with_extension("wax-part");
         std::fs::copy(&pack, &part).with_context(|| format!("copying the pack to {}", folder.display()))?;

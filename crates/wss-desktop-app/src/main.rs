@@ -29,12 +29,19 @@ async fn call(studio: State<'_, Arc<Studio>>, cmd: String, args: Value) -> Resul
     studio.call(&cmd, args).await
 }
 
-/// Ask for a source: `zim`, `epub`, `pdf` (a file) or `folder`.
+/// Ask for a source: `zim`, `epub`, `pdf` (a file) or `folder`; or `save`:
+/// where to save a pack, `name` filled in (the Save dialog, where a name can
+/// be typed; a folder picker refuses a typed name that is not a folder).
 #[tauri::command]
-async fn pick(app: tauri::AppHandle, kind: String) -> Option<String> {
+async fn pick(app: tauri::AppHandle, kind: String, name: Option<String>) -> Option<String> {
     let d = app.dialog().file();
     let chosen = match kind.as_str() {
         "folder" => d.blocking_pick_folder(),
+        "save" => d
+            .set_title("Save the pack for a box")
+            .set_file_name(name.unwrap_or_else(|| "pack.wax".into()))
+            .add_filter("DeltOS packs", &["wax"])
+            .blocking_save_file(),
         "zim" => d.add_filter("ZIM files", &["zim"]).blocking_pick_file(),
         "epub" => d.add_filter("EPUB books", &["epub"]).blocking_pick_file(),
         "pdf" => d.add_filter("PDF documents", &["pdf"]).blocking_pick_file(),

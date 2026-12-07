@@ -16,7 +16,7 @@
 //! Listens on 127.0.0.1 only.
 
 use axum::body::Body;
-use axum::extract::{Path as AxPath, State};
+use axum::extract::{Path as AxPath, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, Request, Response, StatusCode};
 use axum::routing::post;
 use axum::Router;
@@ -61,8 +61,13 @@ async fn call(State(app): State<App>, AxPath(cmd): AxPath<String>, body: axum::b
 }
 
 /// What the file picker "chooses": `WSS_DEV_PICK_<KIND>`, or each of its
-/// `|`-separated paths in turn (the last one again after that).
-async fn pick(AxPath(kind): AxPath<String>) -> Response<Body> {
+/// `|`-separated paths in turn (the last one again after that). `save` with
+/// no `WSS_DEV_PICK_SAVE` is the suggested name in `WSS_DEV_PICK_FOLDER`.
+async fn pick(AxPath(kind): AxPath<String>, Query(q): Query<std::collections::HashMap<String, String>>) -> Response<Body> {
+    if kind == "save" && std::env::var("WSS_DEV_PICK_SAVE").is_err() {
+        let v = std::env::var("WSS_DEV_PICK_FOLDER").ok().zip(q.get("name")).map(|(d, n)| PathBuf::from(d).join(n).display().to_string());
+        return json(StatusCode::OK, &serde_json::json!(v));
+    }
     static TURN: std::sync::Mutex<Vec<(String, usize)>> = std::sync::Mutex::new(Vec::new());
     let v = std::env::var(format!("WSS_DEV_PICK_{}", kind.to_ascii_uppercase())).ok().map(|all| {
         let list: Vec<&str> = all.split('|').collect();

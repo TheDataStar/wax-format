@@ -300,6 +300,27 @@ page. The licence on another page was closed in stage 11.
    Release on a `wss-v*` tag, with `docs/install-converter.md` (download,
    the unsigned-app warning on each system, a first Wikipedia ZIM, the key)
    as its notes.
+17. **Fixes from Commander's first Windows test (2026-12-07):**
+   * **Save for a box** opens the computer's own **Save** dialog with the
+     pack's name filled in (`pick("save")`, export `file`), so a name can be
+     typed; `.wax` is added when left off. Windows' folder picker had
+     refused a typed name.
+   * **The size figure** is measured from the two files each time the pack
+     is shown (`project.sizes`), names both sizes, and says "smaller" only
+     when the pack is at least 1% smaller; a ZIM's pack, which is about the
+     same size (a ZIM is already compressed; the pack adds search and
+     passages), says so. Sizes use the computer's own units (Windows: 1 KB
+     = 1,024 bytes), so they match its file windows. A stale "2% smaller"
+     for a bigger pack, as Commander saw, could not be made to happen here
+     (Linux): the figure matched the file in every step tried; measuring the
+     files at display time removes any way for it to be stale.
+   * **`.wax` on Windows** is also the old Windows Media "audio redirector"
+     extension, so Explorer called a pack a "Windows Media Audio Shortcut".
+     The installers now register `.wax` as **DeltOS pack** (Tauri
+     `fileAssociations`), so Explorer names it that, with the app's icon.
+     The format keeps its name (renaming it is Commander's call, and not
+     needed for this). Opening a pack this way opens the app.
+   * A stray "null" under a pack with no videos is gone.
 
 ## 5. Open, not invented
 

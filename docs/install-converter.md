@@ -84,7 +84,9 @@ slip in a changed or fake pack.
 ## Put the pack on a box
 
 On the pack's page, under **Save for a box**, type your publisher key's
-password and press **Save to a folder or drive**. Choose a USB stick. Plug
+password and press **Save to a folder or drive**. Choose a USB stick, and
+change the name if you like. Windows shows the saved file as a **DeltOS
+pack**. Plug
 the stick into the box: the pack shows under **Box settings → Packs → Add
 packs**, ready to install.
 

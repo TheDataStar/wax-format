@@ -16,9 +16,10 @@ export async function call(cmd, args = {}) {
   return v;
 }
 
-/** Ask the computer for a file or folder: kind is zim, epub, pdf or folder. */
-export async function pick(kind) {
-  if (tauri) return tauri.invoke("pick", { kind });
-  const r = await fetch(`/pick/${kind}`, { method: "POST" });
+/** Ask the computer for a file or folder: kind is zim, epub, pdf, key or
+ * folder, or save (where to save a pack, `name` filled in). */
+export async function pick(kind, name = null) {
+  if (tauri) return tauri.invoke("pick", { kind, name });
+  const r = await fetch(`/pick/${kind}${name ? `?name=${encodeURIComponent(name)}` : ""}`, { method: "POST" });
   return r.ok ? r.json() : null;
 }

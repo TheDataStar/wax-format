@@ -32,11 +32,15 @@ export const ic = (name) => icon(name);
 export const $ = (s, root = document) => root.querySelector(s);
 export const $$ = (s, root = document) => [...root.querySelectorAll(s)];
 
+// Sizes in the computer's own units, so they match what its file windows
+// say: Windows counts a KB as 1,024 bytes, Macs and most Linux 1,000.
+const UNIT = /Windows/.test(navigator.userAgent) ? 1024 : 1000;
+
 export function bytes(n) {
   if (n == null) return "–";
   const u = ["bytes", "KB", "MB", "GB", "TB"];
   let i = 0;
-  while (n >= 1000 && i < u.length - 1) { n /= 1000; i++; }
+  while (n >= UNIT && i < u.length - 1) { n /= UNIT; i++; }
   return i === 0 ? `${n} bytes` : `${n >= 100 ? Math.round(n) : n.toFixed(1)} ${u[i]}`;
 }
 
