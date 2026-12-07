@@ -388,6 +388,19 @@ async fn capturing_again_updates_the_pack_and_an_update_can_be_undone_signed_and
     assert_eq!(e["signed"], true);
     wax_builder::sign::verify(&saved, &wax_builder::sign::PubKey::File(pk)).unwrap();
     assert!(s.call("export", json!({ "id": id, "folder": d.path().join("nowhere") })).await.unwrap_err().contains("not there"));
+    // a name typed in the Save dialog: the .wax ending added when left off
+    let e = call(&s, "export", json!({ "id": id, "file": out.join("Pond life for class 5") })).await;
+    assert_eq!(e["path"], out.join("Pond life for class 5.wax").to_str().unwrap(), "{e}");
+    assert_eq!(std::fs::read(out.join("Pond life for class 5.wax")).unwrap(), std::fs::read(&saved).unwrap());
+    assert!(s.call("export", json!({ "id": id, "file": d.path().join("nowhere/p.wax") })).await.unwrap_err().contains("not there"));
+    let lib = std::path::PathBuf::from(call(&s, "overview", json!({})).await["library"].as_str().unwrap());
+    let own = lib.join(call(&s, "project", json!({ "id": id })).await["project"]["last_build"]["pack_file"].as_str().unwrap());
+    assert!(s.call("export", json!({ "id": id, "file": own })).await.unwrap_err().contains("own copy"));
+    // the sizes shown are the files' own, now
+    let pj = call(&s, "project", json!({ "id": id })).await;
+    assert_eq!(pj["sizes"]["pack_bytes"].as_u64().unwrap(), std::fs::metadata(&own).unwrap().len());
+    let folder: u64 = std::fs::read_dir(&src).unwrap().map(|e| e.unwrap().metadata().unwrap().len()).sum();
+    assert_eq!(pj["sizes"]["source_bytes"].as_u64().unwrap(), folder, "the folder as it is now");
 
     // The person's own publisher key: made once with a password, used to sign.
     assert_eq!(call(&s, "publisher_key", json!({})).await["exists"], false);
@@ -444,6 +457,8 @@ async fn a_zim_pack_builds_keeps_building_and_takes_a_newer_zim_as_an_update() {
     let first = call(&s, "project", json!({ "id": id })).await;
     let uuid = first["project"]["last_build"]["archive_uuid"].as_str().unwrap().to_string();
     assert_eq!(first["project"]["last_build"]["version"], "2021.06.2", "a ZIM's edition is its own");
+    assert_eq!(first["sizes"]["source_bytes"].as_u64().unwrap(), std::fs::metadata(&zim).unwrap().len(), "measured from the ZIM itself");
+    assert_eq!(first["sizes"]["pack_bytes"], first["project"]["last_build"]["pack_bytes"]);
 
     // the settings saved as the window saves them, then built again
     let mut recipe = first["project"]["recipe"].clone();

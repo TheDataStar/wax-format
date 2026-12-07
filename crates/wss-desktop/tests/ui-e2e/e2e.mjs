@@ -421,6 +421,9 @@ try {
   await p.click("text=Build the pack");
   await p.waitForSelector(".done-hero", { timeout: 60000 });
   ok(!(await p.isVisible(".done-hero.fail")) && /Test ZIM file/.test(await p.textContent("h1")), `the ZIM builds with the licence given (${await p.textContent(".done-hero")})`);
+  const size = await p.textContent("#size-stat");
+  ok(!/^null$/m.test(await p.innerText("main")), "no stray 'null' on a pack with no videos");
+  ok(/bigger|About the same size/.test(size) && !/smaller/.test(size) && /pack, from a .* ZIM file/.test(size), `a pack no smaller than its ZIM says so, with both sizes (${size})`);
   await shot("22-zim-built");
   await p.click('role=tab[name="Settings"]');
   await p.waitForSelector("text=Save changes");

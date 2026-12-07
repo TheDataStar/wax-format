@@ -27,6 +27,15 @@
     "targets": "all",
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.png", "icons/icon.ico", "icons/icon.icns"],
     "category": "Education",
+    "fileAssociations": [
+      {
+        "ext": ["wax"],
+        "name": "DeltOS pack",
+        "description": "DeltOS pack",
+        "role": "Viewer",
+        "mimeType": "application/vnd.deltos.wax"
+      }
+    ],
     "shortDescription": "Turn websites, books and documents into DeltOS packs",
     "longDescription": "Wax Service Shell captures websites and converts ZIM files, EPUB books, PDFs and folders of web pages into .wax packs for DeltOS, shows the capture as it happens, and lets you look through each pack the way a DeltOS box will show it."
   }

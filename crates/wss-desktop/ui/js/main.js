@@ -790,8 +790,8 @@ function overviewTab(body, data) {
       h("div.stat", h("div.v", num(b.indexed)), h("div.k", "Pages people can search")),
       h("div.stat", h("div.v", num(b.entries)), h("div.k", "Files in the pack")),
       h("div.stat", h("div.v", bytes(b.pack_bytes)), h("div.k", "Pack size")),
-      sizeStat(b)),
-    mediaCard(P, b),
+      sizeStat(b, data.sizes, P.kind)),
+    mediaCard(P, b) || "",
     h("section.card",
       h("h2", "Things to check"),
       h("p.muted", "Nothing is dropped without telling you. These are the things that won't be in the pack, or won't work offline."),
@@ -866,10 +866,11 @@ function exportCard(data, mine) {
   } }, ic("key"), key ? "Choose another key" : "Choose a signing key");
   const clearKey = h("button.link", { type: "button", hidden: !key, onclick: () => { key = null; keyName.textContent = unsigned; pwField.hidden = true; pw.value = ""; clearKey.hidden = true; } }, "Don't sign");
   const save = h("button.primary", { type: "button", id: "export", onclick: async () => {
-    const folder = await attempt(() => pick("folder"));
-    if (!folder) return;
+    // the computer's own Save dialog, with the pack's name filled in
+    const file = await attempt(() => pick("save", P.last_build?.pack_file || `${P.id}.wax`));
+    if (!file) return;
     save.disabled = true;
-    const r = await attempt(() => call("export", { id: P.id, folder, key, password: pw.value || null }));
+    const r = await attempt(() => call("export", { id: P.id, file, key, password: pw.value || null }));
     save.disabled = false;
     pw.value = "";
     if (!r) return;
@@ -927,14 +928,22 @@ function mediaCard(P, b) {
       h("button", { type: "button", onclick: () => go(`#/p/${P.id}/pages?kind=media`) }, ic("eye"), "See them")));
 }
 
-function sizeStat(b) {
-  if (!b.source_bytes) return h("div.stat", h("div.v", "–"), h("div.k", "Space saved"));
-  if (b.pack_bytes < b.source_bytes) {
-    const pct = Math.round(100 * (1 - b.pack_bytes / b.source_bytes));
-    return h("div.stat", h("div.v.good", `${pct}% smaller`), h("div.k", `than the ${bytes(b.source_bytes)} we read`));
-  }
-  return h("div.stat", { title: "A pack carries a search index and a compression dictionary. They cost the same on a small site as on a big one, so they pay off on bigger sites." },
-    h("div.v", `${bytes(b.source_bytes)} read`), h("div.k", "Search and compression add a little to small sites"));
+/** The pack against what it was made from, measured from the two files as
+ * they are now (a website: what the capture read). Says "smaller" only when
+ * it is, by at least 1%. */
+function sizeStat(b, sizes, kind) {
+  const pack = sizes?.pack_bytes ?? b.pack_bytes;
+  const source = kind === "website" ? b.source_bytes : (sizes?.source_bytes ?? b.source_bytes);
+  if (!source || !pack) return h("div.stat", h("div.v", "–"), h("div.k", "Space saved"));
+  const what = { zim: "ZIM file", epub: "book", pdf: "PDF", folder: "folder" }[kind] || "site we read";
+  const both = `${bytes(pack)} pack, from a ${bytes(source)} ${what}`;
+  const pct = Math.round(100 * (1 - pack / source));
+  if (pct >= 1) return h("div.stat", { id: "size-stat" }, h("div.v.good", `${pct}% smaller`), h("div.k", both));
+  const why = kind === "zim"
+    ? "A ZIM file is already compressed, so a pack is about the same size. It adds DeltOS's search and passages, which a box needs to search across every pack at once."
+    : "A pack carries a search index and a compression dictionary. They cost the same on a small site as on a big one, so they pay off on bigger sites.";
+  return h("div.stat", { id: "size-stat", title: why },
+    h("div.v", pct > -1 ? "About the same size" : `${-pct}% bigger`), h("div.k", both));
 }
 
 function sentence(p) {
