@@ -1,6 +1,6 @@
 [package]
 name = "wss-desktop-app"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Wax Service Shell for the desktop: the window (Tauri) around wss-desktop"
 license = "MIT"
