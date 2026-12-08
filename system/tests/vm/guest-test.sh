@@ -267,6 +267,14 @@ r=$(ACT mount_removable "{\"drive\":\"$SID\",\"for_backup\":true}" "$ADMIN_COOKI
 check "opened for a backup it is writable, still never running programs" bash -c "findmnt -no OPTIONS /run/deltos/drives/$SID | grep -q '^rw,nosuid,nodev,noexec'"
 j=$(JOB "$(ACT start_backup "{\"drive\":\"$SID\",\"passphrase\":\"vm stick backup passphrase\"}" "$ADMIN_COOKIE" true)"); echo "# $j" >> "$OUT"
 check "a backup is written to the stick the box opened" bash -c "echo '$j' | grep -q '\"state\":\"done\"' && ls /run/deltos/drives/$SID/deltos-backup-*.age >/dev/null"
+# the support file carries the box's week of health from deltos-healthd (docs/shelld.md §3.6)
+r=$(ACT save_support_file "{\"drive\":\"$SID\"}" "$ADMIN_COOKIE" true); echo "# $r" >> "$OUT"
+check "the support file on the stick carries the box's health history, read by shelld" python3 -c "
+import glob, json
+f = sorted(glob.glob('/run/deltos/drives/$SID/deltos-support-*.json'))[-1]
+h = json.load(open(f))['health']
+assert isinstance(h.get('hours'), list) and h['hours'] and isinstance(h.get('events'), list) and h['summary']['running'], h
+"
 r=$(ACT eject_removable "{\"drive\":\"$SID\"}" "$ADMIN_COOKIE" true)
 check "and ejected again" bash -c "echo '$r' | grep -q ejected && ! findmnt /run/deltos/drives/$SID >/dev/null"
 r=$(ACT mount_removable '{"drive":"vda1"}' "$ADMIN_COOKIE" true)

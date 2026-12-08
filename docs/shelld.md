@@ -280,6 +280,7 @@ box" without telling anyone who uses it:
 | The box's vitals and space; each drive's type, size and whether it is open | Drive labels: a label is whatever its owner named it ("Amara's stick") |
 | Installed packs by id and size, add-ons by id and version | Names of people anywhere |
 | The action log's last 200 entries as when, which action and how it ended | Who (`by`), the arguments and the detail: these can name a person, a Wi-Fi network or a drive |
+| The box's health history from `deltos-healthd` (since 2026-12-08, WebOS stage 32; `docs/box-health.md`): the summary now, the last 7 days hour by hour (load, memory, temperature, throttling, free space) and the base services' restarts, stops and recoveries in that week, read-only (`--health-db`) | Anything older: a week is what Box settings' Health shows, and enough to say when trouble began (decided under delegation) |
 
 **`export_activity`** writes `deltos-activity-<unix time>.jsonl`: the action
 log as kept (§5), the admin's own record of who changed what. It names

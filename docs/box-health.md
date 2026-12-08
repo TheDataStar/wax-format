@@ -78,6 +78,10 @@ highest load, memory, temperature, throttled at any time, least free space),
 `interval_seconds` and `kept`. healthd never goes through `deltos-shelld`:
 it changes nothing (Track F §6).
 
+`deltos-shelld` (root), read-only, for the support file an admin saves to a
+drive (`docs/shelld.md` §3.6, since 2026-12-08, WebOS stage 32): the summary
+now, the last 7 days hour by hour, and the services' events in that week.
+
 ## 6. Not yet
 
 | Open | Why it waits |
@@ -85,6 +89,6 @@ it changes nothing (Track F §6).
 | Connectivity (E4's connectivity API, Track E §7) | not built; the uplink's state is root's registry and the leases are `deltos-dns`'s, which healthd is not given |
 | G1's per-service health API | waits for G1; add-ons do not run yet |
 | ~~Per-box health in the fleet view (F6)~~ | Built 2026-12-08 (stage 29): a paired box's status carries `health` (`docs/fleet.md` §3.5) |
-| An alert that reaches the admin with Box settings closed | the dock's notification item (design language §7) has no producer yet |
-| Saving the history or a service's log to a drive | the support file (shelld §3.6) is the place; not yet added |
+| ~~An alert that reaches the admin with Box settings closed~~ | Built 2026-12-08 (stage 31): an amber mark in the top bar counts what needs the admin (`docs/webos.md`); nothing yet outside the page |
+| ~~Saving the history or a service's log to a drive~~ | Built 2026-12-08 (stage 32): the support file carries the week's history and events, beside each service's last 40 log lines it already carried (shelld §3.6) |
 | Its own memory floor on the minimum spec | measured on x86 only: 4,988 kB resident, 524,288 bytes of history at full retention (`system/apps/health.toml`) |

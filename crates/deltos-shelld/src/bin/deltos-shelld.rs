@@ -103,6 +103,10 @@ struct Args {
     ip: PathBuf,
     #[arg(long, default_value = "/run/deltos/wifi")]
     wifi_dir: PathBuf,
+    /// deltos-healthd's history (docs/box-health.md), read only, for the
+    /// support file (docs/shelld.md §3.6).
+    #[arg(long, default_value = "/var/lib/deltos/health/health.sqlite")]
+    health_db: PathBuf,
 }
 
 /// The uid and primary gid of a user.
@@ -234,6 +238,7 @@ fn run(a: Args) -> Result<(), String> {
         update_folders,
         host: std::sync::Arc::new(deltos_shelld::power::System { timedatectl: a.timedatectl.clone(), date: a.date.clone(), systemctl: a.systemctl.clone() }),
         vitals_root: PathBuf::from("/"),
+        health_db: Some(a.health_db.clone()),
         radios: match &a.iw {
             Some(iw) => std::sync::Arc::new(deltos_shelld::wifi::Iw { iw: iw.clone(), ip: a.ip.clone() }),
             None => std::sync::Arc::new(deltos_shelld::wifi::Survey { systemctl: a.systemctl.clone(), dir: a.wifi_dir.clone() }),

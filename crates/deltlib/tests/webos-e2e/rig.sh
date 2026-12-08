@@ -164,7 +164,7 @@ setpriv --reuid=nobody --regid=nogroup --clear-groups "$BIN/deltos-shelld" --soc
   --systemctl "$DIR/sh/fake-systemctl" --journalctl "$DIR/sh/fake-journalctl" \
   --lsblk "$DIR/sh/fake-lsblk" --mount "$DIR/sh/fake-mount" --umount "$DIR/sh/fake-umount" \
   --timedatectl "$DIR/sh/fake-timedatectl" --date "$DIR/sh/fake-date" --update-key "$DIR/upd/update.pub" \
-  --iw "$DIR/sh/fake-iw" --ip "$DIR/sh/fake-ip" \
+  --iw "$DIR/sh/fake-iw" --ip "$DIR/sh/fake-ip" --health-db "$DIR/health/health.sqlite" \
   >"$DIR/shelld.log" 2>&1 & echo $! > "$DIR/shelld.pid"
 for _ in $(seq 50); do [ -S "$DIR/sh/shelld.sock" ] && break; sleep 0.1; done
 
