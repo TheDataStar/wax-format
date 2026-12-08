@@ -26,7 +26,17 @@ use std::time::Duration;
 pub const EXIT_DATA_DAMAGED: i32 = 65;
 
 /// Send one message (`READY=1`, `WATCHDOG=1`, `STATUS=...`) to systemd.
+/// Returns whether it was sent (never, where there is no Unix socket).
+#[cfg(not(unix))]
+pub fn notify(_msg: &str) -> bool {
+    // systemd is Linux's; the desktop apps that share these crates on
+    // Windows have no supervisor to tell
+    false
+}
+
+/// Send one message (`READY=1`, `WATCHDOG=1`, `STATUS=...`) to systemd.
 /// Returns whether it was sent.
+#[cfg(unix)]
 pub fn notify(msg: &str) -> bool {
     let Some(path) = std::env::var_os("NOTIFY_SOCKET") else { return false };
     let Ok(s) = std::os::unix::net::UnixDatagram::unbound() else { return false };
