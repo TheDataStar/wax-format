@@ -910,6 +910,8 @@ await step("admin", async () => {
   await page.waitForSelector(`${W} .row.item.peer:has-text('Working')`, { timeout: 30000 });
   const peerText = await page.textContent(`${W} .row.item.peer`);
   check("pairing asks for the password again, then the other box is listed working, with its DeltOS, packs and free space", asked === askedFleet + 1 && peerText.includes("Room 2 box") && peerText.includes("DeltOS 0.") && peerText.includes("free of"), peerText.slice(0, 400));
+  const peerHealth = (await page.locator(`${W} .row.item.peer dd.health`).textContent().catch(() => "")) || "";
+  check("the other box's health is shown from its own history: working, and its restarts today", /Working/.test(peerHealth) && /restart/.test(peerHealth), peerHealth);
   const b2 = await box2("GET", "/fleet");
   check("the second box lists this one as a box that can see it, and its code is used up", (b2.json?.peers || []).length === 1 && b2.json.peers[0].direction === "seen_by" && b2.json.pairing_code === null, JSON.stringify(b2.json).slice(0, 400));
   await shot(page, "32-admin-boxes.png");

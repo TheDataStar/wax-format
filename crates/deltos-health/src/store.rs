@@ -100,6 +100,27 @@ pub struct Event {
     pub detail: String,
 }
 
+/// How a box is, in one answer: its newest reading, what its services did
+/// in the last day, and which stopped and have not come back. Carried to
+/// paired boxes (`docs/fleet.md` §6) and nothing about people is in it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Summary {
+    /// A reading in the last three intervals: the box is still being watched.
+    pub running: bool,
+    pub newest: Option<i64>,
+    pub cpus: Option<u32>,
+    pub load: Option<f64>,
+    pub memory_total_bytes: Option<u64>,
+    pub memory_used_bytes: Option<u64>,
+    pub temperature_c: Option<f64>,
+    pub throttled: Option<bool>,
+    /// Restarts on their own, and stops, in the last 24 hours.
+    pub restarts_today: u32,
+    pub stops_today: u32,
+    /// Services whose last event in the kept history is a stop.
+    pub stopped_now: Vec<String>,
+}
+
 pub struct Store {
     conn: Connection,
 }
@@ -253,6 +274,37 @@ impl Store {
     /// health service stopped.
     pub fn newest(&self) -> Result<Option<i64>> {
         Ok(self.conn.query_row("SELECT max(t) FROM points", [], |r| r.get::<_, Option<i64>>(0)).optional()?.flatten())
+    }
+
+    /// How the box is now (see [`Summary`]), `interval` seconds being how
+    /// often it is read.
+    pub fn summary(&self, now: i64, interval: i64) -> Result<Summary> {
+        let newest = self.newest()?;
+        let last = match newest {
+            Some(t) => self.history(t, 60)?.into_iter().next(),
+            None => None,
+        };
+        let day = self.events(now - 86400)?;
+        let count = |e: &str| day.iter().filter(|x| x.event == e).count() as u32;
+        let mut last_by: std::collections::BTreeMap<String, String> = Default::default();
+        for e in self.events(0)? {
+            if e.event != "restarted" {
+                last_by.insert(e.service, e.event);
+            }
+        }
+        Ok(Summary {
+            running: newest.is_some_and(|t| now - t <= 3 * interval),
+            newest,
+            cpus: last.as_ref().and_then(|p| p.cpus),
+            load: last.as_ref().and_then(|p| p.load),
+            memory_total_bytes: last.as_ref().and_then(|p| p.memory_total_bytes),
+            memory_used_bytes: last.as_ref().and_then(|p| p.memory_used_bytes),
+            temperature_c: last.as_ref().and_then(|p| p.temperature_c),
+            throttled: last.as_ref().and_then(|p| p.throttled),
+            restarts_today: count("restarted"),
+            stops_today: count("stopped"),
+            stopped_now: last_by.into_iter().filter(|(_, e)| e == "stopped").map(|(s, _)| s).collect(),
+        })
     }
 
     /// Minute and hourly rows kept (tests, and the docs' size figure).

@@ -72,3 +72,25 @@ fn a_damaged_history_is_told_apart() {
     std::fs::write(&p, vec![b'x'; 8192]).unwrap();
     assert!(matches!(Store::open(&p), Err(deltos_health::store::Error::Damaged(_))));
 }
+
+#[test]
+fn a_summary_says_how_the_box_is_now_and_what_its_services_did_today() {
+    let d = tempfile::tempdir().unwrap();
+    let st = Store::open(&d.path().join("health.sqlite")).unwrap();
+    let now = 1_800_000_000;
+    assert_eq!(st.summary(now, 60).unwrap().running, false, "no readings yet");
+    st.record(&s(now - 120, 2.0, 1 << 30, 50.0)).unwrap();
+    st.record(&s(now - 60, 1.0, 1 << 29, 47.5)).unwrap();
+    let ev = |t, service: &str, event: &str| Event { t, service: service.into(), event: event.into(), detail: String::new() };
+    st.event(&ev(now - 2 * 86400, "home", "restarted")).unwrap();
+    st.event(&ev(now - 3000, "home", "restarted")).unwrap();
+    st.event(&ev(now - 2000, "identity", "stopped")).unwrap();
+    st.event(&ev(now - 1000, "home", "stopped")).unwrap();
+    st.event(&ev(now - 500, "home", "recovered")).unwrap();
+    let m = st.summary(now, 60).unwrap();
+    assert!(m.running);
+    assert_eq!((m.load, m.temperature_c, m.memory_used_bytes), (Some(1.0), Some(47.5), Some(1 << 29)), "the newest reading");
+    assert_eq!((m.restarts_today, m.stops_today), (1, 2));
+    assert_eq!(m.stopped_now, vec!["identity".to_string()]);
+    assert!(!st.summary(now + 600, 60).unwrap().running, "readings stopped");
+}

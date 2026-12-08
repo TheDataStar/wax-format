@@ -860,7 +860,22 @@ const PAGES = {
 
   // other boxes on the same network: pair with the code one shows, then see how each is
   async boxes({ redraw }) {
-    const r = await get("/fleet");
+    const [r, svcList] = await Promise.all([get("/fleet"), holds("admin.console") ? get("/services").catch(() => null) : null]);
+    // the base services are the same on every box: their names in words
+    const titles = Object.fromEntries(((svcList || {}).services || []).map((s) => [s.name, s.title]));
+    // how a paired box is, from its health history (docs/fleet.md §3.5)
+    const healthOf = (hl) => {
+      if (!hl) return null;
+      const bits = [];
+      if (hl.stopped_now?.length) bits.push(t("admin.fleet.health.stopped", { names: hl.stopped_now.map((n) => titles[n] || n).join(", ") }));
+      else if (hl.running) bits.push(t("admin.fleet.health.ok"));
+      if (!hl.running) bits.push(t("admin.fleet.health.notWatched"));
+      if (hl.temperature_c != null) bits.push(t("admin.svc.degrees", { n: Math.round(hl.temperature_c) }));
+      if (hl.throttled) bits.push(t("admin.svc.throttled.yes"));
+      if (hl.restarts_today) bits.push(t("admin.fleet.health.restarts", { n: hl.restarts_today }));
+      const bad = !!hl.stopped_now?.length || !hl.running || !!hl.throttled;
+      return [h("span.dot." + (bad ? "warn" : "ok")), " ", bits.join(" · ")];
+    };
     const me = r.box || {};
     const sees = (r.peers || []).filter((p) => p.direction === "sees");
     const seenBy = (r.peers || []).filter((p) => p.direction === "seen_by");
@@ -905,6 +920,7 @@ const PAGES = {
         fill(facts, s.version ? h("dl.kv",
           h("dt", t("admin.fleet.version")), h("dd", t("admin.upd.name", { v: s.version })),
           h("dt", t("admin.packs")), h("dd", String(s.packs ?? 0)),
+          s.health ? h("dt", t("admin.fleet.health")) : null, s.health ? h("dd.health", healthOf(s.health)) : null,
           s.storage ? h("dt", t("admin.storage")) : null, s.storage ? h("dd", t("admin.fleet.free", { free: bytesText(s.storage.free_bytes), total: bytesText(s.storage.total_bytes) })) : null,
           s.capability?.profile ? h("dt", t("admin.cap.profile")) : null, s.capability?.profile ? h("dd", t("admin.cap.profile." + s.capability.profile)) : null,
           off > 300 ? h("dt", t("admin.fleet.clock")) : null, off > 300 ? h("dd", t("admin.fleet.clockOff")) : null) : null);
