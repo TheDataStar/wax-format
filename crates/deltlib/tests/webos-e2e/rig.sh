@@ -180,7 +180,7 @@ mkdir -p "$DIR/health"
 # --- deltd: plain HTTP for visitors, HTTPS for admins and teachers ---
 "$BIN/deltd" --packs "$DIR/sh/root/var/lib/deltos/packs" --catalog-dir "$DIR/b4" --state-dir "$DIR/deltd" --webos-host home.deltos.lan \
   --identity-socket "$DIR/identityd.sock" --shelld-socket "$DIR/sh/shelld.sock" --listen 0.0.0.0:80 --tls-listen $ADDR:443 --tls-cert-dir "$DIR/tls" --capability "$DIR/capability.json" \
-  --health-db "$DIR/health/health.sqlite" >"$DIR/deltd.log" 2>&1 & echo $! > "$DIR/deltd.pid"
+  --health-db "$DIR/health/health.sqlite" --backup-stamp "$DIR/sh/root/var/lib/deltos/last-backup/stamp.json" >"$DIR/deltd.log" 2>&1 & echo $! > "$DIR/deltd.pid"
 for _ in $(seq 100); do curl -s -o /dev/null --noproxy '*' --resolve home.deltos.lan:80:$ADDR http://home.deltos.lan/ && break; sleep 0.1; done
 
 # --- a second box on the same network, for Other boxes (docs/fleet.md): its own
@@ -188,8 +188,10 @@ for _ in $(seq 100); do curl -s -o /dev/null --noproxy '*' --resolve home.deltos
 # (one identityd), which a real second box would not; pairing never uses them.
 "$BIN/deltos-tls-provision" --ca-dir "$DIR/ca2" --tls-dir "$DIR/tls2" --key-group root >/dev/null
 mkdir -p "$DIR/deltd2" "$DIR/packs2" "$DIR/b4-2"
+# backed up two days ago (docs/box-backup.md §7)
+printf '{"at":%s,"backup_id":"deltos-backup-x.age","bytes":1}\n' "$(( $(date +%s) - 2*86400 - 600 ))" > "$DIR/stamp2.json"
 "$BIN/deltd" --packs "$DIR/packs2" --catalog-dir "$DIR/b4-2" --state-dir "$DIR/deltd2" --webos-host home.deltos.lan \
-  --identity-socket "$DIR/identityd.sock" --listen $ADDR:8080 --tls-listen $ADDR:8443 --tls-cert-dir "$DIR/tls2" --health-db "$DIR/health/health.sqlite" \
+  --identity-socket "$DIR/identityd.sock" --listen $ADDR:8080 --tls-listen $ADDR:8443 --tls-cert-dir "$DIR/tls2" --health-db "$DIR/health/health.sqlite" --backup-stamp "$DIR/stamp2.json" \
   >"$DIR/deltd2.log" 2>&1 & echo $! > "$DIR/deltd2.pid"
 for _ in $(seq 100); do curl -s -o /dev/null --noproxy '*' --resolve home.deltos.lan:8080:$ADDR http://home.deltos.lan:8080/ && break; sleep 0.1; done
 

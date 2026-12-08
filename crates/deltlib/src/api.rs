@@ -56,6 +56,26 @@ pub struct Api {
     /// `deltos-healthd`'s history (`/var/lib/deltos/health/health.sqlite`),
     /// read for `GET /health`. `None`: this server is not a box.
     pub health: Option<std::path::PathBuf>,
+    /// `/var/lib/deltos/last-backup/stamp.json`: when the box was last
+    /// backed up, for `GET /status` and a paired box. `None`: not a box.
+    pub backup_stamp: Option<std::path::PathBuf>,
+}
+
+/// When the box was last backed up, from the stamp `deltos-backup` writes
+/// (docs/box-backup.md §7): its time, and when it came from a restore, the
+/// restore's. `null` when the box has never been backed up. Never the
+/// drive or the file's name.
+pub(crate) fn last_backup_view(path: &std::path::Path) -> Value {
+    #[derive(serde::Deserialize)]
+    struct Stamp {
+        at: i64,
+        #[serde(default)]
+        restored_at: Option<i64>,
+    }
+    match std::fs::read(path).ok().and_then(|b| serde_json::from_slice::<Stamp>(&b).ok()) {
+        Some(s) => json!({ "at": s.at, "restored_at": s.restored_at }),
+        None => Value::Null,
+    }
 }
 
 /// What the box measured about itself (contract §9), for `GET /status`
@@ -504,6 +524,12 @@ impl Api {
         });
         if let Some(path) = &self.capability {
             v["capability"] = capability_view(path, s.permissions.contains("*") || s.permissions.contains("benchmark.view"));
+        }
+        let holds = |p: &str| s.permissions.contains("*") || s.permissions.contains(p);
+        if let Some(path) = &self.backup_stamp {
+            if holds("admin.console") || holds("backup.manage") {
+                v["last_backup"] = last_backup_view(path);
+            }
         }
         v
     }

@@ -245,6 +245,8 @@ const btn = (label, ico, onclick, cls = "") => h("button.btn" + cls, { type: "bu
 // systemd's Result in the words shelld's stopped_because uses
 const whyOf = (r) => ({ watchdog: "stopped_answering", "core-dump": "crashed", signal: "crashed", "exit-code": "exited_with_error", "start-limit-hit": "gave_up", timeout: "timed_out" }[r] || "unknown");
 const when = (unix) => (unix ? agoText(unix > 1e11 ? unix / 1000 : unix) : "");
+// a last backup (box-backup §7); one that came back with a restore says so
+const backupWhen = (b) => (b.restored_at ? t("admin.lastBackup.restored", { when: when(b.at) }) : when(b.at));
 
 // ---------- the box's health over time (deltos-healthd, Track F §6) ----------
 
@@ -313,7 +315,11 @@ const PAGES = {
     const svcs = svcList.services || [];
     const hist = holds("admin.console") ? await get("/health?hours=24").catch(() => null) : null;
     const log = audit.entries || [];
-    const lastBackup = [...log].reverse().find((e) => e.action === "start_backup" && e.result === "ok");
+    // when the box was last backed up: the stamp a backup or a restore
+    // writes (box-backup §7), however long ago; else the action log's
+    // newest entries, for a box backed up before the stamp existed
+    const logged = [...log].reverse().find((e) => e.action === "start_backup" && e.result === "ok");
+    const lastBackup = status.last_backup || logged || null;
     // "Finish setting up" (base-addons-admin §8): the first-run steps the box
     // can tell are done; the card goes once all are
     const did = (a) => log.some((e) => e.action === a && e.result === "ok");
@@ -348,7 +354,7 @@ const PAGES = {
         stat(t("admin.packs"), String(status.packs ?? 0)),
         stat(t("admin.onNow"), t("admin.devices", { n: (leases.leases || []).length })),
         stat(t("admin.addons"), String((apps.apps || []).length)),
-        stat(t("admin.lastBackup"), lastBackup ? when(lastBackup.at) : t("admin.never"), lastBackup ? null : "warn")),
+        stat(t("admin.lastBackup"), lastBackup ? backupWhen(lastBackup) : t("admin.never"), lastBackup ? null : "warn")),
       card(t("admin.needsYou"), needs.length
         ? h("div.rows", needs.map(([text, sec]) => h("button.row", { type: "button", onclick: () => go(sec) }, h("span.lico.warn", icon("warn")), h("div.tx", h("b", text)), icon("fwd"))))
         : h("p.muted", t("admin.needsNothing"))),
@@ -921,6 +927,9 @@ const PAGES = {
           h("dt", t("admin.fleet.version")), h("dd", t("admin.upd.name", { v: s.version })),
           h("dt", t("admin.packs")), h("dd", String(s.packs ?? 0)),
           s.health ? h("dt", t("admin.fleet.health")) : null, s.health ? h("dd.health", healthOf(s.health)) : null,
+          // a box older than this one does not say (fleet §3.5)
+          "last_backup" in s ? h("dt", t("admin.lastBackup")) : null,
+          "last_backup" in s ? h("dd.backup", s.last_backup ? backupWhen(s.last_backup) : h("span", h("span.dot.warn"), " ", t("admin.never"))) : null,
           s.storage ? h("dt", t("admin.storage")) : null, s.storage ? h("dd", t("admin.fleet.free", { free: bytesText(s.storage.free_bytes), total: bytesText(s.storage.total_bytes) })) : null,
           s.capability?.profile ? h("dt", t("admin.cap.profile")) : null, s.capability?.profile ? h("dd", t("admin.cap.profile." + s.capability.profile)) : null,
           off > 300 ? h("dt", t("admin.fleet.clock")) : null, off > 300 ? h("dd", t("admin.fleet.clockOff")) : null) : null);

@@ -574,6 +574,10 @@ await step("admin", async () => {
   const file = (await page.textContent(`${W} .card2:has-text('Backup made') dd.mono`)).trim();
   check("a backup is made to the plugged-in drive and its file is named", /^deltos-backup-[\w-]+\.age$/.test(file), file);
   await shot(page, "19-admin-backup.png");
+  // the box notes when it was backed up (box-backup §7), for the Overview
+  // and paired boxes however long ago, never the drive or the file
+  const st = await page.evaluate(async () => (await fetch("/api/v1/status")).json());
+  check("the box notes when it was last backed up, the time only", st.last_backup && Math.abs(st.last_backup.at - Date.now() / 1000) < 120 && !JSON.stringify(st.last_backup).includes("usb"), JSON.stringify(st.last_backup));
 
   check("the new backup is listed on its drive, ready to restore", (await page.textContent(`${W} .card2:has-text('Restore from a backup')`)).includes(file));
   await page.locator(`${W} button`, { hasText: "Restore from a backup" }).click();
@@ -912,6 +916,8 @@ await step("admin", async () => {
   check("pairing asks for the password again, then the other box is listed working, with its DeltOS, packs and free space", asked === askedFleet + 1 && peerText.includes("Room 2 box") && peerText.includes("DeltOS 0.") && peerText.includes("free of"), peerText.slice(0, 400));
   const peerHealth = (await page.locator(`${W} .row.item.peer dd.health`).textContent().catch(() => "")) || "";
   check("the other box's health is shown from its own history: working, and its restarts today", /Working/.test(peerHealth) && /restart/.test(peerHealth), peerHealth);
+  const peerBackup = (await page.locator(`${W} .row.item.peer dd.backup`).textContent().catch(() => "")) || "";
+  check("the other box says when it was last backed up", /2 days ago/.test(peerBackup), peerBackup);
   const b2 = await box2("GET", "/fleet");
   check("the second box lists this one as a box that can see it, and its code is used up", (b2.json?.peers || []).length === 1 && b2.json.peers[0].direction === "seen_by" && b2.json.pairing_code === null, JSON.stringify(b2.json).slice(0, 400));
   await shot(page, "32-admin-boxes.png");

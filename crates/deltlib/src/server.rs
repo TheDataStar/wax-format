@@ -54,6 +54,8 @@ pub struct AppState {
     pub damaged: Arc<Vec<String>>,
     /// `deltos-healthd`'s history, read for `GET /health` (Track F §6).
     pub health: Option<std::path::PathBuf>,
+    /// When the box was last backed up (`deltos_backup::stamp`).
+    pub backup_stamp: Option<std::path::PathBuf>,
 }
 
 impl AppState {
@@ -71,6 +73,7 @@ impl AppState {
             fleet: None,
             damaged: Arc::default(),
             health: None,
+            backup_stamp: None,
         }
     }
 
@@ -96,6 +99,12 @@ impl AppState {
     /// Read the box's health history from this file (`deltos-healthd`).
     pub fn with_health(mut self, path: Option<std::path::PathBuf>) -> Self {
         self.health = path;
+        self
+    }
+    /// Read when the box was last backed up from this file (written by
+    /// `deltos-backup` after each backup and restore).
+    pub fn with_backup_stamp(mut self, path: Option<std::path::PathBuf>) -> Self {
+        self.backup_stamp = path;
         self
     }
 
@@ -171,6 +180,7 @@ async fn dispatch(State(st): State<AppState>, req: Request) -> Response<Body> {
             fleet: st.fleet.clone(),
             damaged: Arc::clone(&st.damaged),
             health: st.health.clone(),
+            backup_stamp: st.backup_stamp.clone(),
         };
         return api.handle(&parts.method, &path, parts.uri.query(), &parts.headers, &body, &conn).await;
     }

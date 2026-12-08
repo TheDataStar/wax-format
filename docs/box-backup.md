@@ -38,6 +38,7 @@ Pack files are **not** in the backup. They are large, they can be fetched again,
 | `packs/` | **Listed, not copied**: file, `archive_uuid`, name, version, size | Large; can be fetched again; and Track F §9 requires a restored pack to go through install verification anyway, so a copied pack would be checked exactly like a fetched one. A box-converted or teacher-uploaded pack cannot be fetched again; until their trust is decided (contract §13.2) they cannot be installed at all, so there is nothing yet to lose. Revisit when that is decided. |
 | `capability.json` | No | The measured RAM, storage, architecture and GPU of **this** hardware (contract §9). A restore onto other hardware must measure its own. |
 | `health/` | No | Health snapshots of the old box. |
+| `last-backup/` | No | When this box was last backed up (§7a). A restore writes it again from the backup it restored. |
 | `.restore-staging/`, `.restore-previous/` | No | The restore's own folders (§5). |
 | Anything that is not a plain file or folder (a symbolic link, a socket) | No, and named in the backup's list as skipped | A restore never creates links; a link could point anywhere. |
 
@@ -95,7 +96,7 @@ deltos-backup restore <review id>                # type "restore" to go ahead
 
 | Decision | Value | Why |
 |---|---|---|
-| Backup set | whole tree minus four named exclusions | §3 |
+| Backup set | whole tree minus five named exclusions (the fifth, `last-backup/`, since 2026-12-08) | §3 |
 | Pack files | listed, not copied | §3 |
 | Sessions and tickets | dropped from the backup | §3 |
 | Format | age v1 passphrase, zstd 9, tar, manifest first | §4 |
@@ -104,6 +105,11 @@ deltos-backup restore <review id>                # type "restore" to go ahead
 | Key recovery | none | §4 |
 | Restore flow | `review_backup` then `restore_backup` bound to the review digest | §5, privilege boundary §8 amended |
 | Staging and previous folders | `/var/lib/deltos/.restore-staging/`, `/var/lib/deltos/.restore-previous/`, root `0700` | proposed for contract §10 |
+| When the box was last backed up (2026-12-08, WebOS stage 30) | `/var/lib/deltos/last-backup/stamp.json`, folder `2750 root:deltos-deltd`, file `0640` | §7a |
+
+### 7a. When the box was last backed up
+
+Before stage 30 the Overview found the last backup in shelld's action log, which only its newest 200 entries are read from: a box backed up long ago and busy since said "Never", and a paired box could not be told at all (the log needs a person's secure session; a box-to-box call has none). Now every backup that finishes, through shelld or at the console, writes `{"at", "backup_id", "bytes"}` to `/var/lib/deltos/last-backup/stamp.json` (`crates/deltos-backup/src/stamp.rs`; a whole new file renamed over the old). A restore writes `{"at": <the restored backup's time>, "restored_at": <now>}`: the box's state is then exactly that backup's, so that is when it was last saved. The folder is root's with `deltd`'s group (setgid, from tmpfiles), so `deltd` reads it with no session and nobody else can. It holds no drive, passphrase or person. `deltd` gives `last_backup: {"at", "restored_at"}` (or `null`) in `GET /status` to `admin.console` or `backup.manage` holders, and to a paired box in its signed status (`fleet.md` §3.5). If the stamp cannot be written, the backup still stands and `start_backup`'s result says so in `stamp_error`. Not decided: how old a last backup may be before the Overview asks for a new one; that is Commander's call once boxes are in use, so the Overview only says when.
 
 ## 8. Tests
 
@@ -123,6 +129,7 @@ deltos-backup restore <review id>                # type "restore" to go ahead
 | Open | Owner |
 |---|---|
 | Backups on a schedule, and to a network location (Track F §9 names both) | F1 admin console, with shelld's drive handling |
+| How old a last backup may be before the box asks for a new one | Commander, once boxes are in use |
 | The drive listing and mounting for writing (rule 19) that hands out drive ids | `deltos-shelld` |
 | The action log's path (privilege boundary §14) | privilege boundary |
 | A restore onto hardware whose Wi-Fi interface has another name: the review shows the interface; changing it is `configure_ap`/`join_network`'s | Track E |

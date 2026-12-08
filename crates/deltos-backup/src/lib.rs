@@ -31,6 +31,7 @@ pub mod archive;
 pub mod owners;
 pub mod restore;
 pub mod set;
+pub mod stamp;
 
 use std::path::{Path, PathBuf};
 

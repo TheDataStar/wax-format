@@ -61,11 +61,15 @@ async fn boot() -> Box_ {
         h.record(&Sample { t: now - 60, cpus: 4, load: Some(0.5), temperature_c: Some(48.0), ..Default::default() }).unwrap();
         h.event(&Event { t: now - 30, service: "identity".into(), event: "stopped".into(), detail: "exit-code".into() }).unwrap();
     }
+    // backed up a day ago (docs/box-backup.md §7)
+    let stamp = root.join("stamp.json");
+    std::fs::write(&stamp, format!(r#"{{"at":{},"backup_id":"deltos-backup-x.age","bytes":9}}"#, now - 86400)).unwrap();
     let app = router(
         AppState::new(lib, Arc::new(IdentitydLink::new(&sock)), WEBOS)
             .with_https(true)
             .with_fleet(Some(fleet))
-            .with_health(Some(health)),
+            .with_health(Some(health))
+            .with_backup_stamp(Some(stamp)),
     );
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = l.local_addr().unwrap();
@@ -168,6 +172,9 @@ async fn two_boxes_pair_with_a_code_and_one_reads_the_others_status() {
     let h = &v["live"]["status"]["health"];
     assert_eq!((h["running"].as_bool(), h["temperature_c"].as_f64(), h["stops_today"].as_u64()), (Some(true), Some(48.0), Some(1)), "{h}");
     assert_eq!(h["stopped_now"], json!(["identity"]));
+    // when it was last backed up: the time only, never the drive or file
+    let lb = &v["live"]["status"]["last_backup"];
+    assert!(lb["at"].as_i64().is_some() && lb["restored_at"].is_null() && lb.get("backup_id").is_none(), "{lb}");
     let peer_id = v["id"].as_str().unwrap().to_string();
     let (_, bv) = b.call(LAPTOP, "GET", "/api/v1/fleet", Some(&wb), None).await;
     assert_eq!(v["ca_fingerprint"], bv["box"]["ca_fingerprint"], "A pinned B's own CA");

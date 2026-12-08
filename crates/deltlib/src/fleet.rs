@@ -962,6 +962,7 @@ impl Api {
                 "packs": self.lib.snapshot().by_uuid.len(),
                 "storage": storage,
                 "health": health,
+                "last_backup": self.backup_stamp.as_deref().map(crate::api::last_backup_view).unwrap_or(Value::Null),
             }),
             conn,
             vec![],

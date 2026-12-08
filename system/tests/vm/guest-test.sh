@@ -222,6 +222,9 @@ t0=$(date +%s)
 j=$(JOB "$(ACT start_backup '{"drive":"usb1","passphrase":"vm shelld backup passphrase"}' "$ADMIN_COOKIE" true)"); echo "# $j" >> "$OUT"
 info "backup through shelld took $(( $(date +%s) - t0 )) s"
 check "the admin backs up to the drive through shelld (a job)" bash -c "echo '$j' | grep -q '\"state\":\"done\"' && [ \"\$(ls /run/deltos/drives/usb1 | wc -l)\" = 1 ]"
+# when the box was last backed up (docs/box-backup.md §7): root's, deltd's group may read it
+ST=/var/lib/deltos/last-backup/stamp.json
+check "the box notes the backup's time where deltd can read it and nobody else" bash -c "[ \"\$(stat -c '%a %U %G' /var/lib/deltos/last-backup)\" = '2750 root deltos-deltd' ] && [ \"\$(stat -c '%a %U %G' $ST)\" = '640 root deltos-deltd' ] && runuser -u deltos-deltd -- cat $ST | grep -q '\"at\":' && ! runuser -u nobody -- cat $ST 2>/dev/null"
 : > /run/deltos/drives/usb1/notes-0.1.0.deltos-addon; echo x > /run/deltos/drives/usb1/notes-0.1.0.deltos-addon.minisig
 r=$(SA "{\"call\":\"list\",\"listing\":\"addon_sources\",\"session\":\"$ADMIN_COOKIE\",\"over_https\":true}")
 check "shelld lists the add-on bundle on the drive" bash -c "echo '$r' | grep -q 'drive-usb1/notes-0.1.0.deltos-addon'"
@@ -615,6 +618,7 @@ for u in deltos-identityd deltos-deltd deltos-hostapd deltos-dnsmasq; do
   if until_t 90 systemctl is-active --quiet "$u.service"; then ok "$u is running after the restore"; else bad "$u is running after the restore ($(systemctl is-active $u.service))"; fi
 done
 check "the certificate stamp is the backed-up box's again" test "$(SSL_FP)" = "$FP_OLD"
+check "the restore notes the restored backup as the box's last" bash -c "grep -q '\"restored_at\":' /var/lib/deltos/last-backup/stamp.json"
 check "no DeltOS unit failed after the restore" test "$(systemctl list-units --failed --plain --no-legend 'deltos-*' | wc -l)" = 0
 check "owners and modes came back (CA root 0700/0600, register deltos-identity 0700, server keys root:deltos-deltd 0640)" bash -c "[ \"\$(stat -c '%a %U' /var/lib/deltos/ca)\" = '700 root' ] && [ \"\$(stat -c '%a %U' /var/lib/deltos/ca/ca.key)\" = '600 root' ] && [ \"\$(stat -c '%a %U' /var/lib/deltos/identity)\" = '700 deltos-identity' ] && [ \"\$(stat -c '%a %U' /var/lib/deltos/identity/identity.sqlite)\" = '600 deltos-identity' ] && [ \"\$(stat -c '%a %U %G' /var/lib/deltos/tls/deltos.lan.key)\" = '640 root deltos-deltd' ] && [ \"\$(stat -c '%a %U' /var/lib/deltos/network)\" = '700 root' ]"
 if until_t 60 bash -c "$HS --cacert $CA https://home.deltos.lan/api/v1/openapi.json | grep -q 200"; then ok "a device that trusted the box before the restore trusts it again, with nothing to set up"; else bad "a device that trusted the box before the restore trusts it again"; fi

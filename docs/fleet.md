@@ -67,9 +67,12 @@ and its trust flag are separate, and later).
    manifest name). `null` on a box with no history. Other boxes shows it as
    a Health row ("Working · 48 °C · 1 restart on its own today", or
    "Stopped: Sign-in and people" in amber).
-   **Still not carried, flagged:** the last backup time. It is in shelld's
-   action log, which needs a person's secure session, and a box-to-box call
-   carries none. Answering at all already says `deltd` is up.
+   **Since 2026-12-08 (WebOS stage 30)** it also carries `last_backup`:
+   `{"at", "restored_at"}` from the box's own stamp (`docs/box-backup.md`
+   §7), or `null` on a box never backed up; never the drive or the file's
+   name. Other boxes shows it as a Last backup row ("2 days ago", or
+   "Never" in amber); a box on an older DeltOS leaves the key out and the
+   row is not shown. Answering at all already says `deltd` is up.
 6. **Polling: when an admin looks, not in the background.** The Other boxes
    page asks each peer when it opens and on Refresh; "last seen" is the
    last answer. A background poller with history is F5's (deltos-healthd)
@@ -107,5 +110,5 @@ and its trust flag are separate, and later).
 
 Discovery (Avahi), cross-site pairing (Yggdrasil), federated search and its
 `federated_rag_trusted` flag, kiosks' default profile per screen, renaming a
-peer, the last backup time in a peer's status, and F12's replacement of the shared
+peer, and F12's replacement of the shared
 secret.
