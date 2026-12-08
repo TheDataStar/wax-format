@@ -47,7 +47,20 @@ impl Default for Podman {
 pub const FIREWALL_UNIT: &str = "deltos-addons-firewall.service";
 
 fn run(program: &Path, args: &[&str]) -> Result<String, String> {
-    let out = Command::new(program).args(args).output().map_err(|e| format!("{} cannot be run: {e}", program.display()))?;
+    let mut c = Command::new(program);
+    c.args(args);
+    // shelld's own UMask is 0027; an image's layers written with it could
+    // not be read by the container's user, which --userns=auto takes from
+    // a range far from root's, so podman runs with the usual 0022
+    use std::os::unix::process::CommandExt;
+    // SAFETY: umask is async-signal-safe and touches nothing else
+    unsafe {
+        c.pre_exec(|| {
+            libc::umask(0o022);
+            Ok(())
+        });
+    }
+    let out = c.output().map_err(|e| format!("{} cannot be run: {e}", program.display()))?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
@@ -70,7 +83,9 @@ impl Runtime for Podman {
         run(&self.podman, &["tag", &first, tag])?;
         if first != tag && !first.starts_with("sha256:") && first.contains(':') {
             // the archive's own name is not kept: only the box's tag names it
-            let _ = run(&self.podman, &["untag", &first]);
+            // `podman untag IMAGE NAME`: with no NAME it would take every
+            // name, the box's own tag too
+            let _ = run(&self.podman, &["untag", tag, &first]);
         }
         Ok(())
     }

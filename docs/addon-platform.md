@@ -295,6 +295,19 @@ What stage 34 built, and the small choices made while building it
 - **Health and services** lists each add-on service as `<id>/<service>`,
   titled with the add-on's name, from the same systemd facts as the base
   services.
+- **Ubuntu 24.04's AppArmor and Podman.** Ubuntu gives `podman` and
+  `crun` AppArmor profiles of their own that only name them, and Podman's
+  container profile accepts signals only from unconfined processes, so on
+  24.04 no container can be stopped, killed or healed at all
+  ([Launchpad 2040483](https://bugs.launchpad.net/bugs/2040483), unfixed in
+  24.04's packages; found on the emulated box). `install.sh` turns those two
+  naming profiles off (`/etc/apparmor.d/disable/`), so the runtime runs
+  unconfined as on every other distribution, and every container keeps
+  Podman's own confinement. A profile of the box's own for the containers
+  was tried and dropped: Podman's health checks then ran under `crun`'s
+  label and were refused the network.
+- **Podman's own services are masked**: its API socket (a root door the box
+  does not use), its registry auto-update and its restart-policy service.
 - **Podman ships in the system image** with the base packages (Ubuntu 24.04's
   `podman` 4.9 and what it needs). Nothing of it runs until an add-on is
   installed: there is no daemon. The `platform` add-on stays the draft

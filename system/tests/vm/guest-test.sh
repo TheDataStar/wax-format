@@ -350,6 +350,8 @@ JOBL() { local id i=0 j; id=$(echo "$1" | python3 -c 'import json,sys; print(jso
 # cannot tell and the admin accepts that with the password again.
 check "Podman is on the box, and the containers' user range is set aside" bash -c "podman --version && grep -q '^containers:2147483647:2147483648' /etc/subuid && grep -q '^containers:2147483647:2147483648' /etc/subgid"
 info "$(podman --version)"
+check "podman and crun run unconfined, so containers can be stopped and healed (Ubuntu bug 2040483)" bash -c "[ -L /etc/apparmor.d/disable/crun ] && [ -L /etc/apparmor.d/disable/podman ] && ! grep -q '^\(crun\|podman\) ' /sys/kernel/security/apparmor/profiles"
+check "nothing of Podman runs before an add-on: its API socket, auto-update and restart service are masked" bash -c "! systemctl is-active --quiet podman.socket && ! systemctl is-active --quiet podman-auto-update.timer && [ \"\$(systemctl is-enabled podman.socket podman-auto-update.timer podman-restart.service | sort -u)\" = masked ] && ! pgrep -x podman && ! pgrep -x conmon"
 VA=/root/vm-addon; $S/bin/vm_test_addon $VA /bin/busybox arm64
 install -m 0644 $VA/addon.pub /etc/deltos-vm-test/addon.pub
 echo "DELTOS_SHELLD_KEY_ARGS=--pack-key /etc/deltos-vm-test/pack.pub --addon-key /etc/deltos-vm-test/addon.pub" > /usr/lib/deltos/shelld.env
@@ -361,6 +363,7 @@ t0=$(date +%s)
 j=$(JOBL "$(ACTC install_addon '{"source":"drive-usb1/vmweb-0.1.0.deltos-addon","id":"vmweb","version":"0.1.0","accept_unmeasured":true}')"); echo "# $j" >> "$OUT"
 info "install_addon of a $(( $(stat -c %s $VA/vmweb-0.1.0.deltos-addon) / 1024 )) kB add-on, image loaded and started healthy, took $(( $(date +%s) - t0 )) s"
 U=deltos-addon-vmweb-web.service; C=deltos-vmweb-web
+echo "$j" | grep -q '"state":"done"' || { journalctl -b -u $U --no-pager | tail -30; podman images; podman ps -a; } >> "$OUT" 2>&1
 check "an add-on installs through shelld: its image loaded under the box's tag, its unit written and running" bash -c "echo '$j' | grep -q '\"state\":\"done\"' && podman image exists localhost/deltos/vmweb/web:0.1.0 && [ -f /etc/systemd/system/$U ] && systemctl is-active --quiet $U && systemctl is-enabled --quiet $U"
 check "it serves its page on its loopback port, 127.0.0.1:30000" bash -c "curl -s --max-time 10 http://127.0.0.1:30000/ | grep -q 'Served by a DeltOS add-on'"
 check "and on no other address" bash -c "! curl -s --max-time 5 http://10.42.0.1:30000/"
