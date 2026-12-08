@@ -336,6 +336,7 @@ fn start_with(deltd_uids: Vec<u32>, trust: Option<bool>) -> Box_ {
         update_trust: deltos_shelld::updates::Trust::from_base64(&key.pk.to_base64()).unwrap(),
         update_folders: vec![("incoming".into(), root.join("incoming"))],
         vitals_root: root.join("no-proc"),
+        health_db: Some(root.join("health.sqlite")),
         radios: Arc::new(FakeRadios),
     };
     let shell = Shell::new(cfg, Box::new(deltos_backup::restore::NoServices));

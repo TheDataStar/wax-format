@@ -90,6 +90,9 @@ pub struct Config {
     pub update_folders: Vec<(String, PathBuf)>,
     /// Where `/proc` and `/sys` are read from for the box's vitals.
     pub vitals_root: PathBuf,
+    /// deltos-healthd's history, read for the support file (§3.6). `None`:
+    /// none on this box.
+    pub health_db: Option<PathBuf>,
     /// `iw` and `ip`, for the Wi-Fi network the box joins (the browser rig: stand-ins).
     pub radios: Arc<dyn crate::wifi::Radios>,
 }
@@ -691,8 +694,10 @@ fn support_report(cfg: &Config) -> Value {
         "packs": packs_v,
         "addons": addons_v,
         "activity": crate::support::activity_without_people(&cfg.log.tail(crate::support::ACTIVITY_ENTRIES).unwrap_or_default()),
+        "health": cfg.health_db.as_deref().map(|p| crate::support::health_report(p, deltos_health::now())),
     })
 }
+
 
 /// Serve the socket forever: a thread per connection, only from deltd.
 pub fn serve(listener: UnixListener, shell: Arc<Shell>) -> std::io::Result<()> {

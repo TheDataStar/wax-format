@@ -30,6 +30,9 @@ use crate::drives::DrivesDir;
 pub const PERMISSION: &str = "admin.console";
 /// Action-log entries a support file carries.
 pub const ACTIVITY_ENTRIES: usize = 200;
+/// Days of health history a support file carries, hour by hour: the same
+/// week Box settings' Health shows (decided 2026-12-08, §3.6).
+pub const HEALTH_DAYS: i64 = 7;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
@@ -199,9 +202,50 @@ pub fn perform(
     Ok(json!({ "drive": drive, "file": name, "bytes": bytes.len() }))
 }
 
+/// The box's health history for the support file (§3.6,
+/// docs/box-health.md §6): the summary now, the last
+/// [`HEALTH_DAYS`] days hour by hour, and the base
+/// services' restarts, stops and recoveries in that time. Readings and
+/// service names only: nothing about people. Never opened for writing.
+pub fn health_report(path: &std::path::Path, now: i64) -> Value {
+    use deltos_health::store::Store;
+    let since = now - HEALTH_DAYS * 86_400;
+    match Store::open_read_only(path) {
+        Ok(Some(s)) => json!({
+            "summary": s.summary(now, deltos_health::INTERVAL_SECONDS as i64).ok(),
+            "hours": s.history(since, 3600).map(|p| json!(p)).unwrap_or_else(|e| json!({ "unreadable": e.to_string() })),
+            "events": s.events(since).map(|e| json!(e)).unwrap_or_else(|e| json!({ "unreadable": e.to_string() })),
+        }),
+        Ok(None) => json!({ "unreadable": "no history kept yet" }),
+        Err(e) => json!({ "unreadable": e.to_string() }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_health_history_is_a_week_of_hours_and_service_events_only() {
+        use deltos_health::store::{Event, Sample, Store};
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("health.sqlite");
+        assert_eq!(health_report(&db, 1_800_000_000)["unreadable"], "no history kept yet");
+        let now = 1_800_000_000;
+        {
+            let s = Store::open(&db).unwrap();
+            // eight days ago: left out; two hours ago and a minute ago: in
+            for t in [now - 8 * 86_400, now - 7200, now - 60] {
+                s.record(&Sample { t, cpus: 4, load: Some(0.5), temperature_c: Some(51.0), ..Default::default() }).unwrap();
+            }
+            s.event(&Event { t: now - 9 * 86_400, service: "home".into(), event: "restarted".into(), detail: "watchdog".into() }).unwrap();
+            s.event(&Event { t: now - 120, service: "identity".into(), event: "stopped".into(), detail: "exit-code".into() }).unwrap();
+        }
+        let r = health_report(&db, now);
+        assert_eq!(r["hours"].as_array().unwrap().len(), 2, "{r}");
+        assert_eq!(r["events"], json!([{ "t": now - 120, "service": "identity", "event": "stopped", "detail": "exit-code" }]));
+        assert_eq!(r["summary"]["stopped_now"], json!(["identity"]), "{r}");
+    }
 
     #[test]
     fn addresses_in_log_lines_are_masked() {

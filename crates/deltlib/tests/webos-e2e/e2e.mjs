@@ -996,6 +996,10 @@ await step("admin", async () => {
     supJson.kind === "deltos-support-file" && Array.isArray(supJson.activity) && supJson.activity.length > 0 && supJson.services &&
     !sup.includes("Ms Reyes") && !sup.includes("Okafor") && !sup.includes("Chidi") && !sup.includes(state.admin.password) && !sup.includes(state.addr) && !sup.includes("\"by\""),
     sup.slice(0, 400));
+  const hl = supJson.health || {};
+  check("the support file carries the box's week of health, hour by hour, and its services' restarts",
+    Array.isArray(hl.hours) && hl.hours.length > 0 && Array.isArray(hl.events) && hl.events.some((e) => e.event === "restarted") && hl.summary?.running === true,
+    JSON.stringify(hl).slice(0, 300));
   await shot(page, "39-admin-support.png");
 
   await page.locator(`${W} .side button`, { hasText: "Overview" }).click();
