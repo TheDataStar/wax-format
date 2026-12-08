@@ -14,6 +14,12 @@ fn main() {
     };
     let reg = match deltos_net::Registry::open(&PathBuf::from(registry)) {
         Ok(r) => r,
+        Err(e @ deltos_net::NetError::Damaged(_)) => {
+            // exit 65 (EX_DATAERR), like identityd and deltd: damaged data is
+            // not a case for starting again, and shelld names it to the admin
+            eprintln!("deltos-net-render: {e} (Box settings, or `deltos-backup restore` at the console)");
+            std::process::exit(65);
+        }
         Err(e) => {
             eprintln!("deltos-net-render: {e}");
             std::process::exit(1);

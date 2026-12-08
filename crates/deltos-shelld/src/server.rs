@@ -458,9 +458,19 @@ impl Shell {
                 self.reader(req, crate::services::LIST_PERMISSION)?;
                 let reg = addons::Register::load(&self.cfg.addons).map_err(internal)?;
                 let ms = addons::installed_manifests(&self.cfg.addons, &reg, None).map_err(internal)?;
+                // data a service of the box cannot run from, named for the
+                // Overview: the network registry, which deltos-net-render
+                // refuses (exit 65) so no DHCP is written from it
+                let mut damaged = Vec::new();
+                if self.cfg.net.registry.exists() {
+                    if let Err(deltos_net::NetError::Damaged(_)) = deltos_net::Registry::open(&self.cfg.net.registry) {
+                        damaged.push("network");
+                    }
+                }
                 Ok(json!({
                     "services": crate::services::list(&ms, self.cfg.units.as_ref()),
                     "box": crate::services::vitals(&self.cfg.vitals_root),
+                    "damaged_data": damaged,
                 }))
             }
             "service_log" => {

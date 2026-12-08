@@ -80,9 +80,17 @@ mod tests {
             let addr = l.local_addr().unwrap();
             let t = std::thread::spawn(move || {
                 let (mut c, _) = l.accept().unwrap();
+                // the request may come in more than one read
+                let mut req = Vec::new();
                 let mut b = [0u8; 512];
-                let n = c.read(&mut b).unwrap();
-                let req = String::from_utf8_lossy(&b[..n]).to_string();
+                while !req.windows(4).any(|w| w == b"\r\n\r\n") {
+                    let n = c.read(&mut b).unwrap();
+                    if n == 0 {
+                        break;
+                    }
+                    req.extend_from_slice(&b[..n]);
+                }
+                let req = String::from_utf8_lossy(&req).to_string();
                 c.write_all(answer.as_bytes()).unwrap();
                 req
             });

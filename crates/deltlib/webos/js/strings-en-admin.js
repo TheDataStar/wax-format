@@ -148,6 +148,7 @@ export default {
   "admin.needs.clock": "The box's clock is wrong",
   "admin.needs.data.personal": "Bookmarks, notes, lists and history are off: their data is damaged. Restore the last backup",
   "admin.needs.data.fleet": "Other boxes are off: their data is damaged. Restore the last backup",
+  "admin.needs.data.network": "Wi-Fi addresses and names are off: the network settings are damaged. Restore the last backup",
   "admin.needs.svcStopped": "{name} stopped: {why}",
   "admin.needs.svcRestarts.one": "{name} restarted on its own once. If it keeps restarting, the box stops trying",
   "admin.needs.svcRestarts.other": "{name} restarted on its own {n} times. If it keeps restarting, the box stops trying",

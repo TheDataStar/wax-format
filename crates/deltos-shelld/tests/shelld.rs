@@ -692,6 +692,14 @@ fn health_and_services_list_every_base_service_and_restart_one_by_name() {
     assert_eq!(home["memory_bytes"], 15u64 << 20);
     assert!(home["floor_bytes"].is_u64(), "the floor its manifest declares");
     assert!(l["box"]["cpus"].as_u64().unwrap() >= 1);
+    assert_eq!(l["damaged_data"], json!([]));
+    // a damaged network registry is named for the Overview
+    let net_reg = b.root().join("registry.sqlite");
+    let good = std::fs::read(&net_reg).unwrap();
+    std::fs::write(&net_reg, vec![b'x'; 8192]).unwrap();
+    let l = b.shelld.call(&json!({ "call": "list", "listing": "services", "session": b.admin, "over_https": true })).unwrap();
+    assert_eq!(l["damaged_data"], json!(["network"]));
+    std::fs::write(&net_reg, good).unwrap();
     let log = b.shelld.call(&json!({ "call": "list", "listing": "service_log", "name": "home", "session": b.admin, "over_https": true })).unwrap();
     assert_eq!(log["lines"][0], "deltos-deltd.service: line 0");
     // over plain HTTP, nothing

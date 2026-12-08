@@ -698,6 +698,17 @@ await step("admin", async () => {
   await page.waitForSelector(`${W} .card2:has-text('Needs you')`);
   const needText = await page.textContent(`${W} .card2:has-text('Needs you')`);
   check("the Overview tells the admin a service restarted on its own, before the box gives up on it", /restarted on its own once/.test(needText), needText.slice(0, 400));
+  // a damaged network registry (deltos-net-render refuses it) is named there too
+  const netReg = path.join(DIR, "sh/net/registry.sqlite");
+  const goodReg = fs.readFileSync(netReg);
+  fs.writeFileSync(netReg, Buffer.alloc(8192, 120));
+  await page.locator(`${W} .side button`, { hasText: "Health and services" }).click();
+  await page.waitForSelector(`${W} .svc`);
+  await page.locator(`${W} .side button`, { hasText: "Overview" }).click();
+  await page.waitForSelector(`${W} .card2:has-text('network settings are damaged')`, { timeout: 15000 }).catch(() => {});
+  const needNet = await page.textContent(`${W} .card2:has-text('Needs you')`);
+  fs.writeFileSync(netReg, goodReg);
+  check("the Overview says the network settings are damaged, with the backup to restore", /network settings are damaged/.test(needNet), needNet.slice(0, 400));
 
   // Sign-in and security: secure sign-ins open now, one admin warned, sign one out
   await page.locator(`${W} .side button`, { hasText: "Sign-in and security" }).click();

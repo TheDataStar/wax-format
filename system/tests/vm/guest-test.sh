@@ -510,6 +510,15 @@ systemctl start deltos-identityd deltos-shelld
 systemctl restart deltos-deltd
 if until_t 60 bash -c "[ \"\$(G $J/phone http /status)\" = 200 ]"; then ok "with the register put back, the phone is signed in again"; else bad "with the register put back, the phone is signed in again"; fi
 
+# A damaged network registry: deltos-net-render (the real binary, on a copy)
+# exits 65 and writes no settings, so no DHCP is served from it.
+rm -rf /root/net-damaged && mkdir -p /root/net-damaged/out
+cp /var/lib/deltos/network/registry.sqlite /root/net-damaged/registry.sqlite
+python3 -c "import sys; f=open(sys.argv[1],'r+b'); f.seek(0); f.write(b'\x42'*4096)" /root/net-damaged/registry.sqlite
+/usr/lib/deltos/bin/deltos-net-render /root/net-damaged/registry.sqlite /root/net-damaged/out 2>/root/net-damaged/err; rc=$?
+if [ "$rc" = 65 ] && [ -z "$(ls -A /root/net-damaged/out)" ] && grep -q 'damaged' /root/net-damaged/err; then ok "a damaged network registry is refused at boot (exit 65), nothing written"; else bad "a damaged network registry is refused at boot (exit 65), nothing written (rc=$rc: $(head -c 200 /root/net-damaged/err))"; fi
+rm -rf /root/net-damaged
+
 # --- certificate renewal ------------------------------------------------------
 # Nothing due: nothing changes and deltd is left alone.
 old=$(pid deltos-deltd); before=$(sha256sum /var/lib/deltos/tls/deltos.lan.crt)

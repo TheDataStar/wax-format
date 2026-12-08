@@ -231,4 +231,4 @@ The QR check needs a QR reader: Python with `zxing-cpp` and `Pillow`, named by `
 24. **A Guest card** (built 2026-11-30): one printable card for walk-in visitors' phones.
 25. **Licences and help in About** (built 2026-11-30): each pack's licence and credit, the licences of the software in DeltOS, and where to get help.
 26. **Internet over Wi-Fi** (built 2026-11-30): the box joins a school's or a home's Wi-Fi on a second radio, beside its own.
-27. **The box heals itself** (built 2026-12-08): frozen services restarted, damaged data not restarted on, and the admin told before the box gives up (Track E §23.5).
+27. **The box heals itself** (built 2026-12-08): frozen services restarted, damaged data not restarted on, and the admin told before the box gives up (Track E §23.5); a damaged network registry is named on the Overview too (shelld `services` listing `damaged_data`).

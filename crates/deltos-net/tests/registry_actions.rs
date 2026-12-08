@@ -377,3 +377,27 @@ fn a_box_joined_to_another_network_has_no_hotspot_to_keep_beside() {
     let e = apply(&mut reg, authorize(join("wlan1", "staff-only-1"), &with, &id).unwrap(), &layout).unwrap_err();
     assert!(e.to_string().contains("already on another network"), "{e}");
 }
+
+/// A damaged registry is refused as damaged (so `deltos-net-render` exits 65
+/// and nothing writes DHCP from it), whether it is not a database at all or
+/// a database with a page overwritten.
+#[test]
+fn a_damaged_registry_is_refused_as_damaged() {
+    let dir = tempfile::tempdir().unwrap();
+    let not_db = dir.path().join("not-a-db.sqlite");
+    std::fs::write(&not_db, vec![b'x'; 8192]).unwrap();
+    assert!(matches!(Registry::open(&not_db), Err(NetError::Damaged(_))));
+
+    let path = dir.path().join("registry.sqlite");
+    drop(Registry::open(&path).unwrap());
+    let mut bytes = std::fs::read(&path).unwrap();
+    assert!(bytes.len() >= 3 * 4096, "registry has several pages");
+    for b in &mut bytes[4096..3 * 4096] {
+        *b = 0xA5;
+    }
+    std::fs::write(&path, &bytes).unwrap();
+    assert!(matches!(Registry::open(&path), Err(NetError::Damaged(_))));
+
+    // a fresh (absent) file is still created, unchecked
+    assert!(Registry::open(&dir.path().join("new.sqlite")).is_ok());
+}
