@@ -59,11 +59,17 @@ and its trust flag are separate, and later).
    points at), capability summary (contract §9's summary fields), free and
    total storage of `deltd`'s state, packs count, and the box's time (the
    asking box compares it with its own). No people, no names, no activity.
-   **Not in this build, flagged:** each base service's health words and
-   the last backup time. Both are shelld listings that need a person's
-   secure session, and a box-to-box call carries none; they come with F5's
-   `deltos-healthd`, which owns health history. Answering at all already
-   says `deltd` is up.
+   **Since 2026-12-08 (WebOS stage 29)** it also carries `health`, a
+   summary of the box's own history from F5's `deltos-healthd`
+   (`docs/box-health.md`): whether readings are still being taken, the
+   newest load, memory, temperature and throttling, restarts on their own
+   and stops in the last 24 hours, and the base services stopped now (by
+   manifest name). `null` on a box with no history. Other boxes shows it as
+   a Health row ("Working · 48 °C · 1 restart on its own today", or
+   "Stopped: Sign-in and people" in amber).
+   **Still not carried, flagged:** the last backup time. It is in shelld's
+   action log, which needs a person's secure session, and a box-to-box call
+   carries none. Answering at all already says `deltd` is up.
 6. **Polling: when an admin looks, not in the background.** The Other boxes
    page asks each peer when it opens and on Refresh; "last seen" is the
    last answer. A background poller with history is F5's (deltos-healthd)
@@ -101,5 +107,5 @@ and its trust flag are separate, and later).
 
 Discovery (Avahi), cross-site pairing (Yggdrasil), federated search and its
 `federated_rag_trusted` flag, kiosks' default profile per screen, renaming a
-peer, a background health history, and F12's replacement of the shared
+peer, the last backup time in a peer's status, and F12's replacement of the shared
 secret.

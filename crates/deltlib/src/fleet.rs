@@ -937,6 +937,20 @@ impl Api {
         f.seen("seen_by", &from, None, None);
         let storage = storage_of(&f.state_dir).map(|(t, a)| json!({ "total_bytes": t, "free_bytes": a }));
         let capability = self.capability.as_deref().map(|p| crate::api::capability_view(p, false)).unwrap_or(Value::Null);
+        // how this box is, from deltos-healthd's history (docs/box-health.md):
+        // readings and service events only, nothing about people
+        let health = match self.health.clone() {
+            Some(path) => tokio::task::spawn_blocking(move || {
+                deltos_health::store::Store::open_read_only(&path)
+                    .ok()
+                    .flatten()
+                    .and_then(|s| s.summary(deltos_health::now(), deltos_health::INTERVAL_SECONDS as i64).ok())
+            })
+            .await
+            .ok()
+            .flatten(),
+            None => None,
+        };
         Ok(private_json(
             StatusCode::OK,
             &json!({
@@ -947,6 +961,7 @@ impl Api {
                 "capability": capability,
                 "packs": self.lib.snapshot().by_uuid.len(),
                 "storage": storage,
+                "health": health,
             }),
             conn,
             vec![],

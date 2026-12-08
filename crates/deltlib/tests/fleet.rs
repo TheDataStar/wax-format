@@ -52,8 +52,20 @@ async fn boot() -> Box_ {
     let state = root.join("deltd");
     std::fs::create_dir(&state).unwrap();
     let fleet = Arc::new(Fleet::open(&state.join(FLEET_DB), &tls, WEBOS, &state).unwrap());
+    // the box's health history, as deltos-healthd keeps it: a reading a
+    // minute ago, and its sign-in service stopped
+    let health = root.join("health.sqlite");
+    {
+        use deltos_health::store::{Event, Sample, Store};
+        let h = Store::open(&health).unwrap();
+        h.record(&Sample { t: now - 60, cpus: 4, load: Some(0.5), temperature_c: Some(48.0), ..Default::default() }).unwrap();
+        h.event(&Event { t: now - 30, service: "identity".into(), event: "stopped".into(), detail: "exit-code".into() }).unwrap();
+    }
     let app = router(
-        AppState::new(lib, Arc::new(IdentitydLink::new(&sock)), WEBOS).with_https(true).with_fleet(Some(fleet)),
+        AppState::new(lib, Arc::new(IdentitydLink::new(&sock)), WEBOS)
+            .with_https(true)
+            .with_fleet(Some(fleet))
+            .with_health(Some(health)),
     );
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = l.local_addr().unwrap();
@@ -152,6 +164,10 @@ async fn two_boxes_pair_with_a_code_and_one_reads_the_others_status() {
     assert_eq!(v["live"]["status"]["packs"], 0);
     assert!(v["live"]["status"]["version"].is_string());
     assert!(v["live"]["status"].get("people").is_none());
+    // how the other box is, from its health history (docs/fleet.md §3.5)
+    let h = &v["live"]["status"]["health"];
+    assert_eq!((h["running"].as_bool(), h["temperature_c"].as_f64(), h["stops_today"].as_u64()), (Some(true), Some(48.0), Some(1)), "{h}");
+    assert_eq!(h["stopped_now"], json!(["identity"]));
     let peer_id = v["id"].as_str().unwrap().to_string();
     let (_, bv) = b.call(LAPTOP, "GET", "/api/v1/fleet", Some(&wb), None).await;
     assert_eq!(v["ca_fingerprint"], bv["box"]["ca_fingerprint"], "A pinned B's own CA");

@@ -189,7 +189,7 @@ for _ in $(seq 100); do curl -s -o /dev/null --noproxy '*' --resolve home.deltos
 "$BIN/deltos-tls-provision" --ca-dir "$DIR/ca2" --tls-dir "$DIR/tls2" --key-group root >/dev/null
 mkdir -p "$DIR/deltd2" "$DIR/packs2" "$DIR/b4-2"
 "$BIN/deltd" --packs "$DIR/packs2" --catalog-dir "$DIR/b4-2" --state-dir "$DIR/deltd2" --webos-host home.deltos.lan \
-  --identity-socket "$DIR/identityd.sock" --listen $ADDR:8080 --tls-listen $ADDR:8443 --tls-cert-dir "$DIR/tls2" \
+  --identity-socket "$DIR/identityd.sock" --listen $ADDR:8080 --tls-listen $ADDR:8443 --tls-cert-dir "$DIR/tls2" --health-db "$DIR/health/health.sqlite" \
   >"$DIR/deltd2.log" 2>&1 & echo $! > "$DIR/deltd2.pid"
 for _ in $(seq 100); do curl -s -o /dev/null --noproxy '*' --resolve home.deltos.lan:8080:$ADDR http://home.deltos.lan:8080/ && break; sleep 0.1; done
 

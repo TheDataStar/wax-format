@@ -84,7 +84,7 @@ it changes nothing (Track F §6).
 |---|---|
 | Connectivity (E4's connectivity API, Track E §7) | not built; the uplink's state is root's registry and the leases are `deltos-dns`'s, which healthd is not given |
 | G1's per-service health API | waits for G1; add-ons do not run yet |
-| Per-box health in the fleet view (F6) | next: the paired-box status call can carry a summary of this |
+| ~~Per-box health in the fleet view (F6)~~ | Built 2026-12-08 (stage 29): a paired box's status carries `health` (`docs/fleet.md` §3.5) |
 | An alert that reaches the admin with Box settings closed | the dock's notification item (design language §7) has no producer yet |
 | Saving the history or a service's log to a drive | the support file (shelld §3.6) is the place; not yet added |
 | Its own memory floor on the minimum spec | measured on x86 only: 4,988 kB resident, 524,288 bytes of history at full retention (`system/apps/health.toml`) |
