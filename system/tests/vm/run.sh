@@ -12,7 +12,7 @@
 #          libpcsclite1, wireless-regdb
 # --bin-dir  aarch64 builds of deltd, deltos-capability, deltos-net-render, deltos-net-provision,
 #          deltos-identityd, deltos-identity-provision, deltos-tls-provision,
-#          deltos-backup, deltos-shelld, deltos-pack-check and the examples
+#          deltos-backup, deltos-shelld, deltos-pack-check, deltos-healthd and the examples
 #          configure_ap_standin and vm_test_pack
 # --pack   any .wax pack holding a page that matches "evaporation"
 # --more-packs  a folder with moby.wax (an English book with "Ishmael") and
@@ -46,7 +46,7 @@ echo "work dir: $WORK"
 SH=$WORK/share
 rm -rf "$SH"; mkdir -p "$SH/bin" "$SH/debs" "$SH/results" "$SH/system"
 cp -a "$SYSTEM/." "$SH/system/"
-for b in deltd deltos-capability deltos-net-render deltos-net-provision deltos-identityd deltos-identity-provision deltos-tls-provision deltos-backup deltos-shelld deltos-pack-check; do cp "$BIN/$b" "$SH/bin/"; done
+for b in deltd deltos-capability deltos-net-render deltos-net-provision deltos-identityd deltos-identity-provision deltos-tls-provision deltos-backup deltos-shelld deltos-pack-check deltos-healthd; do cp "$BIN/$b" "$SH/bin/"; done
 cp "$BIN/deltos-make-update" "$SH/bin/"
 cp "$BIN/examples/configure_ap_standin" "$SH/bin/" 2>/dev/null || cp "$BIN/configure_ap_standin" "$SH/bin/"
 # the throwaway signed test packs (deltos-shelld example; docs/shelld.md §7)
