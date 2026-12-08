@@ -92,7 +92,7 @@ fn boot() -> Box_ {
     std::thread::spawn(move || protocol::serve(l, served, Callers { deltd: vec![me], shelld: vec![] }));
     let personal = Arc::new(deltlib::personal::Store::in_memory().unwrap());
     let app = router(
-        AppState::new(Arc::clone(&lib), Arc::new(IdentitydLink::new(&sock)), WEBOS).with_https(true).with_personal(Some(Arc::clone(&personal))).with_capability(Some(dir.path().join("capability.json"))),
+        AppState::new(Arc::clone(&lib), Arc::new(IdentitydLink::new(&sock)), WEBOS).with_https(true).with_personal(Some(Arc::clone(&personal))).with_capability(Some(dir.path().join("capability.json"))).with_backup_stamp(Some(dir.path().join("stamp.json"))),
     );
     Box_ { _dir: dir, app, lib, admin_pw, sock, reg, personal }
 }
@@ -768,6 +768,24 @@ async fn status_says_what_the_box_measured_and_the_whole_record_to_an_admin() {
     assert!(c.get("os_ram_bytes").is_none() && c.get("has_rtc").is_none(), "the summary only, without benchmark.view: {c}");
     let (_, v, _) = b.req(&mut a, LAPTOP, "GET", "/api/v1/status", None, &[]).await;
     assert_eq!((v["capability"]["os_ram_bytes"].as_u64(), v["capability"]["has_rtc"].as_bool()), (Some(311427072), Some(false)), "{v}");
+}
+
+/// When the box was last backed up (docs/box-backup.md §7): for those who
+/// run the box, from the stamp a backup or a restore writes, however long
+/// ago; `null` before the first; never the drive or the file's name.
+#[tokio::test(flavor = "multi_thread")]
+async fn status_says_when_the_box_was_last_backed_up_to_an_admin() {
+    let b = boot();
+    let mut a = b.admin().await;
+    let mut t = b.teacher().await;
+    let (s, v, _) = b.req(&mut a, LAPTOP, "GET", "/api/v1/status", None, &[]).await;
+    assert_eq!((s, v["last_backup"].clone()), (StatusCode::OK, Value::Null), "{v}");
+    assert!(v.get("last_backup").is_some(), "said, as never: {v}");
+    std::fs::write(b._dir.path().join("stamp.json"), r#"{"at":1800000000,"backup_id":"deltos-backup-x.age","bytes":123}"#).unwrap();
+    let (_, v, _) = b.req(&mut a, LAPTOP, "GET", "/api/v1/status", None, &[]).await;
+    assert_eq!(v["last_backup"], json!({ "at": 1800000000, "restored_at": null }), "{v}");
+    let (_, v, _) = b.req(&mut t, LAPTOP, "GET", "/api/v1/status", None, &[]).await;
+    assert!(v.get("last_backup").is_none(), "a teacher does not run the box: {v}");
 }
 
 /// Classes as records (stage 21): the admin lists, adds, renames and

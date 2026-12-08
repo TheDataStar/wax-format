@@ -93,6 +93,10 @@ pub struct Created {
     pub packs_listed: usize,
     pub excluded: Vec<Left>,
     pub skipped: Vec<Left>,
+    /// The backup is on the drive, but the box could not note when it was
+    /// made (`crate::stamp`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stamp_error: Option<String>,
 }
 
 /// One backup found on a drive.
@@ -373,7 +377,14 @@ pub fn create(layout: &Layout, target: &Path, passphrase: &Passphrase, made_by: 
         })?;
         fs::rename(&part, target.join(&id))?;
         File::open(target)?.sync_all()?;
+        let stamp_error = crate::stamp::write(
+            layout,
+            &crate::stamp::Stamp { at: created_at, backup_id: Some(id.clone()), bytes: Some(bytes), restored_at: None },
+        )
+        .err()
+        .map(|e| e.to_string());
         Ok(Created {
+            stamp_error,
             backup_id: id,
             bytes,
             files: manifest.entries.iter().filter(|e| e.kind == "file").count(),

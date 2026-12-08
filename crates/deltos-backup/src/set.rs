@@ -40,6 +40,9 @@ pub const PERSONAL_DB: &str = "deltd/personal.sqlite";
 pub const CA_DIR: &str = "ca";
 pub const CA_KEY: &str = "ca/ca.key";
 pub const CA_CERT: &str = "ca/ca.crt";
+/// When this box was last backed up (`crate::stamp`).
+pub const STAMP_DIR: &str = "last-backup";
+pub const STAMP_FILE: &str = "last-backup/stamp.json";
 
 const EXCLUDED: &[(&str, &str)] = &[
     (
@@ -47,6 +50,10 @@ const EXCLUDED: &[(&str, &str)] = &[
         "the measured RAM, storage, architecture and GPU of this hardware (contract §9); a restore onto other hardware must measure its own",
     ),
     ("health", "health snapshots of this hardware and its services; they describe the old box, not anything a person made"),
+    (
+        STAMP_DIR,
+        "when this box was last backed up; a restore writes it again from the backup it restored",
+    ),
     (STAGING_DIR, "a restore's own working folder"),
     (PREVIOUS_DIR, "what the last restore replaced; already a copy"),
 ];

@@ -553,6 +553,11 @@ pub fn apply(layout: &Layout, review_id: &str, expected_digest: &str, services: 
     let _ = fs::remove_dir_all(&dir);
     let live = live_pack_uuids(&layout.root);
     let packs_to_reinstall = m.packs.iter().filter(|p| p.archive_uuid.is_empty() || !live.contains(&p.archive_uuid)).cloned().collect();
+    // the box's state is now exactly the backup's, made at its time
+    let _ = crate::stamp::write(
+        layout,
+        &crate::stamp::Stamp { at: m.created_at, backup_id: None, bytes: None, restored_at: Some(crate::now_unix()) },
+    );
     let service_error = services.start().err();
     Ok(Applied { replaced: comps, previous: prev, packs_to_reinstall, service_error })
 }

@@ -46,6 +46,9 @@ struct Args {
     /// deltos-healthd's history (Track F §6), shown in Box settings.
     #[arg(long, default_value = "/var/lib/deltos/health/health.sqlite")]
     health_db: PathBuf,
+    /// When the box was last backed up (docs/box-backup.md §7).
+    #[arg(long, default_value = "/var/lib/deltos/last-backup/stamp.json")]
+    backup_stamp: PathBuf,
     /// DEVELOPMENT ONLY: a fixed table of sessions and pack partitions, with
     /// no sign-in at all.
     #[arg(long)]
@@ -175,6 +178,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .with_shell(a.shelld_socket.as_ref().map(|s| Arc::new(deltlib::admin::ShelldLink::new(s)) as Arc<dyn deltlib::admin::Shell>))
             .with_capability(Some(a.capability.clone()))
             .with_health(Some(a.health_db.clone()))
+            .with_backup_stamp(Some(a.backup_stamp.clone()))
             .with_ca_cert(a.tls_cert_dir.as_ref().map(|d| d.join("ca.crt"))),
     );
     let listener = tokio::net::TcpListener::bind(a.listen).await?;

@@ -249,6 +249,7 @@ export default {
   "admin.devices.other": "{n} devices",
   "admin.lastBackup": "Last backup",
   "admin.never": "Never",
+  "admin.lastBackup.restored": "{when}, put back by a restore",
   "admin.needsYou": "Needs you",
   "admin.guide": "Set up this box",
   "admin.guide.open": "Open the set-up guide",

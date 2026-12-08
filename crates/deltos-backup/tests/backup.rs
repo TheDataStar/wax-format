@@ -398,3 +398,37 @@ fn perform_runs_the_three_actions() {
     let a = actions::authorize_unchecked_for_tests(Action::RestoreBackup { review_id: r.review_id.clone(), review_digest: r.review_digest.clone() });
     let Outcome::Restored(_) = actions::perform(&layout, a, &drives, &mut NoServices).unwrap() else { panic!() };
 }
+
+#[test]
+fn every_backup_and_restore_notes_when_the_box_was_last_backed_up() {
+    let b = make_box();
+    assert_eq!(deltos_backup::stamp::read(&b.root), None, "a box never backed up has no stamp");
+    let c = backup(&b);
+    assert_eq!(c.stamp_error, None);
+    let s = deltos_backup::stamp::read(&b.root).unwrap();
+    assert_eq!(s.backup_id.as_deref(), Some(c.backup_id.as_str()));
+    assert_eq!(s.bytes, Some(c.bytes));
+    assert_eq!(s.restored_at, None);
+    let made = s.at;
+    assert_eq!(archive::utc_stamp_pub(made), archive::list(&b.drive).unwrap()[0].made);
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&b.root.join("last-backup")), 0o750);
+    assert_eq!(mode(&deltos_backup::stamp::path(&b.root)), 0o640);
+    // the stamp is never itself backed up
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let c2 = backup(&b);
+    assert!(c2.excluded.iter().any(|e| e.path == "last-backup"), "{:?}", c2.excluded);
+    assert_eq!(deltos_backup::stamp::read(&b.root).unwrap().backup_id.as_deref(), Some(c2.backup_id.as_str()));
+
+    // a restore notes the restored backup's time: the box is now exactly that
+    wipe_and_reprovision(&b);
+    let _ = fs::remove_dir_all(b.root.join("last-backup"));
+    let layout = Layout::at(&b.root);
+    let r = restore::review(&layout, &b.drive.join(&c.backup_id), &c.backup_id, &pass()).unwrap();
+    assert!(!r.replaces.iter().any(|x| x == "last-backup"));
+    restore::apply(&layout, &r.review_id, &r.review_digest, &mut NoServices).unwrap();
+    let s = deltos_backup::stamp::read(&b.root).unwrap();
+    assert_eq!(s.at, made);
+    assert!(s.restored_at.unwrap() >= made);
+}
