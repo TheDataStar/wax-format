@@ -856,6 +856,10 @@ fn place(
             return Err(e);
         }
         reg.save(layout)?;
+    } else if m.id == deltos_apps::manifest::PLATFORM_ID {
+        // the platform's one unit is the add-on firewall: load it now, so
+        // the platform is running before its first add-on
+        write_firewall(layout, rt, &reg)?;
     }
     // keep the current and the previous version, no more (G1 keeps two)
     if let Some(v) = drop_version {

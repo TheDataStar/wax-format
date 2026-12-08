@@ -219,7 +219,11 @@ fn profile_arch_and_gpu_are_compared() {
 #[test]
 fn collisions_are_found() {
     let mut a = addon("platform.toml");
-    a.run.listens[0].port = 80; // the base's own port
+    // the platform listens on nothing itself (Podman has no daemon): give
+    // it the base's own port
+    let mut l = addon("media-hub.toml").run.listens[0].clone();
+    l.port = 80;
+    a.run.listens = vec![l];
     let f = check(&min_spec(), &measured_base(1 << 20), &[a], 20 * GIB);
     assert!(
         f.blockers

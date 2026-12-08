@@ -8,6 +8,7 @@
 [Unit]
 Description=DeltOS add-on firewall
 Documentation=https://github.com/TheDataStar/wax-format/blob/main/docs/addon-platform.md
+ConditionPathExists=/var/lib/deltos/identity/identity.sqlite
 ConditionPathExists=/etc/deltos/addons.nft
 After=deltos-uplink-firewall.service
 

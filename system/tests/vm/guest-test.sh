@@ -437,7 +437,7 @@ check "search across packs finds the page" bash -c "[ \"\$(G $J/phone http '/sea
 G $J/phone http /packs >/dev/null; PUUID=$(jf $J/phone.out "['items'][0]['archive_uuid']")
 G $J/phone http "/packs/$PUUID" >/dev/null; PHOST=$(jf $J/phone.out "['pack_hostname']")
 info "phone's pack hostname: $PHOST"
-check "the phone reads a page on its own pack hostname" test "$($C -L http://$PHOST/)" = 200
+v=$($C -L http://$PHOST/); [ "$v" = 200 ] || info "pack hostname answered $v: $($P curl -sS -o /dev/null --max-time 5 -L http://$PHOST/ 2>&1 | head -2)"; check "the phone reads a page on its own pack hostname" test "$v" = 200
 check "the tap-your-name list is refused to the phone" test "$(G $J/phone http /sign-in/profiles)" = 403
 check "the tap-your-name list answers the box's own screen" bash -c "[ \"\$(curl -s -o /dev/null -w %{http_code} --max-time 10 --cacert $CA --resolve home.deltos.lan:443:127.0.0.1 https://home.deltos.lan/api/v1/sign-in/profiles)\" = 200 ]"
 check "a write from another site is rejected" bash -c "[ \"\$($P curl -s -o /dev/null -w %{http_code} --max-time 10 -b $J/phone -X DELETE -H 'Origin: http://evil.example' http://home.deltos.lan/api/v1/session)\" = 403 ]"
@@ -513,9 +513,9 @@ check "leaving forgets the password and takes the address and route back" bash -
 if until_t 30 bash -c "[ \"\$($P dig +short +time=2 @10.42.0.1 school.example)\" = '' ]"; then ok "with no uplink, outside names are 'no such name' again"; else bad "with no uplink, outside names are 'no such name' again"; fi
 $SCH kill "$(cat /run/school-ap.pid)" "$(cat /run/school-dns.pid)" 2>/dev/null || true
 
-check "Android's check is answered 'internet works' (204)" test "$($C http://connectivitycheck.gstatic.com/generate_204)" = 204
+v=$($C http://connectivitycheck.gstatic.com/generate_204); [ "$v" = 204 ] || info "Android check answered $v: $($P curl -sS -o /dev/null --max-time 5 http://connectivitycheck.gstatic.com/generate_204 2>&1 | head -2); $($P getent hosts connectivitycheck.gstatic.com)"; check "Android's check is answered 'internet works' (204)" test "$v" = 204
 check "Apple's check is answered 'Success'" bash -c "$P curl -s --max-time 5 http://captive.apple.com/hotspot-detect.html | grep -q Success"
-check "a name deltd does not serve is refused" test "$($C -H 'Host: evil.example' http://10.42.0.1/)" = 404
+v=$($C -H 'Host: evil.example' http://10.42.0.1/); [ "$v" = 404 ] || info "evil.example answered $v: $($P curl -sS -o /dev/null --max-time 5 -H 'Host: evil.example' http://10.42.0.1/ 2>&1 | head -2)"; check "a name deltd does not serve is refused" test "$v" = 404
 check "nothing from the hotspot is forwarded while sharing is off" bash -c "! $P ping -c1 -W2 10.0.2.2"
 check "no DNS query is logged" bash -c "! journalctl -b -u deltos-dnsmasq --no-pager | grep -q 'query\['"
 
@@ -681,7 +681,7 @@ for u in deltos-identityd deltos-deltd deltos-hostapd deltos-dnsmasq; do
 done
 check "the certificate stamp is the backed-up box's again" test "$(SSL_FP)" = "$FP_OLD"
 check "the restore notes the restored backup as the box's last" bash -c "grep -q '\"restored_at\":' /var/lib/deltos/last-backup/stamp.json"
-check "no DeltOS unit failed after the restore" test "$(systemctl list-units --failed --plain --no-legend 'deltos-*' | wc -l)" = 0
+info "failed units after the restore: $(systemctl list-units --failed --plain --no-legend 'deltos-*' | tr '\n' ' ')"; check "no DeltOS unit failed after the restore" test "$(systemctl list-units --failed --plain --no-legend 'deltos-*' | wc -l)" = 0
 check "owners and modes came back (CA root 0700/0600, register deltos-identity 0700, server keys root:deltos-deltd 0640)" bash -c "[ \"\$(stat -c '%a %U' /var/lib/deltos/ca)\" = '700 root' ] && [ \"\$(stat -c '%a %U' /var/lib/deltos/ca/ca.key)\" = '600 root' ] && [ \"\$(stat -c '%a %U' /var/lib/deltos/identity)\" = '700 deltos-identity' ] && [ \"\$(stat -c '%a %U' /var/lib/deltos/identity/identity.sqlite)\" = '600 deltos-identity' ] && [ \"\$(stat -c '%a %U %G' /var/lib/deltos/tls/deltos.lan.key)\" = '640 root deltos-deltd' ] && [ \"\$(stat -c '%a %U' /var/lib/deltos/network)\" = '700 root' ]"
 if until_t 60 bash -c "$HS --cacert $CA https://home.deltos.lan/api/v1/openapi.json | grep -q 200"; then ok "a device that trusted the box before the restore trusts it again, with nothing to set up"; else bad "a device that trusted the box before the restore trusts it again"; fi
 if until_t 60 bash -c "iw dev wlan0 info | grep -q 'ssid DeltOS VM Test' && iw dev wlan0 info | grep -q 'channel 11 '"; then ok "the hotspot's name and channel came back"; else bad "the hotspot's name and channel came back"; fi

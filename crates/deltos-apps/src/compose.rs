@@ -462,6 +462,10 @@ pub fn unit(s: &Service, cx: &UnitContext) -> String {
         "--rm".into(),
         "-d".into(),
         "--replace".into(),
+        // a small init as process 1 (catatonit, Podman's own): it passes
+        // SIGTERM on and reaps, so a server that ignores signals as process
+        // 1 still stops at once rather than after the 10 s kill
+        "--init".into(),
         "--sdnotify=healthy".into(),
         format!("--name={name}"),
         "--userns=auto".into(),
@@ -695,6 +699,7 @@ services:
         let u = unit(&p.services[0], &cx);
         for want in [
             "\"--userns=auto\"",
+            "\"--init\"",
             "\"--cap-drop=all\"",
             "\"--read-only\"",
             "\"--security-opt=no-new-privileges\"",
