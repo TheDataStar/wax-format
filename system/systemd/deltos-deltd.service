@@ -20,7 +20,8 @@ StartLimitIntervalSec=10min
 StartLimitBurst=10
 
 [Service]
-Type=simple
+Type=notify
+NotifyAccess=main
 User=deltos-deltd
 Group=deltos-deltd
 Environment=DELTOS_WEBOS_HOST=home.deltos.lan DELTD_CONNECTIVITY_ARGS=
@@ -33,6 +34,13 @@ Restart=on-failure
 RestartSec=2s
 RestartSteps=5
 RestartMaxDelaySec=60s
+# Watched (Track E §23.5): the service feeds systemd's watchdog only while
+# its own health check passes, so one that freezes is killed and restarted
+# like one that crashed (docs/box-radio-and-boot.md §2.2).
+WatchdogSec=60s
+TimeoutAbortSec=10s
+# Damaged data is not a restart case: exit 65 means "restore a backup".
+RestartPreventExitStatus=65
 # b4: the pack-hostname catalog; deltd: each person's bookmarks, highlights,
 # lists and history (contract §10), deltd's alone.
 StateDirectory=deltos/b4 deltos/deltd

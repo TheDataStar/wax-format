@@ -55,6 +55,20 @@ All of it hangs off one target, `deltos-box.target`, enabled for normal boot.
 
 So shelld (not built yet) needs no power to restart anything: writing the registry through `apply` is enough.
 
+### 2.2 When a service stops working (Track E §23.5, built 2026-12-08)
+
+The box has no orchestrator at the minimum profile, so systemd is the whole healing model there. It acts on three kinds of trouble:
+
+| Trouble | What happens |
+|---|---|
+| **It crashes** | `Restart=on-failure`, with a growing wait (2 s up to 60 s) so a broken service does not spin. |
+| **It freezes** (running, answering nothing) | `deltd`, `deltos-identityd` and `deltos-shelld` each run their own health check on a thread of their own and feed systemd's watchdog (`WatchdogSec=60s`) only while it passes: `deltd` asks itself `GET /api/v1/status` over its plain listener, as `system/apps/home.toml` declares (an answer of 401 counts: it shows the server answering without depending on identityd); identityd takes and reads its register; shelld takes its job table, queue and action log. A check is given a third of the minute and run every third of it. One that stops passing stops the feeding, and systemd kills the service (`SIGABRT`, then `SIGKILL` after 10 s) and restarts it like a crash. A stuck check is not started again beside itself. `crates/deltos-supervise`. hostapd and dnsmasq are outside programs that do not feed a watchdog; they restart on exit, and the hotspot's health is their unit's state. |
+| **Its data is damaged** | **Not a restart case**: a restart cannot repair bad bytes. At start `identityd` runs SQLite's `quick_check` on its register, and `deltd` on its catalog, personal data and paired boxes. identityd with a damaged register, or deltd with a damaged catalog (every pack's address comes from it), exits with status **65**, which their units list in `RestartPreventExitStatus=`: the service is `failed` at once, its log says which file and to restore the box's last backup, and the file is left as it was. deltd with damaged personal data or paired boxes keeps serving packs without them, and `GET /status` names them in `damaged_data`. The network registry is checked the same way when `deltos-net-render` opens it at boot: damaged, it exits 65 and writes nothing, so no DHCP or names are served from it (the same rule as §1: no DHCP is better than wrong DHCP), and shelld's `services` listing names it (`damaged_data: ["network"]`) for the Overview. |
+
+**Telling the admin before the box gives up** (contract §7.1, `failed` is terminal): shelld's `services` listing gives each service's restarts and, while it is not running, why it stopped (`stopped_because`: `stopped_answering`, `crashed`, `exited_with_error`, `data_damaged`, `gave_up`, `timed_out`). Box settings' Overview lists, under "Needs you", any service that has restarted on its own ("restarted on its own 3 times. If it keeps restarting, the box stops trying"), any that stopped and why, and any damaged data with "Restore the last backup".
+
+**Decided under delegation**, to be checked on a real board: the watchdog's 60 s (long enough that a busy minimum-spec box at forty phones never misses it, short enough that a frozen screen is back within two minutes) and the 10 s before `SIGKILL`. The consecutive-failure ceiling (`StartLimitBurst=10` in 10 minutes) stays Track G's number to measure (contract §7.1). When identityd's register is the damaged file, nobody can sign in, so Box settings cannot show it: the box's console (`deltos-backup restore`) is the way back, and the log says so.
+
 ## 3. Who runs what
 
 | Program | User | Powers held | Can write | Cannot see |
@@ -146,8 +160,9 @@ What this means:
 | ~~`join_network`: the box joining another Wi-Fi network as a client, and the scan listing~~ **Built 2026-11-30 on a second radio** (`docs/box-network-plan.md` §3.3) | Track E (E3) |
 | The hotspot beside a Wi-Fi uplink on one radio (a second virtual interface), checked at flash time | Track E (E3, E7) |
 | Learning upstream DNS servers when the uplink changes, so `upstream_dns` follows it (done for a joined Wi-Fi network, 2026-11-30: its resolvers reach `dnsmasq` through `resolv-file`; a wired uplink still uses the set `upstream_dns`) | Track E (E10) |
-| A health check that catches a *frozen* `deltd` (systemd's watchdog needs `deltd` to report in) | `deltd`, Track E §23.5 |
-| An admin alert before a service reaches `failed` | Track F (F5) |
+| ~~A health check that catches a *frozen* `deltd`~~ Built 2026-12-08 for deltd, identityd and shelld (§2.2) | |
+| ~~An admin alert before a service reaches `failed`~~ Built 2026-12-08 in Box settings' Overview (§2.2); an alert that reaches the admin when nobody has Box settings open (a notice on the box screen, a message) waits for Track F (F5) | Track F (F5) |
+| ~~The network registry (`registry.sqlite`, read at boot by `deltos-net-render`) checked for damage the same way~~ Built 2026-12-08 (§2.2) | |
 | The uplink firewall's forward chain drops **all** forwarding on the box, which will also block containers when Track G's orchestration arrives; it must then allow container traffic explicitly | Track G with E10 |
 | Where E7's settings file comes from on an appliance image, and deleting it after use | Track E (E7) |
 | The appliance image build (E1) using `install.sh --destdir` | Track E (E1) |

@@ -25,6 +25,7 @@ path = "src/bin/deltos-make-update.rs"
 deltos-net = { path = "../deltos-net" }
 deltos-backup = { path = "../deltos-backup" }
 deltos-identity = { path = "../deltos-identity" }
+deltos-supervise = { path = "../deltos-supervise" }
 deltos-apps = { path = "../deltos-apps" }
 # The clock floor its certificates are dated from (set_clock refuses earlier).
 deltos-tls = { path = "../deltos-tls" }

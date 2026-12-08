@@ -257,6 +257,10 @@ const PAGES = {
       get("/security/sessions").catch(() => null),
       get("/clock").catch(() => null),
     ]);
+    // services are read after the rest: a service that keeps restarting is
+    // told to the admin before systemd gives up on it (Track E §23.5)
+    const svcList = holds("admin.console") ? (await get("/services").catch(() => null)) || {} : {};
+    const svcs = svcList.services || [];
     const log = audit.entries || [];
     const lastBackup = [...log].reverse().find((e) => e.action === "start_backup" && e.result === "ok");
     // "Finish setting up" (base-addons-admin §8): the first-run steps the box
@@ -276,6 +280,11 @@ const PAGES = {
     if (status.damaged_packs) needs.push([t("admin.needs.damaged", { n: status.damaged_packs }), "library"]);
     if (!lastBackup && holds("backup.manage")) needs.push([t("admin.needs.backup"), "backups"]);
     if (clock && clockWrong(clock)) needs.push([t("admin.needs.clock"), "power"]);
+    for (const d of [...(status.damaged_data || []), ...(svcList.damaged_data || [])]) needs.push([t("admin.needs.data." + d), "backups"]);
+    for (const sv of svcs) {
+      if (sv.health === "failed") needs.push([t("admin.needs.svcStopped", { name: sv.title, why: t("admin.svc.why." + (sv.stopped_because || "unknown")) }), "services"]);
+      else if (sv.health === "restarting" || sv.restarts) needs.push([t("admin.needs.svcRestarts", { name: sv.title, n: sv.restarts || 1 }), "services"]);
+    }
     return [
       head(t("admin.overview")),
       todo ? card(t("admin.setup", { done: steps.length - todo, n: steps.length }),
@@ -650,6 +659,7 @@ const PAGES = {
                 h("span.dot." + (DOT[s.health] || "off")), " ", t("admin.svc.health." + s.health),
                 s.memory_bytes != null ? " · " + t(s.floor_bytes ? "admin.svc.memWithFloor" : "admin.svc.mem", { used: bytesText(s.memory_bytes), floor: s.floor_bytes ? bytesText(s.floor_bytes) : "" }) : "",
                 s.restarts ? " · " + t("admin.svc.restarts", { n: s.restarts }) : "",
+                s.stopped_because ? " · " + t("admin.svc.why." + s.stopped_because) : "",
                 s.since_unix ? " · " + t("admin.svc.since", { when: when(s.since_unix) }) : "",
               ]))),
           h("div.acts",

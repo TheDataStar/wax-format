@@ -471,6 +471,54 @@ check "sessions survive an identityd restart (they are in the register)" test "$
 # deltd was restarted above: personal data lasts, finished exports do not
 LF after-restart
 
+# --- a frozen service is healed, damaged data is not restarted on (Track E §23.5)
+# Frozen: stopped, not killed, so it exits nothing. Its watchdog (60 s) stops
+# being fed and systemd kills and restarts it.
+old=$(pid deltos-deltd); kill -STOP "$old"
+if until_t 200 bash -c "p=\$(systemctl show -p MainPID --value deltos-deltd); [ \"\$p\" != 0 ] && [ \"\$p\" != $old ] && [ \"\$(G $J/phone http /status)\" = 200 ]"; then ok "a frozen deltd is killed by its watchdog and restarted, the phone still signed in"; else bad "a frozen deltd is killed by its watchdog and restarted ($(systemctl show -p ActiveState,SubState,Result deltos-deltd | tr '\n' ' '))"; fi
+check "systemd says deltd's watchdog fired" bash -c "journalctl -b -u deltos-deltd --no-pager | grep -q 'Watchdog timeout'"
+old=$(pid deltos-identityd); kill -STOP "$old"
+if until_t 200 bash -c "p=\$(systemctl show -p MainPID --value deltos-identityd); [ \"\$p\" != 0 ] && [ \"\$p\" != $old ] && systemctl is-active --quiet deltos-identityd"; then ok "a frozen identityd is killed by its watchdog and restarted"; else bad "a frozen identityd is killed by its watchdog and restarted"; fi
+old=$(pid deltos-shelld); kill -STOP "$old"
+if until_t 200 bash -c "p=\$(systemctl show -p MainPID --value deltos-shelld); [ \"\$p\" != 0 ] && [ \"\$p\" != $old ] && systemctl is-active --quiet deltos-shelld"; then ok "a frozen shelld is killed by its watchdog and restarted"; else bad "a frozen shelld is killed by its watchdog and restarted"; fi
+until_t 30 bash -c "[ \"\$(G $J/phone http /status)\" = 200 ]"
+# Damaged personal data: deltd keeps serving without it and says so.
+systemctl stop deltos-deltd
+# the whole set (a stopped service may leave committed writes in its WAL),
+# files only: copying "dir/." would also give the folder root's owner
+mkdir -p /root/good-personal && cp -a /var/lib/deltos/deltd/personal.sqlite* /root/good-personal/
+rm -f /var/lib/deltos/deltd/personal.sqlite-wal /var/lib/deltos/deltd/personal.sqlite-shm
+python3 -c "import sys; f=open(sys.argv[1],'r+b'); f.seek(0); f.write(b'\x42'*4096)" /var/lib/deltos/deltd/personal.sqlite
+systemctl start deltos-deltd
+if until_t 60 bash -c "[ \"\$(G $J/phone http /status)\" = 200 ] && grep -q '\"damaged_data\":\[\"personal\"\]' $J/phone.out"; then ok "with damaged personal data deltd still serves, and /status says what is damaged"; else bad "with damaged personal data deltd still serves, and /status says what is damaged ($(head -c 300 $J/phone.out))"; fi
+systemctl stop deltos-deltd
+rm -f /var/lib/deltos/deltd/personal.sqlite*; cp -a /root/good-personal/* /var/lib/deltos/deltd/
+systemctl start deltos-deltd
+# A damaged register: identityd stops for good (exit 65) and is not restarted.
+systemctl stop deltos-identityd
+mkdir -p /root/good-identity && cp -a /var/lib/deltos/identity/identity.sqlite* /root/good-identity/
+rm -f /var/lib/deltos/identity/identity.sqlite-wal /var/lib/deltos/identity/identity.sqlite-shm
+python3 -c "import sys; f=open(sys.argv[1],'r+b'); f.seek(0); f.write(b'\x42'*4096)" /var/lib/deltos/identity/identity.sqlite
+systemctl start deltos-identityd || true
+if until_t 30 bash -c "[ \"\$(systemctl show -p ActiveState --value deltos-identityd)\" = failed ]"; then ok "a damaged register stops identityd"; else bad "a damaged register stops identityd ($(systemctl show -p ActiveState,SubState,Result,ExecMainStatus deltos-identityd | tr '\n' ' '))"; fi
+n1=$(systemctl show -p NRestarts --value deltos-identityd); sleep 8
+check "and it is not restarted on: exit 65, still failed, no more restarts" bash -c "[ \"\$(systemctl show -p ExecMainStatus --value deltos-identityd)\" = 65 ] && [ \"\$(systemctl show -p ActiveState --value deltos-identityd)\" = failed ] && [ \"\$(systemctl show -p NRestarts --value deltos-identityd)\" = '$n1' ]"
+check "identityd's log says to restore the box's last backup" bash -c "journalctl -b -u deltos-identityd --no-pager | grep -q 'Restore the box.s last backup'"
+rm -f /var/lib/deltos/identity/identity.sqlite*; cp -a /root/good-identity/* /var/lib/deltos/identity/
+systemctl reset-failed deltos-identityd
+systemctl start deltos-identityd deltos-shelld
+systemctl restart deltos-deltd
+if until_t 60 bash -c "[ \"\$(G $J/phone http /status)\" = 200 ]"; then ok "with the register put back, the phone is signed in again"; else bad "with the register put back, the phone is signed in again"; fi
+
+# A damaged network registry: deltos-net-render (the real binary, on a copy)
+# exits 65 and writes no settings, so no DHCP is served from it.
+rm -rf /root/net-damaged && mkdir -p /root/net-damaged/out
+cp /var/lib/deltos/network/registry.sqlite /root/net-damaged/registry.sqlite
+python3 -c "import sys; f=open(sys.argv[1],'r+b'); f.seek(0); f.write(b'\x42'*4096)" /root/net-damaged/registry.sqlite
+/usr/lib/deltos/bin/deltos-net-render /root/net-damaged/registry.sqlite /root/net-damaged/out 2>/root/net-damaged/err; rc=$?
+if [ "$rc" = 65 ] && [ -z "$(ls -A /root/net-damaged/out)" ] && grep -q 'damaged' /root/net-damaged/err; then ok "a damaged network registry is refused at boot (exit 65), nothing written"; else bad "a damaged network registry is refused at boot (exit 65), nothing written (rc=$rc: $(head -c 200 /root/net-damaged/err))"; fi
+rm -rf /root/net-damaged
+
 # --- certificate renewal ------------------------------------------------------
 # Nothing due: nothing changes and deltd is left alone.
 old=$(pid deltos-deltd); before=$(sha256sum /var/lib/deltos/tls/deltos.lan.crt)

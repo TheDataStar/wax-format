@@ -138,12 +138,6 @@ impl deltos_backup::Services for Systemd {
     }
 }
 
-fn notify_ready() {
-    let Some(path) = std::env::var_os("NOTIFY_SOCKET") else { return };
-    if let Ok(s) = std::os::unix::net::UnixDatagram::unbound() {
-        let _ = s.send_to(b"READY=1", PathBuf::from(path));
-    }
-}
 
 fn main() -> ExitCode {
     let a = Args::parse();
@@ -253,6 +247,8 @@ fn run(a: Args) -> Result<(), String> {
     let listener = UnixListener::bind(&a.socket).map_err(|e| format!("{}: {e}", a.socket.display()))?;
     std::fs::set_permissions(&a.socket, std::fs::Permissions::from_mode(0o660)).map_err(|e| e.to_string())?;
     eprintln!("deltos-shelld: listening on {}", a.socket.display());
-    notify_ready();
+    deltos_supervise::notify("READY=1");
+    let probe = std::sync::Arc::clone(&shell);
+    deltos_supervise::watchdog("deltos-shelld", move || probe.health());
     deltos_shelld::serve(listener, shell).map_err(|e| e.to_string())
 }

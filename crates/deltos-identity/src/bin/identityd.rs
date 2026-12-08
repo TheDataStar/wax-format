@@ -44,7 +44,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !a.webos_host.ends_with(".deltos.lan") {
         return Err("--webos-host must be a name under deltos.lan (contract §8)".into());
     }
-    let reg = Arc::new(Register::open(&a.dir, &a.webos_host)?);
+    let reg = match Register::open(&a.dir, &a.webos_host) {
+        Ok(r) => Arc::new(r),
+        Err(deltos_identity::register::Error::Damaged(why)) => {
+            deltos_supervise::exit_data_damaged("identityd", &a.dir.join("identity.sqlite"), &why)
+        }
+        Err(e) => return Err(e.into()),
+    };
     let mut callers = Callers { deltd: a.deltd_uid.clone(), shelld: a.shelld_uid.clone() };
     match uid_of(&a.deltd_user) {
         Some(u) => callers.deltd.push(u),
@@ -74,28 +80,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             eprintln!("identityd: sweep failed: {e}");
         }
     });
-    notify_ready();
+    deltos_supervise::notify("READY=1");
+    let probe = Arc::clone(&reg);
+    deltos_supervise::watchdog("identityd", move || probe.health().map_err(|e| e.to_string()));
     protocol::serve(listener, reg, callers)?;
     Ok(())
 }
 
-/// Tell systemd the socket is ready (Type=notify), so deltd starts after it.
-fn notify_ready() {
-    let Some(path) = std::env::var_os("NOTIFY_SOCKET") else { return };
-    let s = match std::os::unix::net::UnixDatagram::unbound() {
-        Ok(s) => s,
-        Err(_) => return,
-    };
-    let p = PathBuf::from(&path);
-    if p.as_os_str().as_encoded_bytes().first() == Some(&b'@') {
-        #[cfg(target_os = "linux")]
-        {
-            use std::os::linux::net::SocketAddrExt;
-            if let Ok(addr) = std::os::unix::net::SocketAddr::from_abstract_name(&p.as_os_str().as_encoded_bytes()[1..]) {
-                let _ = s.send_to_addr(b"READY=1", &addr);
-            }
-        }
-    } else {
-        let _ = s.send_to(b"READY=1", &p);
-    }
-}

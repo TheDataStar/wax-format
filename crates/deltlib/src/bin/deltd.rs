@@ -78,10 +78,30 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("--webos-host must be a name under deltos.lan (contract §8)".into());
     }
     std::fs::create_dir_all(&a.catalog_dir)?;
-    let catalog = Catalog::open(&a.catalog_dir.join("deltd-pack-hostnames.sqlite"))?;
+    // Damaged data is not a restart case (Track E §23.5): the catalog is what
+    // every pack's address comes from, so deltd stops without it and says
+    // to restore; personal data and paired boxes are run without, and
+    // `GET /status` says so.
+    let catalog_path = a.catalog_dir.join("deltd-pack-hostnames.sqlite");
+    if let Some(why) = deltlib::selfcheck::damage(&catalog_path) {
+        deltos_supervise::exit_data_damaged("deltd", &catalog_path, &why);
+    }
+    let catalog = Catalog::open(&catalog_path)?;
+    let mut damaged: Vec<String> = Vec::new();
     let lib = Arc::new(Library::new(&a.packs, catalog, a.readers_per_pack));
     std::fs::create_dir_all(&a.state_dir)?;
-    let personal = Arc::new(deltlib::personal::Store::open(&a.state_dir.join(deltlib::personal::PERSONAL_DB))?);
+    let personal_path = a.state_dir.join(deltlib::personal::PERSONAL_DB);
+    let personal = match deltlib::selfcheck::damage(&personal_path) {
+        Some(why) => {
+            eprintln!(
+                "deltd: {} is damaged ({why}): bookmarks, notes, lists and history are off until the box's last backup is restored",
+                personal_path.display()
+            );
+            damaged.push("personal".to_string());
+            None
+        }
+        None => Some(Arc::new(deltlib::personal::Store::open(&personal_path)?)),
+    };
     let r = lib.refresh()?;
     eprintln!("deltd: {} packs, {} damaged", r.added.len(), r.damaged.len());
     let ident: Arc<dyn Identity> = match (&a.identity_socket, &a.dev_sessions) {
@@ -108,7 +128,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     // pairing needs the box's own certificates: it proves which box this is
+    let fleet_path = a.state_dir.join(deltlib::fleet::FLEET_DB);
+    let fleet_damage = deltlib::selfcheck::damage(&fleet_path);
+    if let Some(why) = &fleet_damage {
+        eprintln!("deltd: {} is damaged ({why}): other boxes are off until the box's last backup is restored", fleet_path.display());
+        damaged.push("fleet".to_string());
+    }
     let fleet = match (&a.tls_cert_dir, &tls) {
+        _ if fleet_damage.is_some() => None,
         (Some(d), Some(_)) => Some(Arc::new(deltlib::fleet::Fleet::open(
             &a.state_dir.join(deltlib::fleet::FLEET_DB),
             d,
@@ -139,7 +166,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         AppState::new(lib, ident, &a.webos_host)
             .with_connectivity_checks(a.answer_connectivity_checks)
             .with_https(tls.is_some())
-            .with_personal(Some(personal))
+            .with_personal(personal)
+            .with_damaged(damaged)
             .with_fleet(fleet)
             .with_shell(a.shelld_socket.as_ref().map(|s| Arc::new(deltlib::admin::ShelldLink::new(s)) as Arc<dyn deltlib::admin::Shell>))
             .with_capability(Some(a.capability.clone()))
@@ -148,10 +176,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listener = tokio::net::TcpListener::bind(a.listen).await?;
     eprintln!("deltd: listening on {} for {}", a.listen, a.webos_host);
     let plain = tokio::spawn(deltlib::tls::serve(listener, app.clone(), None));
-    if let (Some(addr), Some(acc)) = (a.tls_listen, tls) {
-        let l = tokio::net::TcpListener::bind(addr).await?;
-        eprintln!("deltd: listening for HTTPS on {addr}");
-        let secure = tokio::spawn(deltlib::tls::serve(l, app, Some(acc)));
+    let secure = match (a.tls_listen, tls) {
+        (Some(addr), Some(acc)) => {
+            let l = tokio::net::TcpListener::bind(addr).await?;
+            eprintln!("deltd: listening for HTTPS on {addr}");
+            Some(tokio::spawn(deltlib::tls::serve(l, app, Some(acc))))
+        }
+        _ => None,
+    };
+    // ready (Type=notify), then watched: fed only while deltd answers its
+    // own health check (system/apps/home.toml, Track E §23.5)
+    deltos_supervise::notify("READY=1");
+    let (me, host) = (deltlib::selfcheck::probe_address(a.listen), a.webos_host.clone());
+    deltos_supervise::watchdog("deltd", move || deltlib::selfcheck::probe(me, &host, Duration::from_secs(10)));
+    if let Some(secure) = secure {
         tokio::select! { r = plain => r??, r = secure => r?? }
     } else {
         plain.await??;

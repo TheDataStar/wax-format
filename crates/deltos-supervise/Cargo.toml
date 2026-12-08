@@ -1,0 +1,8 @@
+[package]
+name = "deltos-supervise"
+version = "0.1.0"
+edition = "2021"
+description = "How a DeltOS box service talks to the OS supervisor (systemd): ready, the watchdog fed only while the service's own health check passes, and the exit that says its data is damaged (Track E §23.5)"
+license = "MIT"
+
+[dependencies]

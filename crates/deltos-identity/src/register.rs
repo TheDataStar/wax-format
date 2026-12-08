@@ -79,6 +79,10 @@ pub enum Error {
     TooMany,
     #[error("internal: {0}")]
     Internal(String),
+    /// The register's file is damaged: restore a backup, never restart
+    /// (Track E §23.5).
+    #[error("data_damaged: {0}")]
+    Damaged(String),
 }
 
 impl Error {
@@ -92,12 +96,12 @@ impl Error {
             Error::SecureRequired => "secure_connection_required",
             Error::ConfirmationRequired => "confirmation_required",
             Error::TooMany => "too_many_requests",
-            Error::Internal(_) => "internal",
+            Error::Internal(_) | Error::Damaged(_) => "internal",
         }
     }
     pub fn detail(&self) -> Option<String> {
         match self {
-            Error::Invalid(d) | Error::Internal(d) => Some(d.clone()),
+            Error::Invalid(d) | Error::Internal(d) | Error::Damaged(d) => Some(d.clone()),
             _ => None,
         }
     }
@@ -716,7 +720,14 @@ impl Register {
             create_private(&db_path)?;
         }
         let c = Connection::open(&db_path)?;
-        c.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;")?;
+        let damaged = |e: rusqlite::Error| match crate::damage::is_damage(&e) {
+            true => Error::Damaged(e.to_string()),
+            false => Error::from(e),
+        };
+        c.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;").map_err(damaged)?;
+        if !fresh {
+            crate::damage::quick_check(&c).map_err(Error::Damaged)?;
+        }
         let has_meta: bool =
             c.query_row("SELECT count(*) FROM sqlite_master WHERE name='meta'", [], |r| r.get::<_, i64>(0))? > 0;
         if !has_meta {
@@ -2190,5 +2201,16 @@ fn load_or_make_key(path: &Path) -> Result<Vec<u8>> {
             Ok(k)
         }
         Err(e) => Err(Error::Internal(format!("{}: {e}", path.display()))),
+    }
+}
+
+impl Register {
+    /// The health check systemd's watchdog is fed by (Track E §23.5): the
+    /// register can be taken and read. A deadlock or a database that never
+    /// answers fails it by never returning.
+    pub fn health(&self) -> Result<()> {
+        let c = self.db.lock().map_err(|_| Error::Internal("the register's lock is poisoned".into()))?;
+        c.query_row("SELECT count(*) FROM meta", [], |r| r.get::<_, i64>(0))?;
+        Ok(())
     }
 }

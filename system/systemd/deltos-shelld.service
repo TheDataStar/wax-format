@@ -35,6 +35,11 @@ Restart=on-failure
 RestartSec=2s
 RestartSteps=5
 RestartMaxDelaySec=60s
+# Watched (Track E §23.5): the service feeds systemd's watchdog only while
+# its own health check passes, so one that freezes is killed and restarted
+# like one that crashed (docs/box-radio-and-boot.md §2.2).
+WatchdogSec=60s
+TimeoutAbortSec=10s
 PrivateNetwork=yes
 PrivateTmp=yes
 ProtectHome=yes

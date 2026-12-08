@@ -43,11 +43,38 @@ pub enum NetError {
     Sql(String),
     #[error("writing settings: {0}")]
     Io(String),
+    /// The registry file is damaged: SQLite says it is corrupt or not a
+    /// database. Not a case for retrying; the box's last backup puts it back.
+    #[error("the network registry is damaged ({0}); restore the box's last backup")]
+    Damaged(String),
 }
 
 impl From<rusqlite::Error> for NetError {
     fn from(e: rusqlite::Error) -> Self {
-        NetError::Sql(e.to_string())
+        if is_damage(&e) {
+            NetError::Damaged(e.to_string())
+        } else {
+            NetError::Sql(e.to_string())
+        }
+    }
+}
+
+/// SQLite's own word that a file is damaged, not merely busy or missing.
+fn is_damage(e: &rusqlite::Error) -> bool {
+    matches!(
+        e.sqlite_error_code(),
+        Some(rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase)
+    )
+}
+
+/// `PRAGMA quick_check` on an existing registry: `Ok` or what SQLite says is wrong.
+fn quick_check(c: &Connection) -> Result<()> {
+    let mut st = c.prepare("PRAGMA quick_check")?;
+    let rows: Vec<String> = st.query_map([], |r| r.get::<_, String>(0))?.collect::<std::result::Result<_, _>>()?;
+    if rows.len() == 1 && rows[0] == "ok" {
+        Ok(())
+    } else {
+        Err(NetError::Damaged(rows.into_iter().take(3).collect::<Vec<_>>().join("; ")))
     }
 }
 
@@ -202,8 +229,16 @@ pub struct Registry {
 }
 
 impl Registry {
+    /// Open (or create) the registry. An existing file is checked first
+    /// (`PRAGMA quick_check`), so a damaged one is refused as
+    /// [`NetError::Damaged`] before anything reads settings from it.
     pub fn open(path: &Path) -> Result<Self> {
-        Self::init(Connection::open(path)?)
+        let existing = std::fs::metadata(path).map(|m| m.len() > 0).unwrap_or(false);
+        let conn = Connection::open(path)?;
+        if existing {
+            quick_check(&conn)?;
+        }
+        Self::init(conn)
     }
 
     pub fn in_memory() -> Result<Self> {
