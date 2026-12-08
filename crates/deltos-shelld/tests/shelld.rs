@@ -139,6 +139,7 @@ impl deltos_shelld::services::Units for FakeUnits {
             restarts: Some(n),
             memory_bytes: Some(15 << 20),
             since_unix: Some(1_800_000_000),
+            ..Default::default()
         })
     }
     fn restart(&self, unit: &str) -> Result<(), String> {

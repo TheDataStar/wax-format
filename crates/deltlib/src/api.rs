@@ -50,6 +50,9 @@ pub struct Api {
     pub exports: Arc<crate::export::Exports>,
     /// Other boxes (docs/fleet.md). `None`: this server pairs with none.
     pub fleet: Option<Arc<crate::fleet::Fleet>>,
+    /// Stores found damaged at start (`personal`, `fleet`), which deltd runs
+    /// without until a backup is restored (Track E §23.5).
+    pub damaged: Arc<Vec<String>>,
 }
 
 /// What the box measured about itself (contract §9), for `GET /status`
@@ -484,6 +487,7 @@ impl Api {
             "packs": snap.by_uuid.len(),
             "damaged_packs": snap.damaged.len(),
             "health_events": self.lib.health.count(),
+            "damaged_data": *self.damaged,
             "features": {
                 "search": true,
                 "suggest": true,

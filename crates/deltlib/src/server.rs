@@ -49,6 +49,9 @@ pub struct AppState {
     pub exports: Arc<crate::export::Exports>,
     /// Other boxes (docs/fleet.md).
     pub fleet: Option<Arc<crate::fleet::Fleet>>,
+    /// Stores found damaged when deltd started (`personal`, `fleet`): deltd
+    /// runs without them and `GET /status` says so (Track E §23.5).
+    pub damaged: Arc<Vec<String>>,
 }
 
 impl AppState {
@@ -64,7 +67,14 @@ impl AppState {
             shell: None,
             exports: Arc::default(),
             fleet: None,
+            damaged: Arc::default(),
         }
+    }
+
+    /// Stores found damaged at start, which deltd runs without.
+    pub fn with_damaged(mut self, damaged: Vec<String>) -> Self {
+        self.damaged = Arc::new(damaged);
+        self
     }
 
     /// Pair with other boxes through this store (docs/fleet.md).
@@ -150,6 +160,7 @@ async fn dispatch(State(st): State<AppState>, req: Request) -> Response<Body> {
             shell: st.shell.clone(),
             exports: Arc::clone(&st.exports),
             fleet: st.fleet.clone(),
+            damaged: Arc::clone(&st.damaged),
         };
         return api.handle(&parts.method, &path, parts.uri.query(), &parts.headers, &body, &conn).await;
     }

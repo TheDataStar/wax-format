@@ -90,8 +90,9 @@ case "$1" in
   --no-block) echo "$2" >> "$(dirname "$0")/power"; exit 0 ;;
   show)
     n=$(grep -cx "$unit" "$state" 2>/dev/null || true); n=${n:-0}
-    if [ "$unit" = deltos-hostapd.service ] && [ "$n" = 0 ]; then a=failed; s=failed; else a=active; s=running; fi
-    printf 'LoadState=loaded\nActiveState=%s\nSubState=%s\nNRestarts=%s\nMemoryCurrent=%s\nActiveEnterTimestamp=@%s\n' "$a" "$s" "$n" 15728640 "$(date +%s)"
+    # the hotspot froze, and systemd's watchdog stopped it (Track E §23.5)
+    if [ "$unit" = deltos-hostapd.service ] && [ "$n" = 0 ]; then a=failed; s=failed; r=watchdog; else a=active; s=running; r=success; fi
+    printf 'LoadState=loaded\nActiveState=%s\nSubState=%s\nNRestarts=%s\nMemoryCurrent=%s\nActiveEnterTimestamp=@%s\nResult=%s\nExecMainStatus=0\n' "$a" "$s" "$n" 15728640 "$(date +%s)" "$r"
     exit 0 ;;
 esac
 exit 1

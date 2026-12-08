@@ -683,6 +683,7 @@ await step("admin", async () => {
   await page.waitForSelector(`${W} .svc`);
   const svcText = await page.textContent(`${W} .saved`);
   check("Health and services lists the four base services, one stopped after a problem", (await page.locator(`${W} .svc`).count()) === 4 && svcText.includes("Stopped after a problem") && svcText.includes("Working") && svcText.includes("Memory"), svcText.slice(0, 500));
+  check("a service systemd's watchdog stopped says it stopped answering (Track E §23.5)", svcText.includes("it stopped answering"), svcText.slice(0, 500));
   const hot = page.locator(`${W} .svc:has-text('Stopped after a problem')`);
   await hot.locator("button", { hasText: "Log" }).click();
   await hot.locator("pre.svclog:not([hidden])").waitFor();
@@ -693,6 +694,10 @@ await step("admin", async () => {
   await page.waitForFunction((sel) => !document.querySelector(sel)?.textContent.includes("Stopped after a problem"), `${W} .saved`);
   check("restarting it asks first, runs as a job, and it is working again", (await page.textContent(`${W} .saved`)).includes("restarted once"));
   await shot(page, "26-admin-services.png");
+  await page.locator(`${W} .side button`, { hasText: "Overview" }).click();
+  await page.waitForSelector(`${W} .card2:has-text('Needs you')`);
+  const needText = await page.textContent(`${W} .card2:has-text('Needs you')`);
+  check("the Overview tells the admin a service restarted on its own, before the box gives up on it", /restarted on its own once/.test(needText), needText.slice(0, 400));
 
   // Sign-in and security: secure sign-ins open now, one admin warned, sign one out
   await page.locator(`${W} .side button`, { hasText: "Sign-in and security" }).click();

@@ -43,6 +43,12 @@ pub fn now() -> u64 {
 }
 
 impl ActionLog {
+    /// The log's lock can be taken (shelld's health check).
+    pub fn health(&self) -> Result<(), String> {
+        drop(self.lock.lock().map_err(|_| "the action log's lock is poisoned")?);
+        Ok(())
+    }
+
     /// Opened for appending only, created `0640` (root, and the group of its
     /// folder) if new.
     pub fn open(path: &Path) -> std::io::Result<ActionLog> {

@@ -37,6 +37,11 @@ pub struct UnitState {
     pub memory_bytes: Option<u64>,
     /// When it last became active, Unix seconds.
     pub since_unix: Option<u64>,
+    /// systemd's `Result` for the last run: `success`, `exit-code`,
+    /// `signal`, `core-dump`, `watchdog`, `timeout`, `start-limit-hit`, ...
+    pub result: String,
+    /// The main process's exit status, when it exited.
+    pub exit_status: Option<i64>,
 }
 
 /// systemd, or a stand-in in tests and the browser rig.
@@ -74,7 +79,7 @@ impl Units for Systemctl {
     fn state(&self, unit: &str) -> Result<UnitState, String> {
         unit_ok(unit)?;
         let out = Command::new(&self.systemctl)
-            .args(["show", "--no-pager", "-p", "LoadState,ActiveState,SubState,NRestarts,MemoryCurrent,ActiveEnterTimestamp", "--timestamp=unix", "--", unit])
+            .args(["show", "--no-pager", "-p", "LoadState,ActiveState,SubState,NRestarts,MemoryCurrent,ActiveEnterTimestamp,Result,ExecMainStatus", "--timestamp=unix", "--", unit])
             .output()
             .map_err(|e| format!("systemctl: {e}"))?;
         if !out.status.success() {
@@ -124,11 +129,32 @@ pub fn parse_show(text: &str) -> UnitState {
             "NRestarts" => s.restarts = num(),
             // "[not set]", or 2^64-1 when accounting is off
             "MemoryCurrent" => s.memory_bytes = num().filter(|&m| m != u64::MAX),
+            "Result" => s.result = v.into(),
+            "ExecMainStatus" => s.exit_status = v.trim().parse().ok(),
             "ActiveEnterTimestamp" => s.since_unix = v.trim().strip_prefix('@').and_then(|x| x.parse().ok()).filter(|&t| t > 0),
             _ => {}
         }
     }
     s
+}
+
+/// Why a service that is not running stopped, in a word the WebOS words
+/// for the admin (Track E §23.5). `None` while it runs: systemd keeps the
+/// reason only until the next start, so a service restarted on its own
+/// shows its `restarts` count instead, and its log says why.
+pub fn stop_reason(s: &UnitState) -> Option<&'static str> {
+    if s.active == "active" || s.active == "reloading" {
+        return None;
+    }
+    match (s.result.as_str(), s.exit_status) {
+        ("exit-code", Some(st)) if st == i64::from(deltos_supervise::EXIT_DATA_DAMAGED) => Some("data_damaged"),
+        ("watchdog", _) => Some("stopped_answering"),
+        ("signal" | "core-dump", _) => Some("crashed"),
+        ("exit-code", _) => Some("exited_with_error"),
+        ("start-limit-hit", _) => Some("gave_up"),
+        ("timeout", _) => Some("timed_out"),
+        _ => None,
+    }
 }
 
 /// Contract §7.1's word for what systemd says.
@@ -156,6 +182,8 @@ pub struct Service {
     /// systemd's own words, for whoever needs more than the one word.
     pub systemd: String,
     pub restarts: Option<u64>,
+    /// Why it stopped, while it is not running ([`stop_reason`]).
+    pub stopped_because: Option<&'static str>,
     pub since_unix: Option<u64>,
     pub memory_bytes: Option<u64>,
     /// The floor its manifest declares, and whether that was measured.
@@ -184,6 +212,7 @@ pub fn list(manifests: &[AppManifest], units: &dyn Units) -> Vec<Service> {
                 health: if error.is_some() { "failed" } else { health_word(&state) },
                 systemd: format!("{} {} {}", state.load, state.active, state.sub).trim().to_string(),
                 restarts: state.restarts,
+                stopped_because: stop_reason(&state),
                 since_unix: state.since_unix,
                 memory_bytes: state.memory_bytes,
                 floor_bytes: m.resources.min_ram_bytes,
@@ -363,6 +392,19 @@ mod tests {
         assert_eq!((v.temperature_c, v.throttled, v.uptime_seconds), (Some(51.0), Some(true), Some(3600)));
         let empty = vitals(&d.path().join("nothing"));
         assert_eq!((empty.load, empty.temperature_c, empty.throttled), (None, None, None));
+    }
+
+    #[test]
+    fn why_a_service_stopped_is_told_and_damaged_data_is_its_own_word() {
+        let st = |a: &str, r: &str, code: &str| parse_show(&format!("LoadState=loaded\nActiveState={a}\nSubState=x\nResult={r}\nExecMainStatus={code}\n"));
+        assert_eq!(stop_reason(&st("failed", "exit-code", "65")), Some("data_damaged"));
+        assert_eq!(stop_reason(&st("failed", "exit-code", "1")), Some("exited_with_error"));
+        assert_eq!(stop_reason(&st("activating", "watchdog", "0")), Some("stopped_answering"));
+        assert_eq!(stop_reason(&st("failed", "core-dump", "6")), Some("crashed"));
+        assert_eq!(stop_reason(&st("failed", "start-limit-hit", "1")), Some("gave_up"));
+        // running: systemd's reason is from before the last start
+        assert_eq!(stop_reason(&st("active", "watchdog", "0")), None);
+        assert_eq!(stop_reason(&st("inactive", "success", "0")), None);
     }
 
     #[test]

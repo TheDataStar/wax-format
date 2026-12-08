@@ -785,3 +785,35 @@ fn the_admin_sees_the_secure_sessions_open_now_and_ends_one() {
     let a = b.reg.sign_in_password(&https(), "admin", "a password of my own").unwrap().session_token;
     assert!(!b.reg.list_secure_sessions(&https(), &a).unwrap().setup_password);
 }
+
+/// Track E §23.5: damaged data is not a restart case. A register that is not
+/// a database, or one SQLite finds corrupt, is refused as `Damaged`, so
+/// identityd exits with the status its unit does not restart on.
+#[test]
+fn a_damaged_register_is_refused_as_damaged_not_retried() {
+    let d = tempfile::tempdir().unwrap();
+    {
+        let r = Register::open(d.path(), "home.deltos.lan").unwrap();
+        r.health().unwrap();
+    }
+    // reopening a healthy register passes its check
+    Register::open(d.path(), "home.deltos.lan").unwrap();
+    // a page of the table overwritten: SQLite's own check finds it
+    let db = d.path().join("identity.sqlite");
+    let _ = std::fs::remove_file(d.path().join("identity.sqlite-wal"));
+    let _ = std::fs::remove_file(d.path().join("identity.sqlite-shm"));
+    let mut bytes = std::fs::read(&db).unwrap();
+    assert!(bytes.len() > 8192, "{} bytes", bytes.len());
+    for b in &mut bytes[4096..8192] {
+        *b = 0xA5;
+    }
+    std::fs::write(&db, &bytes).unwrap();
+    match Register::open(d.path(), "home.deltos.lan") {
+        Err(Error::Damaged(_)) => {}
+        Err(e) => panic!("expected Damaged, got {e}"),
+        Ok(_) => panic!("a damaged register opened"),
+    }
+    // not a database at all
+    std::fs::write(&db, vec![0x42u8; 8192]).unwrap();
+    assert!(matches!(Register::open(d.path(), "home.deltos.lan"), Err(Error::Damaged(_))));
+}

@@ -752,6 +752,7 @@ dependencies = [
  "deltos-identity",
  "deltos-net",
  "deltos-shelld",
+ "deltos-supervise",
  "deltos-tls",
  "flate2",
  "getrandom 0.2.17",
@@ -823,6 +824,7 @@ version = "0.1.0"
 dependencies = [
  "argon2",
  "clap",
+ "deltos-supervise",
  "getrandom 0.2.17",
  "hmac",
  "libc",
@@ -854,6 +856,7 @@ dependencies = [
  "deltos-backup",
  "deltos-identity",
  "deltos-net",
+ "deltos-supervise",
  "deltos-tls",
  "getrandom 0.2.17",
  "libc",
@@ -868,6 +871,10 @@ dependencies = [
  "wax-builder",
  "wax-core",
 ]
+
+[[package]]
+name = "deltos-supervise"
+version = "0.1.0"
 
 [[package]]
 name = "deltos-tls"

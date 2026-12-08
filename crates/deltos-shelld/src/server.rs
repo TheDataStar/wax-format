@@ -199,6 +199,17 @@ impl Shell {
     /// Starts the worker thread. The restore's services move to it: it is
     /// the only thread that uses them.
     /// `services` are what a restore stops and starts around the swap.
+    /// The health check systemd's watchdog is fed by (Track E §23.5): the
+    /// job table, the finished list and the action log can all be taken.
+    /// A long job runs on the worker and holds none of them, so a backup
+    /// never fails this; a deadlock does, by never returning.
+    pub fn health(&self) -> Result<(), String> {
+        drop(self.jobs.lock().map_err(|_| "the job table's lock is poisoned")?);
+        drop(self.finished.lock().map_err(|_| "the finished list's lock is poisoned")?);
+        drop(self.work.lock().map_err(|_| "the work queue's lock is poisoned")?);
+        self.cfg.log.health()
+    }
+
     pub fn new(cfg: Config, mut services: Box<dyn deltos_backup::Services + Send>) -> Arc<Shell> {
         let (tx, rx) = channel::<Work>();
         let shell = Arc::new(Shell { cfg: Arc::new(cfg), jobs: Arc::default(), finished: Arc::default(), work: Mutex::new(tx) });

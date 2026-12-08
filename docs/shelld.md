@@ -92,7 +92,11 @@ shelld forgets them (the log keeps the outcome).
 (`/usr/lib/deltos/apps/*.toml`, systemd form) names a unit, with its health in
 contract §7.1's words (`healthy`, `starting`, `restarting`, `stopped`,
 `failed`, from `systemctl show`'s ActiveState and SubState), memory now
-against its declared floor, restarts and since when; and the box's own load,
+against its declared floor, restarts and since when, and while it is not
+running why it stopped (`stopped_because`, from systemd's `Result` and exit
+status: `stopped_answering` when its watchdog fired, `data_damaged` for exit
+65, `crashed`, `exited_with_error`, `gave_up`, `timed_out`; since
+2026-12-08, `docs/box-radio-and-boot.md` §2.2); and the box's own load,
 memory, the hottest thermal zone and, on a Raspberry Pi, whether it is
 throttled now. `service_log` gives the last 40 journal lines of one service,
 named by its manifest's name, never a unit typed in. `restart_service`
