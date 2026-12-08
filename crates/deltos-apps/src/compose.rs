@@ -561,6 +561,7 @@ pub fn unit(s: &Service, cx: &UnitContext) -> String {
          RestartSteps=5\n\
          RestartMaxDelaySec=60s\n\
          RestartPreventExitStatus=65\n\
+         SuccessExitStatus=143\n\
          TimeoutStartSec={start_timeout}\n\
          TimeoutStopSec=70\n\
          \n\

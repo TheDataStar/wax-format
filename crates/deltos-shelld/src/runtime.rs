@@ -128,7 +128,13 @@ impl Runtime for Podman {
         }
         let mut a = vec!["disable", "--quiet", "--now"];
         a.extend(units.iter().map(String::as_str));
-        run(&self.systemctl, &a).map(|_| ())
+        run(&self.systemctl, &a)?;
+        // a container stopped by the kill after its 10 s ends "failed";
+        // stopped on purpose, it is not a failure the box should report
+        let mut a = vec!["reset-failed"];
+        a.extend(units.iter().map(String::as_str));
+        let _ = run(&self.systemctl, &a);
+        Ok(())
     }
     fn apply_firewall(&self, _path: &Path) -> Result<(), String> {
         run(&self.systemctl, &["restart", FIREWALL_UNIT]).map(|_| ())
