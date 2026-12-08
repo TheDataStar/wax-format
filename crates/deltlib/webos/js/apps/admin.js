@@ -12,7 +12,8 @@ import { icon } from "../icons.js";
 import { t, agoText, bytesText, dateText, languageName, addStrings } from "../i18n.js";
 import ADMIN_EN from "../strings-en-admin.js";
 import { api, get } from "../api.js";
-import { ctx, loadPacks, openApp, packColour, toast } from "../shell.js";
+import { ctx, loadPacks, openApp, packColour, toast, shownNeeds } from "../shell.js";
+import { needsOf, clockWrong } from "../needs.js";
 import { appIcon } from "../wm.js";
 import { byId } from "../apps.js";
 import { ask, form } from "../ask.js";
@@ -333,15 +334,9 @@ const PAGES = {
       ["admin.setup.backup", !!lastBackup, () => go("backups")],
     ].filter(([, done]) => done != null);
     const todo = steps.filter(([, done]) => !done).length;
-    const needs = [];
-    if (status.damaged_packs) needs.push([t("admin.needs.damaged", { n: status.damaged_packs }), "library"]);
-    if (!lastBackup && holds("backup.manage")) needs.push([t("admin.needs.backup"), "backups"]);
-    if (clock && clockWrong(clock)) needs.push([t("admin.needs.clock"), "power"]);
-    for (const d of [...(status.damaged_data || []), ...(svcList.damaged_data || [])]) needs.push([t("admin.needs.data." + d), "backups"]);
-    for (const sv of svcs) {
-      if (sv.health === "failed") needs.push([t("admin.needs.svcStopped", { name: sv.title, why: t("admin.svc.why." + (sv.stopped_because || "unknown")) }), "services"]);
-      else if (sv.health === "restarting" || sv.restarts) needs.push([t("admin.needs.svcRestarts", { name: sv.title, n: sv.restarts || 1 }), "services"]);
-    }
+    const needs = needsOf({ status, services: svcList, clock, lastBackup, mayBackUp: holds("backup.manage") })
+      .map((n) => [t(n.key, n.args.why ? { ...n.args, why: t(n.args.why) } : n.args), n.section]);
+    shownNeeds(needs.length);
     return [
       head(t("admin.overview")),
       todo ? card(t("admin.setup", { done: steps.length - todo, n: steps.length }),
@@ -1293,7 +1288,6 @@ async function saveToDrive(kind, go) {
  * clock battery), or more than a day from this device's, past the day the
  * box's certificates are dated back by (docs/box-certificates.md).
  */
-const clockWrong = (c) => !c.ntp_synchronized && (!c.trusted || Math.abs(c.now_unix - Date.now() / 1000) > 86400);
 
 /** What the box measured about itself (contract §9), in plain words. */
 function measured(c) {

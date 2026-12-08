@@ -47,6 +47,7 @@ pub const FILES: &[(&str, &[u8])] = &[
     ("js/personal.js", include_bytes!("../webos/js/personal.js")),
     ("js/qr.js", include_bytes!("../webos/js/qr.js")),
     ("js/shell.js", include_bytes!("../webos/js/shell.js")),
+    ("js/needs.js", include_bytes!("../webos/js/needs.js")),
     ("js/signin.js", include_bytes!("../webos/js/signin.js")),
     ("js/apps/library.js", include_bytes!("../webos/js/apps/library.js")),
     ("js/apps/reader.js", include_bytes!("../webos/js/apps/reader.js")),

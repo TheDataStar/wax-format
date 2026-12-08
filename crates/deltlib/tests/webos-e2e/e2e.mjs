@@ -384,6 +384,7 @@ await step("teacher", async () => {
   check("over HTTPS the teacher signs in, and the top bar shows the secure connection", (await page.textContent("#connChip")).includes("Secure"));
   await page.click("#brandBtn");
   check("a teacher is not offered Box settings", (await page.locator("#brandmenu button", { hasText: "Box settings" }).count()) === 0);
+  check("and the top bar marks nothing for a teacher to do about the box", !(await page.isVisible("#needsBtn")));
   await page.locator("#brandmenu button", { hasText: "About this box" }).click();
   await page.waitForSelector(".win.front .kv");
   await page.waitForTimeout(300);
@@ -525,6 +526,11 @@ await step("admin", async () => {
   check("Box settings opens on an overview: working, packs, last backup never, and what needs the admin", ov.includes("Everything is working") && ov.includes("Never") && ov.includes("This box has never been backed up"), ov.slice(0, 400));
   check("a new box's overview counts what is left to set up: the given password, Wi-Fi, a second admin and a backup still to do", ov.includes("Finish setting up, 2 of 6 done") && (await page.locator(`${W} .row.setup b`).count()) === 4, ov.slice(0, 400));
   await shot(page, "17-admin-overview.png");
+  // the same needs, marked in the top bar wherever the admin is (stage 31)
+  const needRows = () => page.locator(`${W} section.card2:has(h3:text-is('Needs you')) .lico.warn`).count();
+  const mark = async () => ((await page.locator("#needsBtn:visible").textContent().catch(() => "")) || "").trim();
+  const n1 = await needRows();
+  check("the top bar marks how many things need the admin, the same as the Overview's Needs you", n1 > 0 && (await mark()) === String(n1) && /need/.test(await page.getAttribute("#needsBtn", "aria-label")), `${n1} vs ${await mark()}`);
 
   // a change the box wants the password for: answer the prompt if it comes
   let asked = 0;
@@ -997,6 +1003,8 @@ await step("admin", async () => {
   const ov2 = await page.textContent(`${W} .saved`);
   check("the overview now shows the last backup and nothing needing the admin", !ov2.includes("never been backed up"));
   check("Wi-Fi and the backup count as set up now: 4 of 6", ov2.includes("Finish setting up, 4 of 6 done"), ov2.slice(0, 300));
+  const n2 = await needRows();
+  check("the top bar's mark follows: fewer things need the admin after the backup, gone when nothing does", n2 < n1 && (n2 ? (await mark()) === String(n2) : !(await page.isVisible("#needsBtn"))), `${n2} vs ${await mark()}`);
   done();
   await ctx.close();
 });

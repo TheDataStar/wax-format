@@ -12,6 +12,7 @@ import { get, all, q } from "./api.js";
 import * as prefs from "./prefs.js";
 import { APPS, GROUPS, byId, appName, appDesc, launchable, available, DEFAULT_PINS } from "./apps.js";
 import * as wm from "./wm.js";
+import { needsOf } from "./needs.js";
 
 export const ctx = { session: null, packs: [], packsById: {}, signOut: async () => {} };
 const isGuest = () => !!ctx.session?.guest;
@@ -75,6 +76,57 @@ export function start(root, session) {
   renderHome();
   loadPacks().then(renderHome);
   if (session.kiosk) boxScreen();
+  watchNeeds();
+}
+
+// ---------- what needs the admin, wherever they are (webos.md stage 31) ----------
+
+// Asked every two minutes while the page is in front, and as it comes back
+// to the front: three reads the Overview makes anyway, one of them through
+// shelld. Only for someone who may run the box, over HTTPS.
+const NEEDS_EVERY_MS = 120000;
+let needsTimer = null;
+
+export function shownNeeds(n) {
+  const b = $("#needsBtn");
+  if (!b) return;
+  b.hidden = !n;
+  if (!n) return;
+  const label = t("needs.top", { n });
+  b.title = label;
+  b.setAttribute("aria-label", label);
+  fill(b, icon("warn"), h("span", String(n)));
+}
+
+async function checkNeeds() {
+  const s = ctx.session;
+  if (document.hidden || !s?.secure || !available(byId.admin)) return;
+  try {
+    const [status, services, clock] = await Promise.all([
+      get("/status", { quiet401: true }),
+      get("/services", { quiet401: true }).catch(() => ({})),
+      get("/clock", { quiet401: true }).catch(() => null),
+    ]);
+    const mayBackUp = s.all_permissions || (s.permissions || []).some((x) => x.permission === "backup.manage" && !x.scope);
+    // no stamp: a box backed up before it existed still has that backup in
+    // the action log, as the Overview reads it (box-backup §7a)
+    let lastBackup = status.last_backup || null;
+    if (!lastBackup && mayBackUp) {
+      const log = (await get("/audit", { quiet401: true }).catch(() => ({}))).entries || [];
+      lastBackup = log.find((e) => e.action === "start_backup" && e.result === "ok") || null;
+    }
+    shownNeeds(needsOf({ status, services, clock, lastBackup, mayBackUp }).length);
+  } catch {
+    // signed out or the box is restarting: ask again next time
+  }
+}
+
+function watchNeeds() {
+  clearInterval(needsTimer);
+  if (!ctx.session?.secure || !available(byId.admin)) return;
+  checkNeeds();
+  needsTimer = setInterval(checkNeeds, NEEDS_EVERY_MS);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) checkNeeds(); });
 }
 
 // the box's own screen starts as the admin set it (docs/webos.md stage 22):
@@ -94,6 +146,7 @@ function topBar() {
       icon("logo", 2), h("span", "DeltOS")),
     h("span.front#frontName"),
     h("span.sp"),
+    h("button.needs#needsBtn", { type: "button", hidden: true, onclick: () => openApp("admin", "overview") }),
     h("span.chip#connChip"),
     h("span.clock#clock"),
     h("button.me#meBtn", { type: "button", "aria-label": t("qs"), onclick: () => toggle("qs") }));

@@ -134,6 +134,10 @@ button.row:hover { border-color: var(--line-strong); }
 .top .chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px; border-radius: 6px; color: var(--ink-2); white-space: nowrap; }
 .top .chip svg { width: 14px; height: 14px; }
 .top .chip.secure { color: var(--ok); }
+.top .needs { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px; border-radius: 13px; font-weight: 700; font-size: 13px; color: var(--warn); background: color-mix(in srgb, var(--warn) 15%, transparent); border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); }
+.top .needs[hidden] { display: none; }
+.top .needs svg { width: 14px; height: 14px; }
+.top .needs:hover { background: color-mix(in srgb, var(--warn) 25%, transparent); }
 .top .clock { font: 500 13px var(--mono); padding: 0 8px; white-space: nowrap; }
 .top .me { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 6px; border-radius: 6px; }
 .avatar { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: var(--c, #5b6b8c); color: #fff; font-weight: 700; font-size: 11px; flex: none; }
