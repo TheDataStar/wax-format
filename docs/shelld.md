@@ -380,8 +380,9 @@ health check. Anything failing undoes a new install completely, or puts
 an update's previous version back. `set_addon_running` enables and starts
 the units, or stops and disables them; `roll_back_addon` starts the kept
 version's units; `remove_addon` stops them and removes units, images,
-network and firewall rule. The add-on's permissions joining `identityd`'s
-catalogue and its address through `deltd` come with stage 35.
+network and firewall rule. Every change to the register also writes
+`/etc/deltos/addon-routes.json`, which `deltd` proxies by
+(`docs/addon-platform.md` §15).
 
 **Dependencies one at a time.** The fit check refuses a compose add-on
 until `platform` is installed, so the dashboard installs the platform

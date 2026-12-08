@@ -49,6 +49,10 @@ struct Args {
     /// When the box was last backed up (docs/box-backup.md §7).
     #[arg(long, default_value = "/var/lib/deltos/last-backup/stamp.json")]
     backup_stamp: PathBuf,
+    /// Which host each running add-on answers on, written by
+    /// deltos-shelld (docs/addon-platform.md §8).
+    #[arg(long, default_value = "/etc/deltos/addon-routes.json")]
+    addon_routes: PathBuf,
     /// DEVELOPMENT ONLY: a fixed table of sessions and pack partitions, with
     /// no sign-in at all.
     #[arg(long)]
@@ -179,6 +183,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .with_capability(Some(a.capability.clone()))
             .with_health(Some(a.health_db.clone()))
             .with_backup_stamp(Some(a.backup_stamp.clone()))
+            .with_addons(Arc::new(deltlib::addonproxy::Addons::new(Some(a.addon_routes.clone()))))
             .with_ca_cert(a.tls_cert_dir.as_ref().map(|d| d.join("ca.crt"))),
     );
     let listener = tokio::net::TcpListener::bind(a.listen).await?;

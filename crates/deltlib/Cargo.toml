@@ -15,6 +15,8 @@ deltos-net = { path = "../deltos-net" }
 deltos-identity = { path = "../deltos-identity" }
 deltos-supervise = { path = "../deltos-supervise" }
 deltos-health = { path = "../deltos-health" }
+# The add-on routes deltos-shelld writes (docs/addon-platform.md §8).
+deltos-apps = { path = "../deltos-apps" }
 rusqlite = { version = "0.30", features = ["bundled"] }
 sha2 = "0.10"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
@@ -23,7 +25,7 @@ unicode-normalization = "0.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 axum = { version = "0.7", default-features = false, features = ["http1", "tokio", "query"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal", "io-util"] }
 tokio-stream = "0.1"
 percent-encoding = "2"
 thiserror = "1.0"

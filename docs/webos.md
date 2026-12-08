@@ -253,5 +253,9 @@ The QR check needs a QR reader: Python with `zxing-cpp` and `Pillow`, named by `
     port, unprivileged, inside its memory guard and with no internet unless
     its manifest asks; healed when it freezes; stopped and started from Box
     settings' Add-ons; removed with nothing left (`docs/addon-platform.md`
-    §14). Its services show in Health and services. Opening one from the
-    WebOS comes with stage 35.
+    §14). Its services show in Health and services.
+35. **Opening add-ons** (2026-12-08): the launcher lists the add-ons this
+    person may open, under "Add-ons"; one opens in a new tab at its own
+    address (`media.deltos.lan`), let in by `deltd` with a one-time code and
+    checked on every request against the live session; signing out shuts
+    it (`docs/addon-platform.md` §15).

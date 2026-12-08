@@ -314,6 +314,28 @@ await step("laptop", async () => {
   await page.click(`${W} .wc.x`);
   check("closing a reader reports the pack closed, and the box accepts it", (await closed).status() < 300);
 
+  // add-ons: listed for those who may open them, opened in a new tab at their
+  // own address through a one-time code (docs/addon-platform.md §9)
+  await page.click("#launchBtn");
+  await page.waitForSelector("#launcher:not([hidden]) .app");
+  const groups = await page.locator("#launcher h3").allTextContents();
+  const tiles = await page.locator("#launcher .app").allTextContents();
+  check("the launcher lists the add-ons this person may open, under Add-ons", groups.includes("Add-ons") && tiles.includes("Class notes"), groups.join(",") + " / " + tiles.join(","));
+  check("an add-on for staff over the secure connection is not listed for a student", !tiles.includes("Staff vault"));
+  await shot(page, "41-launcher-addons.png");
+  const [tab] = await Promise.all([ctx.waitForEvent("page"), page.locator("#launcher .app", { hasText: "Class notes" }).click()]);
+  await tab.waitForSelector("#who");
+  check("the add-on opens in a new tab at its own address, the code gone from it", tab.url() === "http://notes.deltos.lan/", tab.url());
+  check("the add-on is told who opened it, by the box", (await tab.textContent("#who")) === "Signed in as Chidi", await tab.textContent("#who"));
+  check("and what they may do in it, and that this is plain HTTP", (await tab.textContent("#perms")) === "progress.view.self" && (await tab.textContent("#secure")) === "0" && (await tab.textContent("#proto")) === "http");
+  await tab.reload();
+  check("the box's door cookie never reaches the add-on; its own cookie does", (await tab.textContent("#cookies")) === "own=1", await tab.textContent("#cookies"));
+  const addonUrl = tab.url() + "page-2";
+  await tab.goto(addonUrl);
+  check("every page of the add-on opens while signed in", (await tab.textContent("#path")) === "/page-2");
+  await shot(tab, "42-addon-open.png");
+  await tab.close();
+
   // sign out shuts this person's pack addresses in this browser
   const packUrl = fr.url();
   await page.click("#brandBtn");
@@ -323,6 +345,8 @@ await step("laptop", async () => {
   const p2 = await ctx.newPage();
   const r = await p2.goto(packUrl);
   check("after signing out, the pack address of that session is refused", r.status() === 404, r.status());
+  const ra = await p2.goto(addonUrl);
+  check("and the add-on's door is shut: the box's own page, not the add-on", ra.status() === 403 && (await p2.textContent("body")).includes("signed out"), ra.status());
   await p2.close();
   await page.click("text=Sign in again on this device");
   await page.waitForSelector("#homein .widget");
@@ -497,6 +521,14 @@ await step("admin", async () => {
   await page.fill("#pw", state.admin.password);
   await page.click("form button[type=submit]");
   await page.waitForSelector("#homein .widget");
+  // an add-on only for admins over the secure connection opens over HTTPS
+  await page.click("#launchBtn");
+  await page.waitForSelector("#launcher:not([hidden]) .app");
+  const [vault] = await Promise.all([ctx.waitForEvent("page"), page.locator("#launcher .app", { hasText: "Staff vault" }).click()]);
+  await vault.waitForSelector("#who");
+  check("an admin opens a secure-only add-on at its own HTTPS address, told it is secure",
+    vault.url() === "https://vault.deltos.lan/" && (await vault.textContent("#secure")) === "1" && (await vault.textContent("#proto")) === "https", vault.url());
+  await vault.close();
   await page.click("#brandBtn");
   await page.locator("#brandmenu button", { hasText: "Box settings" }).click();
   // a new box opens on the set-up guide while the admin still has the printed password

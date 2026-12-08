@@ -56,6 +56,8 @@ pub struct AppState {
     pub health: Option<std::path::PathBuf>,
     /// When the box was last backed up (`deltos_backup::stamp`).
     pub backup_stamp: Option<std::path::PathBuf>,
+    /// The add-ons `deltd` is the proxy for (docs/addon-platform.md §8).
+    pub addons: Arc<crate::addonproxy::Addons>,
 }
 
 impl AppState {
@@ -74,7 +76,14 @@ impl AppState {
             damaged: Arc::default(),
             health: None,
             backup_stamp: None,
+            addons: Arc::default(),
         }
+    }
+
+    /// Proxy the add-ons this routes file lists (`/etc/deltos/addon-routes.json`).
+    pub fn with_addons(mut self, addons: Arc<crate::addonproxy::Addons>) -> Self {
+        self.addons = addons;
+        self
     }
 
     /// Stores found damaged at start, which deltd runs without.
@@ -148,6 +157,12 @@ async fn dispatch(State(st): State<AppState>, req: Request) -> Response<Body> {
         .or_else(|| req.uri().host())
         .and_then(normalize_host);
     let Some(host) = host else { return refused() };
+    // an add-on's own host: checked, then forwarded (docs/addon-platform.md §8)
+    if host != st.zone.webos_host {
+        if let Some(route) = crate::addonproxy::route_for(&st.addons, &host, &st.zone.webos_host) {
+            return crate::addonproxy::serve(&st.addons, st.ident.as_ref(), &st.zone.webos_host, &host, &route, req).await;
+        }
+    }
     let conn = req.extensions().get::<ConnInfo>().copied().unwrap_or_default();
     let (parts, body) = req.into_parts();
     let path = parts.uri.path().to_string();
@@ -181,6 +196,7 @@ async fn dispatch(State(st): State<AppState>, req: Request) -> Response<Body> {
             damaged: Arc::clone(&st.damaged),
             health: st.health.clone(),
             backup_stamp: st.backup_stamp.clone(),
+            addons: Arc::clone(&st.addons),
         };
         return api.handle(&parts.method, &path, parts.uri.query(), &parts.headers, &body, &conn).await;
     }

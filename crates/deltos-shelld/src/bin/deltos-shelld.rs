@@ -254,6 +254,10 @@ fn run(a: Args) -> Result<(), String> {
     };
     let services: Box<dyn deltos_backup::Services + Send> =
         if system { Box::new(Systemd) } else { Box::new(deltos_backup::restore::NoServices) };
+    // deltd proxies add-ons by this file (docs/addon-platform.md §8)
+    if let Err(e) = addons::refresh_routes(&cfg.addons) {
+        eprintln!("deltos-shelld: the add-on routes could not be written: {e}");
+    }
     let shell = Shell::new(cfg, services);
 
     let _ = std::fs::remove_file(&a.socket);

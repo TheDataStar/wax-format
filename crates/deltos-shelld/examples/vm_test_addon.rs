@@ -104,9 +104,18 @@ basis = "the memory guard for the test: room for the health check beside the ser
 [run]
 form = "compose"
 entry = "compose.yaml"
+listens = [{ port = 8080, proto = "tcp", bind = "loopback" }]
+
+[reach]
+host = "vmweb"
+requires = ["vmweb.use"]
+
+[[defines]]
+name = "vmweb.use"
+summary = "Open the test add-on"
 
 [sign_in]
-method = "none"
+method = "forward_auth"
 
 [health]
 probe = "compose"

@@ -9,6 +9,7 @@ pub mod compose;
 pub mod fit;
 pub mod manifest;
 pub mod measure;
+pub mod routes;
 
 pub use manifest::{parse, AppManifest, ReadError};
 

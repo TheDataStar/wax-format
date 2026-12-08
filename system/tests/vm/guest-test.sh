@@ -367,6 +367,18 @@ echo "$j" | grep -q '"state":"done"' || { journalctl -b -u $AU --no-pager | tail
 check "an add-on installs through shelld: its image loaded under the box's tag, its unit written and running" bash -c "echo '$j' | grep -q '\"state\":\"done\"' && podman image exists localhost/deltos/vmweb/web:0.1.0 && [ -f /etc/systemd/system/$AU ] && systemctl is-active --quiet $AU && systemctl is-enabled --quiet $AU"
 check "it serves its page on its loopback port, 127.0.0.1:30000" bash -c "curl -s --max-time 10 http://127.0.0.1:30000/ | grep -q 'Served by a DeltOS add-on'"
 check "and on no other address" bash -c "! curl -s --max-time 5 http://10.42.0.1:30000/"
+# reached through deltd at its own name with a one-time code (docs/addon-platform.md §8, §9)
+check "deltd is told where the add-on answers: vmweb.deltos.lan on port 30000" python3 -c "
+import json; r=[a for a in json.load(open('/etc/deltos/addon-routes.json'))['apps'] if a['id']=='vmweb']
+assert r and r[0]['host']=='vmweb' and r[0]['port']==30000 and r[0]['running'], r"
+check "the admin's launcher lists the add-on" bash -c "[ \"\$(G $J/admin https /launcher)\" = 200 ] && grep -q '\"vmweb.deltos.lan\"' $J/admin.out"
+check "without the box's door a phone gets the box's own page, never the add-on (403)" bash -c "[ \"\$($P curl -s --max-time 10 --cacert $CA -o /tmp/nodoor.html -w %{http_code} https://vmweb.deltos.lan/)\" = 403 ] && grep -q 'Open this add-on from DeltOS' /tmp/nodoor.html"
+code=$(W $J/admin https POST /apps/vmweb/open); AURL=$(jf $J/admin.out "['url']"); echo "# open: $code $AURL" >> "$OUT"
+check "opening it gives a one-time address on its own name" bash -c "[ $code = 200 ] && case '$AURL' in https://vmweb.deltos.lan/.deltos/enter?code=*) true;; *) false;; esac"
+rm -f $J/door
+check "the phone follows it and the add-on's page comes through deltd over HTTPS" bash -c "$P curl -s --max-time 20 --cacert $CA -c $J/door -b $J/door -L '$AURL' | grep -q 'Served by a DeltOS add-on'"
+check "the address works once only" bash -c "[ \"\$($P curl -s --max-time 10 --cacert $CA -o /dev/null -w %{http_code} '$AURL')\" = 403 ]"
+check "the door cookie is the add-on host's own: __Host-, no Domain" bash -c "grep -q '__Host-deltos-app' $J/door && ! grep -q '^\.deltos.lan' $J/door"
 CPID=$(podman inspect -f '{{.State.Pid}}' $AC 2>/dev/null)
 check "its server runs as an unprivileged user from the containers' range, with no capabilities" bash -c "[ \"\$(stat -c %u /proc/$CPID)\" -ge 2147483647 ] && grep -q '^CapEff:[[:space:]]*0000000000000000' /proc/$CPID/status"
 check "its memory is limited to the manifest's guard (64 MiB) and its processes to 256" bash -c "[ \"\$(systemctl show -p ControlGroup --value $AU)\" ] && [ \"\$(podman inspect -f '{{.HostConfig.Memory}} {{.HostConfig.PidsLimit}}' $AC)\" = '67108864 256' ]"
@@ -387,6 +399,7 @@ if until_t 240 bash -c "[ \"\$(systemctl show -p NRestarts --value $AU)\" -gt $n
 info "frozen add-on serving again after $(( $(date +%s) - t0 )) s"
 r=$(ACT set_addon_running '{"id":"vmweb","on":false}' "$ADMIN_COOKIE" true); echo "# $r" >> "$OUT"
 check "the admin stops the add-on: its unit stopped and not started at boot" bash -c "echo '$r' | grep -q '\"ok\"' && ! systemctl is-active --quiet $AU && ! systemctl is-enabled --quiet $AU && ! curl -s --max-time 5 http://127.0.0.1:30000/"
+if until_t 10 bash -c "[ \"\$($P curl -s --max-time 10 --cacert $CA -b $J/door -o /dev/null -w %{http_code} https://vmweb.deltos.lan/)\" = 503 ]"; then ok "through deltd a stopped add-on says it is switched off (503)"; else bad "through deltd a stopped add-on says it is switched off (503)"; fi
 r=$(ACT set_addon_running '{"id":"vmweb","on":true}' "$ADMIN_COOKIE" true); echo "# $r" >> "$OUT"
 if until_t 120 bash -c "systemctl is-active --quiet $AU && curl -s --max-time 5 http://127.0.0.1:30000/ | grep -q Served"; then ok "and starts it again"; else bad "and starts it again"; fi
 r=$(ACTC remove_addon '{"id":"vmweb","keep_data":false}'); echo "# $r" >> "$OUT"

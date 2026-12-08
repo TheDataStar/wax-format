@@ -59,6 +59,8 @@ pub struct Api {
     /// `/var/lib/deltos/last-backup/stamp.json`: when the box was last
     /// backed up, for `GET /status` and a paired box. `None`: not a box.
     pub backup_stamp: Option<std::path::PathBuf>,
+    /// The add-ons people reach through `deltd` (docs/addon-platform.md §8).
+    pub addons: Arc<crate::addonproxy::Addons>,
 }
 
 /// When the box was last backed up, from the stamp `deltos-backup` writes
@@ -190,7 +192,7 @@ pub fn session_token(headers: &HeaderMap) -> Option<String> {
     plain
 }
 
-pub(crate) fn query_map(q: Option<&str>) -> BTreeMap<String, String> {
+pub fn query_map(q: Option<&str>) -> BTreeMap<String, String> {
     let mut m = BTreeMap::new();
     for kv in q.unwrap_or("").split('&').filter(|s| !s.is_empty()) {
         let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
@@ -368,6 +370,10 @@ impl Api {
                     return r;
                 }
                 return self.progress_events(headers, body, conn).await.unwrap_or_else(Problem::response);
+            }
+            // before admin: /apps/{id}/open is anyone's who may open it
+            if let Some(r) = self.addon_doors(method, &segs, headers, conn).await {
+                return r;
             }
             // before admin: an export's job is answered on /jobs/{id} too
             if let Some(r) = self.exports(method, &segs, headers, body, conn).await {

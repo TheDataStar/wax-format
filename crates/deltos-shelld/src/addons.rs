@@ -30,6 +30,7 @@ use std::path::{Component, Path, PathBuf};
 use deltos_apps::fit::{self, Capability, Verdict};
 use deltos_apps::manifest::Kind;
 use deltos_apps::compose::{self, Plan};
+use deltos_apps::routes;
 use deltos_apps::AppManifest;
 
 use crate::runtime::Runtime;
@@ -307,6 +308,9 @@ pub struct Layout {
     pub units: PathBuf,
     /// The add-on firewall: `/etc/deltos/addons.nft` (§6).
     pub firewall: PathBuf,
+    /// Which host each running add-on answers on, for `deltd` (§8):
+    /// `/etc/deltos/addon-routes.json`.
+    pub routes: PathBuf,
     /// `podman`, as the units name it.
     pub podman: String,
 }
@@ -319,6 +323,7 @@ impl Layout {
             capability: root.join("var/lib/deltos/capability.json"),
             units: root.join("etc/systemd/system"),
             firewall: root.join("etc/deltos/addons.nft"),
+            routes: root.join("etc/deltos/addon-routes.json"),
             podman: "/usr/bin/podman".into(),
         }
     }
@@ -387,8 +392,36 @@ impl Register {
         if let Ok(d) = fs::File::open(&layout.data) {
             let _ = d.sync_all();
         }
-        Ok(())
+        write_routes(layout, self)
     }
+}
+
+/// Write the routes file again from the register as it is (at start, so a
+/// box updated from a release that wrote none gets one).
+pub fn refresh_routes(layout: &Layout) -> Result<()> {
+    write_routes(layout, &Register::load(layout)?)
+}
+
+/// Write the routes `deltd` proxies by (§8) from the register: every
+/// add-on reached at a host of its own whose front service has a port.
+/// Written on every change to the register, so the two never disagree for
+/// longer than one write.
+fn write_routes(layout: &Layout, reg: &Register) -> Result<()> {
+    let mut apps = Vec::new();
+    for (id, i) in &reg.apps {
+        if i.ports.is_empty() {
+            continue;
+        }
+        let dir = layout.bundle_dir(id, &i.version);
+        let Ok(m) = read_manifest(&dir) else { continue };
+        let (Some(front), Ok(Some(plan))) = (routes::front_port(&m), plan_of(&dir, &m)) else { continue };
+        let Some(port) = plan.services.iter().find(|s| s.port == Some(front)).and_then(|s| i.ports.get(&s.name)) else { continue };
+        if let Some(r) = routes::route_of(&m, *port, i.wanted_running) {
+            apps.push(r);
+        }
+    }
+    let text = serde_json::to_string_pretty(&routes::Routes { schema: routes::SCHEMA, apps }).map_err(|e| Error::Io(e.to_string()))?;
+    write_atomically(&layout.routes, &text, 0o644)
 }
 
 /// The manifests the box runs now: the base ones from the system image and
@@ -889,7 +922,21 @@ pub fn plan_of(dir: &Path, m: &AppManifest) -> Result<Option<Plan>> {
             }
         }
     }
-    compose::check(&yaml, &images).map(Some).map_err(|e| Error::Invalid(format!("{} {}: {e}", m.id, m.run.entry)))
+    let plan = compose::check(&yaml, &images).map_err(|e| Error::Invalid(format!("{} {}: {e}", m.id, m.run.entry)))?;
+    // a reachable add-on: one of its services publishes the port the
+    // manifest says the proxy forwards to (§8)
+    if m.reach.as_ref().is_some_and(|r| r.host.is_some()) {
+        let front = routes::front_port(m);
+        if !plan.services.iter().any(|s| s.port.is_some() && s.port == front) {
+            return Err(Error::Invalid(format!(
+                "{} {}: no service publishes port {}, the one its manifest says people reach it on",
+                m.id,
+                m.run.entry,
+                front.map(|p| p.to_string()).unwrap_or_default()
+            )));
+        }
+    }
+    Ok(Some(plan))
 }
 
 /// First and last loopback port an add-on service may be given (§6).
