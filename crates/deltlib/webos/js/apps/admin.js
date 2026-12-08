@@ -242,7 +242,57 @@ const empty = (ico, b, more) => h("div.empty.small", icon(ico), h("b", b), more 
 const card = (title, ...kids) => h("section.card2", title ? h("h3", title) : null, kids);
 const stat = (label, value, state = null) => h("div.stat", h("small", label), h("b", state ? h("span.dot." + state) : null, value));
 const btn = (label, ico, onclick, cls = "") => h("button.btn" + cls, { type: "button", onclick }, ico ? icon(ico) : null, label);
+// systemd's Result in the words shelld's stopped_because uses
+const whyOf = (r) => ({ watchdog: "stopped_answering", "core-dump": "crashed", signal: "crashed", "exit-code": "exited_with_error", "start-limit-hit": "gave_up", timeout: "timed_out" }[r] || "unknown");
 const when = (unix) => (unix ? agoText(unix > 1e11 ? unix / 1000 : unix) : "");
+
+// ---------- the box's health over time (deltos-healthd, Track F §6) ----------
+
+// One line of a day: the points as a polyline, scaled to its own top (or a
+// fixed one, for percentages), with what it is now and its highest.
+function spark(label, points, value, top, fmt) {
+  const vals = points.map(value);
+  const known = vals.filter((v) => v != null);
+  if (!known.length) return null;
+  const max = Math.max(...known);
+  const scale = top ?? Math.max(max, 1e-9);
+  const ns = "http://www.w3.org/2000/svg";
+  const W = 288, H = 40;
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.setAttribute("preserveAspectRatio", "none");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("class", "spark");
+  const t0 = points[0].t, span = Math.max(1, points[points.length - 1].t - t0);
+  let d = "";
+  points.forEach((p, i) => {
+    const v = vals[i];
+    if (v == null) return;
+    const x = ((p.t - t0) / span) * W, y = H - 2 - (Math.min(v, scale) / scale) * (H - 4);
+    d += `${d && vals[i - 1] != null ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)}`;
+  });
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", d);
+  svg.append(path);
+  const now = known[known.length - 1];
+  const summary = t("admin.day.summary", { now: fmt(now), max: fmt(max) });
+  return h("div.sparkrow", { role: "img", "aria-label": `${label}: ${summary}` },
+    h("div.tx", h("b", label), h("small", summary)), svg);
+}
+
+function dayCard(hist) {
+  if (!hist) return null;
+  const pts = hist.points || [];
+  const pct = (n) => t("admin.svc.loadPct", { n: Math.round(n) });
+  const rows = pts.length ? [
+    spark(t("admin.day.cpu"), pts, (p) => (p.load != null && p.cpus ? (100 * p.load) / p.cpus : null), 100, pct),
+    spark(t("admin.day.memory"), pts, (p) => (p.memory_used_bytes != null && p.memory_total_bytes ? (100 * p.memory_used_bytes) / p.memory_total_bytes : null), 100, pct),
+    spark(t("admin.day.temperature"), pts, (p) => p.temperature_max_c, null, (n) => t("admin.svc.degrees", { n: Math.round(n) })),
+  ].filter(Boolean) : [];
+  return card(t("admin.day"),
+    rows.length ? h("div.sparks", rows) : h("p.muted", t("admin.day.none")),
+    hist.running === false && pts.length ? h("p.muted", t("admin.day.stopped")) : null);
+}
 
 // ---------- the pages ----------
 
@@ -261,6 +311,7 @@ const PAGES = {
     // told to the admin before systemd gives up on it (Track E §23.5)
     const svcList = holds("admin.console") ? (await get("/services").catch(() => null)) || {} : {};
     const svcs = svcList.services || [];
+    const hist = holds("admin.console") ? await get("/health?hours=24").catch(() => null) : null;
     const log = audit.entries || [];
     const lastBackup = [...log].reverse().find((e) => e.action === "start_backup" && e.result === "ok");
     // "Finish setting up" (base-addons-admin §8): the first-run steps the box
@@ -301,6 +352,7 @@ const PAGES = {
       card(t("admin.needsYou"), needs.length
         ? h("div.rows", needs.map(([text, sec]) => h("button.row", { type: "button", onclick: () => go(sec) }, h("span.lico.warn", icon("warn")), h("div.tx", h("b", text)), icon("fwd"))))
         : h("p.muted", t("admin.needsNothing"))),
+      dayCard(hist),
       card(t("admin.recent"), log.length ? activityRows(log.slice(-5).reverse()) : h("p.muted", t("admin.noActivity")),
         log.length ? h("div", btn(t("admin.allActivity"), "clock", () => go("activity"))) : null),
       card(t("admin.thisBox"), h("dl.kv",
@@ -635,7 +687,8 @@ const PAGES = {
 
   // what systemd says about every DeltOS service, in contract §7.1's words
   async services({ redraw }) {
-    const r = await get("/services");
+    const [r, hist] = await Promise.all([get("/services"), get("/health?hours=168").catch(() => null)]);
+    const titles = Object.fromEntries(r.services.map((s) => [s.name, s.title]));
     const v = r.box || {};
     const DOT = { healthy: "ok", starting: "warn", restarting: "warn", unhealthy: "err", failed: "err", stopped: "off" };
     const pct = (a, b) => Math.round((100 * a) / b);
@@ -681,6 +734,13 @@ const PAGES = {
       h("p.muted", t("admin.svc.more")),
       stats,
       card(null, h("div.rows", r.services.map(row))),
+      // the last week, from the health history: what each service did on its own
+      hist ? card(t("admin.svc.week"), (hist.events || []).length
+        ? h("div.rows", [...hist.events].reverse().slice(0, 30).map((e) => h("div.row.item.event",
+          h("span.lico" + (e.event === "recovered" ? ".ok" : ".warn"), icon(e.event === "recovered" ? "check" : "warn")),
+          h("div.tx", h("b", t("admin.svc.ev." + e.event, { name: titles[e.service] || e.service })),
+            h("small", [when(e.t), e.detail && e.detail !== "success" && e.event !== "recovered" ? t("admin.svc.why." + whyOf(e.detail)) : null].filter(Boolean).join(" · "))))))
+        : h("p.muted", t("admin.svc.weekQuiet"))) : null,
     ];
   },
 

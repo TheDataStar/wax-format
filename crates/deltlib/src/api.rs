@@ -53,6 +53,9 @@ pub struct Api {
     /// Stores found damaged at start (`personal`, `fleet`), which deltd runs
     /// without until a backup is restored (Track E §23.5).
     pub damaged: Arc<Vec<String>>,
+    /// `deltos-healthd`'s history (`/var/lib/deltos/health/health.sqlite`),
+    /// read for `GET /health`. `None`: this server is not a box.
+    pub health: Option<std::path::PathBuf>,
 }
 
 /// What the box measured about itself (contract §9), for `GET /status`
@@ -325,6 +328,9 @@ impl Api {
             }
             if segs == ["home"] {
                 return self.home(method, headers, body, conn).await;
+            }
+            if segs == ["health"] {
+                return self.health_history(method, &q, headers, conn).await;
             }
             if segs == ["box-screen"] {
                 return self.box_screen(method, headers, body, conn).await;

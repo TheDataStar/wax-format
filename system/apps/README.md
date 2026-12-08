@@ -15,6 +15,7 @@ the sum of declared floors).
 | `identity.toml` | `deltos-identityd`: people, roles, sessions | provisional (x86_64 dev container, 2026-11-22) |
 | `dns-dhcp.toml` | `dnsmasq`: the box's names and addresses | **open** |
 | `hotspot.toml` | `hostapd`: the box's own Wi-Fi | **open** |
+| `health.toml` | `deltos-healthd`: the box's health kept over time (`docs/box-health.md`) | provisional (x86_64 dev container, 2026-12-08) |
 
 `deltos-tls-provision` (certificates) and `deltos-backup` are tools that run
 and exit, not services, so they have no manifest: nothing of theirs stays in

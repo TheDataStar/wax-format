@@ -5,7 +5,7 @@
 #
 # --bin-dir   where the built deltd, deltos-capability, deltos-net-render, deltos-net-provision,
 #             deltos-identityd, deltos-identity-provision and
-#             deltos-tls-provision, deltos-backup, deltos-shelld and deltos-pack-check are
+#             deltos-tls-provision, deltos-backup, deltos-shelld, deltos-pack-check and deltos-healthd are
 #             (e.g. target/release)
 # --destdir   install into an image tree instead of this machine (the
 #             appliance image build); nothing is enabled or started there
@@ -37,9 +37,9 @@ die() { echo "install.sh: $*" >&2; exit 1; }
 [ -n "$VERSION" ] || [ -f "$HERE/../crates/deltos-shelld/Cargo.toml" ] || die "--version is required outside the repository"
 [ -n "$VERSION" ] || VERSION=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$HERE/../crates/deltos-shelld/Cargo.toml" | head -n 1)
 echo "$VERSION" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' || die "--version $VERSION is not MAJOR.MINOR.PATCH"
-BINS="deltd deltos-capability deltos-net-render deltos-net-provision deltos-identityd deltos-identity-provision deltos-tls-provision deltos-backup deltos-shelld deltos-pack-check"
+BINS="deltd deltos-capability deltos-net-render deltos-net-provision deltos-identityd deltos-identity-provision deltos-tls-provision deltos-backup deltos-shelld deltos-pack-check deltos-healthd"
 for b in $BINS; do
-    [ -x "$BIN/$b" ] || die "$BIN/$b is missing; build with: cargo build --release -p deltlib -p deltos-net -p deltos-identity -p deltos-tls -p deltos-backup -p deltos-shelld"
+    [ -x "$BIN/$b" ] || die "$BIN/$b is missing; build with: cargo build --release -p deltlib -p deltos-net -p deltos-identity -p deltos-tls -p deltos-backup -p deltos-shelld -p deltos-health"
 done
 
 if [ -z "$DEST" ]; then

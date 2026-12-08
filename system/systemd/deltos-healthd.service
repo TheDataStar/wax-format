@@ -1,0 +1,59 @@
+# The box's health kept over time (deltos-healthd, Track F §6,
+# docs/box-health.md): every minute the box's load, memory, temperature,
+# throttling and the space left for DeltOS's state, and each base service's
+# restarts, stops and recoveries, kept in /var/lib/deltos/health/. It reads
+# /proc, /sys and `systemctl show` only, changes nothing, and has no network.
+# deltd (group deltos-deltd) reads the file for Box settings.
+#
+# Like identityd, it starts once the box has its first admin: a box nobody
+# has set up starts nothing (docs/box-radio-and-boot.md §2).
+[Unit]
+Description=DeltOS health history (deltos-healthd)
+Documentation=https://github.com/TheDataStar/wax-format/blob/main/docs/box-health.md
+ConditionPathExists=/var/lib/deltos/identity/identity.sqlite
+After=systemd-tmpfiles-setup.service systemd-sysusers.service
+StartLimitIntervalSec=10min
+StartLimitBurst=10
+
+[Service]
+Type=notify
+NotifyAccess=main
+User=deltos-health
+Group=deltos-deltd
+UMask=0027
+ExecStart=/usr/lib/deltos/bin/deltos-healthd --db /var/lib/deltos/health/health.sqlite --state /var/lib/deltos --apps /usr/lib/deltos/apps
+Restart=on-failure
+RestartSec=2s
+RestartSteps=5
+RestartMaxDelaySec=60s
+# Watched like the other base services (docs/box-radio-and-boot.md §2.2).
+WatchdogSec=60s
+TimeoutAbortSec=10s
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/deltos/health
+InaccessiblePaths=-/var/lib/deltos/network -/run/deltos/network -/var/lib/deltos/identity -/var/lib/deltos/tls -/var/lib/deltos/ca -/var/lib/deltos/deltd -/var/lib/deltos/shelld
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+
+[Install]
+WantedBy=deltos-box.target

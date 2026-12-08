@@ -295,6 +295,7 @@ Two more endpoints serve everyone:
 | Endpoint | Does | Needs |
 |---|---|---|
 | `GET /jobs/{id}` | State of a job | The person who started it; anyone else needs `admin.console` and Secure |
+| `GET /health?hours=N` | The box's health over the last N hours (1 to 2160, default 24) from `deltos-healthd`'s history: at most 288 points (average and highest load, memory, temperature; throttled at any time; least free space), the base services' restarts, stops and recoveries, and whether readings are still being taken (`docs/box-health.md` §5, 2026-12-08). HTTPS | `admin.console` |
 | `GET /status` | Version, measured capability, which features are on and why; `damaged_data` names the stores deltd found damaged at start and runs without (`personal`, `fleet`; Track E §23.5, 2026-12-08) | Signed in; `benchmark.view` for the full detail |
 
 **As built (2026-11-30):** `capability` is the box's capability record (contract §9), read from `/var/lib/deltos/capability.json` (`deltd --capability`) on each request: `profile`, `arch`, `ram_bytes`, `storage_bytes` and `gpu` for anyone signed in, the whole record for `benchmark.view` (and `admin`). `null` while the box has not measured itself (`docs/box-capability.md`), never a guess; absent on the desktop reader, which is not a box. Box settings' About shows it in plain words. Which features are on says *which*, not yet *why*.

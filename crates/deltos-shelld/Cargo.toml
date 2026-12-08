@@ -26,6 +26,7 @@ deltos-net = { path = "../deltos-net" }
 deltos-backup = { path = "../deltos-backup" }
 deltos-identity = { path = "../deltos-identity" }
 deltos-supervise = { path = "../deltos-supervise" }
+deltos-health = { path = "../deltos-health" }
 deltos-apps = { path = "../deltos-apps" }
 # The clock floor its certificates are dated from (set_clock refuses earlier).
 deltos-tls = { path = "../deltos-tls" }

@@ -43,6 +43,9 @@ struct Args {
     /// The box's capability record (contract §9), shown in `GET /status`.
     #[arg(long, default_value = "/var/lib/deltos/capability.json")]
     capability: PathBuf,
+    /// deltos-healthd's history (Track F §6), shown in Box settings.
+    #[arg(long, default_value = "/var/lib/deltos/health/health.sqlite")]
+    health_db: PathBuf,
     /// DEVELOPMENT ONLY: a fixed table of sessions and pack partitions, with
     /// no sign-in at all.
     #[arg(long)]
@@ -171,6 +174,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .with_fleet(fleet)
             .with_shell(a.shelld_socket.as_ref().map(|s| Arc::new(deltlib::admin::ShelldLink::new(s)) as Arc<dyn deltlib::admin::Shell>))
             .with_capability(Some(a.capability.clone()))
+            .with_health(Some(a.health_db.clone()))
             .with_ca_cert(a.tls_cert_dir.as_ref().map(|d| d.join("ca.crt"))),
     );
     let listener = tokio::net::TcpListener::bind(a.listen).await?;
