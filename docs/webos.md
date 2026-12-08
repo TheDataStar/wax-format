@@ -247,3 +247,4 @@ The QR check needs a QR reader: Python with `zxing-cpp` and `Pillow`, named by `
 30. **When the box was last backed up** (built 2026-12-08): a stamp written by every backup and restore, in `/status` and a paired box's status (`docs/box-backup.md` §7a).
 31. **A mark in the top bar when the box needs its admin** (built 2026-12-08): the Overview's "Needs you", counted wherever the admin is (`js/needs.js`).
 32. **The health history in the support file** (built 2026-12-08): a week hour by hour and the services' events (`docs/shelld.md` §3.6).
+33. **The add-on platform, designed** (2026-12-08): `docs/addon-platform.md`; built in stages 34 to 36.
