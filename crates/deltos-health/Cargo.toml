@@ -1,0 +1,23 @@
+[package]
+name = "deltos-health"
+version = "0.1.0"
+edition = "2021"
+description = "deltos-healthd (Track F, F5): the box's health kept over time, its vitals every minute and its services' restarts, read by the Admin Dashboard"
+license = "MIT"
+
+[[bin]]
+name = "deltos-healthd"
+path = "src/bin/healthd.rs"
+
+[dependencies]
+rusqlite = { version = "0.30", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+deltos-supervise = { path = "../deltos-supervise" }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3.8"

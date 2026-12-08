@@ -36,6 +36,7 @@ Read `cross-track-contract.md` before any other document.
 | `privilege-boundary.md` | Who may change the box: sessions, the checks between a browser and `deltos-shelld`, the closed action list. Contract §13 decision 2. |
 | `deltd-api-v1.md` | The `deltd` API v1 and how pack content is served. Companion to `privilege-boundary.md`. |
 | `box-network-plan.md` | Why the box answers its own DNS and runs DHCP on its hotspot, what it tracks about names and addresses, and how phones' "no internet" checks are handled. Proposes values for contract §8/§10 and Track E §14; binds nothing until those adopt them. |
+| `box-health.md` | The box's health kept over time: `deltos-healthd` (F5) reads the box every minute, keeps two days of minutes and ninety of hours and every service restart, for Box settings. Built in `crates/deltos-health`. |
 | `box-radio-and-boot.md` | The box's own Wi-Fi hotspot (E3) and what starts at boot, in what order, as which user with which powers. Built in `crates/deltos-net` and `system/`. |
 | `box-certificates.md` | The box's own certificate authority: what it makes (one name-constrained CA, two server certificates), lifetimes and renewal, the clock floor, how a teacher's device trusts the box once, and how Track G's proxy reuses the root later. Built in `crates/deltos-tls`. |
 | `box-backup.md` | F10 backup and restore of the box's own state: what is in a backup and why (packs listed, not copied), the passphrase lock (age), the staged review and the swap, and how the same certificate stamp comes back. Built in `crates/deltos-backup`. |

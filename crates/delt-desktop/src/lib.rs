@@ -247,6 +247,7 @@ impl Desktop {
             exports: Default::default(),
             fleet: None,
             damaged: Default::default(),
+            health: None,
         };
         let mut h = HeaderMap::new();
         if let Ok(v) = HeaderValue::from_str(&format!("__Host-delt_session={}", self.ident.token())) {

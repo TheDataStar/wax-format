@@ -519,6 +519,15 @@ python3 -c "import sys; f=open(sys.argv[1],'r+b'); f.seek(0); f.write(b'\x42'*40
 if [ "$rc" = 65 ] && [ -z "$(ls -A /root/net-damaged/out)" ] && grep -q 'damaged' /root/net-damaged/err; then ok "a damaged network registry is refused at boot (exit 65), nothing written"; else bad "a damaged network registry is refused at boot (exit 65), nothing written (rc=$rc: $(head -c 200 /root/net-damaged/err))"; fi
 rm -rf /root/net-damaged
 
+# --- the box's health kept over time (deltos-healthd, docs/box-health.md) -----
+HDB=/var/lib/deltos/health/health.sqlite
+hq() { python3 -I -c "import sqlite3,sys; c=sqlite3.connect('file:$HDB?mode=ro', uri=True); print(c.execute(sys.argv[1]).fetchone()[0])" "$1"; }; export HDB; export -f hq
+check "deltos-healthd runs, as its own user, watched like the others" bash -c "[ \"\$(systemctl show -p ActiveState --value deltos-healthd)\" = active ] && [ \"\$(systemctl show -p User --value deltos-healthd)\" = deltos-health ] && [ \"\$(systemctl show -p WatchdogUSec --value deltos-healthd)\" = 1min ]"
+if until_t 90 bash -c "[ \"\$(python3 -I -c \"import sqlite3; print(sqlite3.connect('file:$HDB?mode=ro', uri=True).execute('SELECT count(*) FROM points').fetchone()[0])\")\" -ge 2 ]"; then ok "it keeps a reading every minute"; else bad "it keeps a reading every minute ($(journalctl -b -u deltos-healthd --no-pager | tail -3 | tr '\n' ' '))"; fi
+check "a reading has the box's memory, load and the space DeltOS lives on" bash -c "[ \"\$(hq 'SELECT count(*) FROM points WHERE memory_total > 0 AND load IS NOT NULL AND storage_free_min > 0')\" -ge 1 ]"
+if until_t 70 bash -c "[ \"\$(hq \"SELECT count(DISTINCT service) FROM events WHERE service IN ('home','identity') AND event='restarted'\")\" = 2 ]"; then ok "it kept deltd's and identityd's restarts after they froze"; else bad "it kept deltd's and identityd's restarts after they froze ($(hq "SELECT group_concat(service||':'||event||':'||detail, ' ') FROM events"))"; fi
+check "its history is readable by deltd's group and nobody else" bash -c "[ \"\$(stat -c %a:%U:%G /var/lib/deltos/health)\" = 2750:deltos-health:deltos-deltd ] && runuser -u deltos-deltd -- python3 -I -c \"import sqlite3; sqlite3.connect('file:$HDB?mode=ro', uri=True).execute('SELECT 1 FROM points').fetchone()\" && ! runuser -u deltos-dns -- cat $HDB"
+
 # --- certificate renewal ------------------------------------------------------
 # Nothing due: nothing changes and deltd is left alone.
 old=$(pid deltos-deltd); before=$(sha256sum /var/lib/deltos/tls/deltos.lan.crt)

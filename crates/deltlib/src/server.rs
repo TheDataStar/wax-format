@@ -52,6 +52,8 @@ pub struct AppState {
     /// Stores found damaged when deltd started (`personal`, `fleet`): deltd
     /// runs without them and `GET /status` says so (Track E §23.5).
     pub damaged: Arc<Vec<String>>,
+    /// `deltos-healthd`'s history, read for `GET /health` (Track F §6).
+    pub health: Option<std::path::PathBuf>,
 }
 
 impl AppState {
@@ -68,6 +70,7 @@ impl AppState {
             exports: Arc::default(),
             fleet: None,
             damaged: Arc::default(),
+            health: None,
         }
     }
 
@@ -90,6 +93,12 @@ impl AppState {
     }
 
     /// Read the box's capability record here for `GET /status`.
+    /// Read the box's health history from this file (`deltos-healthd`).
+    pub fn with_health(mut self, path: Option<std::path::PathBuf>) -> Self {
+        self.health = path;
+        self
+    }
+
     pub fn with_capability(mut self, path: Option<std::path::PathBuf>) -> Self {
         self.capability = path;
         self
@@ -161,6 +170,7 @@ async fn dispatch(State(st): State<AppState>, req: Request) -> Response<Body> {
             exports: Arc::clone(&st.exports),
             fleet: st.fleet.clone(),
             damaged: Arc::clone(&st.damaged),
+            health: st.health.clone(),
         };
         return api.handle(&parts.method, &path, parts.uri.query(), &parts.headers, &body, &conn).await;
     }

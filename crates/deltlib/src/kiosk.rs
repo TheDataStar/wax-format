@@ -90,7 +90,7 @@ impl Api {
         Ok(s.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(defaults))
     }
 
-    fn admin_here(&self, headers: &HeaderMap, conn: &ConnInfo) -> Result<crate::identity::Session, Problem> {
+    pub(crate) fn admin_here(&self, headers: &HeaderMap, conn: &ConnInfo) -> Result<crate::identity::Session, Problem> {
         let token = session_token(headers).ok_or_else(not_signed_in)?;
         let session = self.ident.session_by_token(&token).ok_or_else(not_signed_in)?;
         if !conn.https || !session.secure {

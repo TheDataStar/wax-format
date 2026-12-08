@@ -749,6 +749,7 @@ dependencies = [
  "caseless",
  "clap",
  "deltos-backup",
+ "deltos-health",
  "deltos-identity",
  "deltos-net",
  "deltos-shelld",
@@ -819,6 +820,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "deltos-health"
+version = "0.1.0"
+dependencies = [
+ "deltos-supervise",
+ "libc",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml 0.8.23",
+]
+
+[[package]]
 name = "deltos-identity"
 version = "0.1.0"
 dependencies = [
@@ -854,6 +868,7 @@ dependencies = [
  "clap",
  "deltos-apps",
  "deltos-backup",
+ "deltos-health",
  "deltos-identity",
  "deltos-net",
  "deltos-supervise",

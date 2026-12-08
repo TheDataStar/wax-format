@@ -28,7 +28,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 OUT = os.path.join(ROOT, "crates", "deltlib", "notices.json")
 # the crates whose programs install.sh puts on the box
-BOX = ["deltlib", "deltos-apps", "deltos-backup", "deltos-identity", "deltos-net", "deltos-shelld", "deltos-tls"]
+BOX = ["deltlib", "deltos-apps", "deltos-backup", "deltos-health", "deltos-identity", "deltos-net", "deltos-shelld", "deltos-tls"]
 PLATFORMS = ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"]
 NOTICE_FILES = ("license", "licence", "copying", "notice", "unlicense", "copyright")
 

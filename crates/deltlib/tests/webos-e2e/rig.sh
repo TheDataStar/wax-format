@@ -20,7 +20,7 @@ ADDR=${RIG_ADDR:-$(hostname -I 2>/dev/null | awk '{print $1}')}
 ADDR=${ADDR:-127.0.0.1}
 
 if [ "${2:-}" = stop ]; then
-  for p in deltd deltd2 identityd shelld; do [ -f "$DIR/$p.pid" ] && kill "$(cat "$DIR/$p.pid")" 2>/dev/null || true; done
+  for p in deltd deltd2 identityd shelld healthd; do [ -f "$DIR/$p.pid" ] && kill "$(cat "$DIR/$p.pid")" 2>/dev/null || true; done
   mountpoint -q "$DIR/sh/drives/usb-stick" && umount "$DIR/sh/drives/usb-stick"
   exit 0
 fi
@@ -29,9 +29,9 @@ mkdir -p "$DIR"
 if ! setpriv --reuid=nobody --regid=nogroup --clear-groups test -x "$DIR"; then
   echo "rig.sh: $DIR must be reachable by user nobody (shelld runs as nobody); use a folder under /tmp" >&2; exit 1
 fi
-cargo build --release -q -p deltlib -p deltos-identity -p deltos-tls -p wss-core -p deltos-shelld -p deltos-net --bins --manifest-path "$ROOT/Cargo.toml"
+cargo build --release -q -p deltlib -p deltos-identity -p deltos-tls -p wss-core -p deltos-shelld -p deltos-net -p deltos-health --bins --manifest-path "$ROOT/Cargo.toml"
 mkdir -p "$DIR"/{packs,b4,deltd,id,ca,tls,src}
-for p in deltd deltd2 identityd shelld; do [ -f "$DIR/$p.pid" ] && kill "$(cat "$DIR/$p.pid")" 2>/dev/null || true; done
+for p in deltd deltd2 identityd shelld healthd; do [ -f "$DIR/$p.pid" ] && kill "$(cat "$DIR/$p.pid")" 2>/dev/null || true; done
 sleep 0.3
 mountpoint -q "$DIR/sh/drives/usb-stick" && umount "$DIR/sh/drives/usb-stick"
 # every run is a fresh box: no people, sessions or personal data left over
@@ -171,10 +171,16 @@ for _ in $(seq 50); do [ -S "$DIR/sh/shelld.sock" ] && break; sleep 0.1; done
 # --- what the box measured about itself (contract §9); on a box, deltos-capability writes it ---
 printf '{"schema":1,"profile":"classroom","ram_bytes":4294967296,"storage_bytes":64000000000,"arch":"aarch64","gpu":"none","has_wifi":true,"can_ap":true,"has_rtc":false,"os_ram_bytes":311427072}\n' > "$DIR/capability.json"
 
+# --- the box's health history (docs/box-health.md): every second here, not
+# every minute, so the browser check sees readings and the services' restarts
+mkdir -p "$DIR/health"
+"$BIN/deltos-healthd" --db "$DIR/health/health.sqlite" --state "$DIR" --apps "$DIR/sh/root/usr/lib/deltos/apps" \
+  --systemctl "$DIR/sh/fake-systemctl" --interval 1 >"$DIR/healthd.log" 2>&1 & echo $! > "$DIR/healthd.pid"
+
 # --- deltd: plain HTTP for visitors, HTTPS for admins and teachers ---
 "$BIN/deltd" --packs "$DIR/sh/root/var/lib/deltos/packs" --catalog-dir "$DIR/b4" --state-dir "$DIR/deltd" --webos-host home.deltos.lan \
   --identity-socket "$DIR/identityd.sock" --shelld-socket "$DIR/sh/shelld.sock" --listen 0.0.0.0:80 --tls-listen $ADDR:443 --tls-cert-dir "$DIR/tls" --capability "$DIR/capability.json" \
-  >"$DIR/deltd.log" 2>&1 & echo $! > "$DIR/deltd.pid"
+  --health-db "$DIR/health/health.sqlite" >"$DIR/deltd.log" 2>&1 & echo $! > "$DIR/deltd.pid"
 for _ in $(seq 100); do curl -s -o /dev/null --noproxy '*' --resolve home.deltos.lan:80:$ADDR http://home.deltos.lan/ && break; sleep 0.1; done
 
 # --- a second box on the same network, for Other boxes (docs/fleet.md): its own

@@ -9,7 +9,7 @@
 //! daemon's (F5), which is not built. A unit systemd says is running is
 //! `healthy` here; `unhealthy` is the probe's word and is not used yet.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 
 use deltos_apps::manifest::{AppManifest, RunForm};
@@ -225,57 +225,9 @@ pub fn list(manifests: &[AppManifest], units: &dyn Units) -> Vec<Service> {
     out
 }
 
-/// The box as a whole: load, memory, temperature, throttling.
-#[derive(Debug, Clone, Default, Serialize)]
-pub struct Vitals {
-    pub cpus: usize,
-    /// 1, 5 and 15 minute load averages.
-    pub load: Option<[f64; 3]>,
-    pub memory_total_bytes: Option<u64>,
-    pub memory_available_bytes: Option<u64>,
-    /// The hottest thermal zone, °C.
-    pub temperature_c: Option<f64>,
-    /// The board's own throttling report, where it gives one (Raspberry
-    /// Pi firmware); `None` where the hardware says nothing.
-    pub throttled: Option<bool>,
-    pub uptime_seconds: Option<u64>,
-}
-
-/// Read from `/proc` and `/sys` under `root` (tests: a folder).
-pub fn vitals(root: &Path) -> Vitals {
-    let read = |p: &str| std::fs::read_to_string(root.join(p)).ok();
-    let mut v = Vitals { cpus: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1), ..Default::default() };
-    if let Some(l) = read("proc/loadavg") {
-        let n: Vec<f64> = l.split_whitespace().take(3).filter_map(|x| x.parse().ok()).collect();
-        if n.len() == 3 {
-            v.load = Some([n[0], n[1], n[2]]);
-        }
-    }
-    if let Some(m) = read("proc/meminfo") {
-        let kib = |key: &str| {
-            m.lines().find_map(|l| l.strip_prefix(key)).and_then(|r| r.trim().trim_end_matches("kB").trim().parse::<u64>().ok()).map(|k| k * 1024)
-        };
-        v.memory_total_bytes = kib("MemTotal:");
-        v.memory_available_bytes = kib("MemAvailable:");
-    }
-    if let Some(u) = read("proc/uptime") {
-        v.uptime_seconds = u.split_whitespace().next().and_then(|x| x.parse::<f64>().ok()).map(|s| s as u64);
-    }
-    if let Ok(dir) = std::fs::read_dir(root.join("sys/class/thermal")) {
-        v.temperature_c = dir
-            .flatten()
-            .filter(|e| e.file_name().to_string_lossy().starts_with("thermal_zone"))
-            .filter_map(|e| std::fs::read_to_string(e.path().join("temp")).ok())
-            .filter_map(|t| t.trim().parse::<i64>().ok())
-            .map(|milli| milli as f64 / 1000.0)
-            .fold(None, |a: Option<f64>, t| Some(a.map_or(t, |a| a.max(t))));
-    }
-    // Raspberry Pi firmware: bit 2 "currently throttled", bit 1 "capped"
-    if let Some(t) = read("sys/devices/platform/soc/soc:firmware/get_throttled") {
-        v.throttled = u64::from_str_radix(t.trim().trim_start_matches("0x"), 16).ok().map(|b| b & 0b110 != 0);
-    }
-    v
-}
+/// The box as a whole: load, memory, temperature, throttling (shared with
+/// `deltos-healthd`, which keeps it every minute).
+pub use deltos_health::vitals::{read as vitals, Vitals};
 
 // ------------------------------------------------------------ the action
 
