@@ -80,6 +80,14 @@ for f in "$HERE"/apps/*.toml; do install -m 0644 "$f" "$U/deltos/apps/"; done
 for f in "$HERE"/systemd/*; do install -m 0644 "$f" "$U/systemd/system/"; done
 install -m 0644 "$HERE/sysusers.d/deltos.conf" "$U/sysusers.d/deltos.conf"
 install -m 0644 "$HERE/tmpfiles.d/deltos.conf" "$U/tmpfiles.d/deltos.conf"
+# Add-ons run under Podman with --userns=auto (docs/addon-platform.md §3):
+# it takes each container's user range from the "containers" entries, far
+# above any person's or service's id. /etc/deltos holds the add-on firewall.
+install -d -m 0755 "$DEST/etc/deltos"
+for f in subuid subgid; do
+    touch "$DEST/etc/$f"
+    grep -q '^containers:' "$DEST/etc/$f" || echo "containers:2147483647:2147483648" >> "$DEST/etc/$f"
+done
 
 if [ -n "$DEST" ]; then
     if [ "$ENABLE" = 1 ]; then

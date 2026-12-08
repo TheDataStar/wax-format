@@ -13,6 +13,7 @@ pub mod packs;
 pub mod server;
 pub mod services;
 pub mod power;
+pub mod runtime;
 pub mod storage;
 pub mod support;
 pub mod updates;

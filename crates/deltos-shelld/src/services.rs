@@ -194,21 +194,41 @@ pub struct Service {
 }
 
 /// Every manifest run as a systemd unit (add-ons in compose wait for G1).
-pub fn list(manifests: &[AppManifest], units: &dyn Units) -> Vec<Service> {
-    let mut out: Vec<Service> = manifests
+pub fn list(manifests: &[AppManifest], units: &dyn Units, addon_units: &std::collections::BTreeMap<String, Vec<String>>) -> Vec<Service> {
+    // a base service is its one unit; an add-on run by Compose is one unit
+    // per service of its file (docs/addon-platform.md §10)
+    let rows: Vec<(&AppManifest, String, String, String)> = manifests
         .iter()
-        .filter(|m| m.run.form == RunForm::Systemd)
-        .map(|m| {
-            let st = units.state(&m.run.entry);
+        .flat_map(|m| -> Vec<(&AppManifest, String, String, String)> {
+            match m.run.form {
+                RunForm::Systemd => vec![(m, m.id.clone(), m.name.clone(), m.run.entry.clone())],
+                RunForm::Compose => addon_units
+                    .get(&m.id)
+                    .map(|us| {
+                        us.iter()
+                            .map(|u| {
+                                let svc = u.strip_prefix(&format!("deltos-addon-{}-", m.id)).and_then(|x| x.strip_suffix(".service")).unwrap_or(u);
+                                (m, format!("{}/{svc}", m.id), format!("{} ({svc})", m.name), u.clone())
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+            }
+        })
+        .collect();
+    let mut out: Vec<Service> = rows
+        .into_iter()
+        .map(|(m, name, title, unit)| {
+            let st = units.state(&unit);
             let (state, error) = match st {
                 Ok(s) => (s, None),
                 Err(e) => (UnitState::default(), Some(e)),
             };
             Service {
-                name: m.id.clone(),
-                title: m.name.clone(),
+                name,
+                title,
                 kind: format!("{:?}", m.kind).to_lowercase(),
-                unit: m.run.entry.clone(),
+                unit,
                 health: if error.is_some() { "failed" } else { health_word(&state) },
                 systemd: format!("{} {} {}", state.load, state.active, state.sub).trim().to_string(),
                 restarts: state.restarts,

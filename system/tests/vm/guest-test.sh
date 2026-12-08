@@ -337,6 +337,60 @@ if until_t 20 bash -c "G $J/admin https /packs >/dev/null; ! grep -q $ATLAS $J/a
 cp $VP/atlas.wax /run/deltos/drives/usb1/atlas.wax; cp $VP/atlas.wax.minisig /run/deltos/drives/usb1/atlas.wax.minisig
 j=$(JOB "$(ACT install_pack "{\"source\":\"drive-usb1/atlas.wax\",\"archive_uuid\":\"$ATLAS\"}" "$ADMIN_COOKIE" true)"); echo "# $j" >> "$OUT"
 check "the older edition cannot come back after the box had the newer one (failed_rollback)" bash -c "echo '$j' | grep -q failed_rollback"
+ACTC() { local d t; d=$(SA "{\"call\":\"describe\",\"action\":\"$1\",\"args\":$2}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["ok"]["args_digest"])')
+  t=$(runuser -u deltos-deltd -- python3 $SC "{\"call\":\"issue_ticket\",\"ctx\":{\"https\":true},\"token\":\"$ADMIN_COOKIE\",\"password\":\"$ADMIN_PW\",\"action\":\"$1\",\"args_digest\":\"$d\"}" /run/deltos/identity/identityd.sock | python3 -c 'import json,sys; print(json.load(sys.stdin)["ok"])')
+  SA "{\"call\":\"act\",\"action\":\"$1\",\"args\":$2,\"session\":\"$ADMIN_COOKIE\",\"over_https\":true,\"ticket\":\"$t\"}"; }
+JOBL() { local id i=0 j; id=$(echo "$1" | python3 -c 'import json,sys; print(json.load(sys.stdin)["ok"]["job"])') || return 1
+  while [ $i -lt 600 ]; do j=$(SA "{\"call\":\"job\",\"job\":\"$id\",\"session\":\"$ADMIN_COOKIE\",\"over_https\":true}")
+    echo "$j" | grep -q finished_at && { echo "$j"; return 0; }; i=$((i+1)); sleep 1; done; return 1; }
+# Add-ons run (docs/addon-platform.md, stage 34): Podman under systemd. A
+# throwaway add-on key and a signed bundle whose one image is this box's own
+# busybox serving a page, made here; the platform add-on it stands on from
+# its draft manifest. The base floors are not all measured, so the fit check
+# cannot tell and the admin accepts that with the password again.
+check "Podman is on the box, and the containers' user range is set aside" bash -c "podman --version && grep -q '^containers:2147483647:2147483648' /etc/subuid && grep -q '^containers:2147483647:2147483648' /etc/subgid"
+info "$(podman --version)"
+VA=/root/vm-addon; $S/bin/vm_test_addon $VA /bin/busybox arm64
+install -m 0644 $VA/addon.pub /etc/deltos-vm-test/addon.pub
+echo "DELTOS_SHELLD_KEY_ARGS=--pack-key /etc/deltos-vm-test/pack.pub --addon-key /etc/deltos-vm-test/addon.pub" > /usr/lib/deltos/shelld.env
+systemctl restart deltos-shelld; until_t 20 test -S /run/deltos/shelld/shelld.sock >/dev/null || true; sleep 1
+cp $VA/*.deltos-addon $VA/*.deltos-addon.minisig /run/deltos/drives/usb1/
+j=$(JOBL "$(ACTC install_addon '{"source":"drive-usb1/platform-0.1.0.deltos-addon","id":"platform","version":"0.1.0","accept_unmeasured":true}')"); echo "# $j" >> "$OUT"
+check "the platform add-on installs (the fit check cannot tell; accepted with the password again)" bash -c "echo '$j' | grep -q '\"state\":\"done\"'"
+t0=$(date +%s)
+j=$(JOBL "$(ACTC install_addon '{"source":"drive-usb1/vmweb-0.1.0.deltos-addon","id":"vmweb","version":"0.1.0","accept_unmeasured":true}')"); echo "# $j" >> "$OUT"
+info "install_addon of a $(( $(stat -c %s $VA/vmweb-0.1.0.deltos-addon) / 1024 )) kB add-on, image loaded and started healthy, took $(( $(date +%s) - t0 )) s"
+U=deltos-addon-vmweb-web.service; C=deltos-vmweb-web
+check "an add-on installs through shelld: its image loaded under the box's tag, its unit written and running" bash -c "echo '$j' | grep -q '\"state\":\"done\"' && podman image exists localhost/deltos/vmweb/web:0.1.0 && [ -f /etc/systemd/system/$U ] && systemctl is-active --quiet $U && systemctl is-enabled --quiet $U"
+check "it serves its page on its loopback port, 127.0.0.1:30000" bash -c "curl -s --max-time 10 http://127.0.0.1:30000/ | grep -q 'Served by a DeltOS add-on'"
+check "and on no other address" bash -c "! curl -s --max-time 5 http://10.42.0.1:30000/"
+CPID=$(podman inspect -f '{{.State.Pid}}' $C 2>/dev/null)
+check "its server runs as an unprivileged user from the containers' range, with no capabilities" bash -c "[ \"\$(stat -c %u /proc/$CPID)\" -ge 2147483647 ] && grep -q '^CapEff:[[:space:]]*0000000000000000' /proc/$CPID/status"
+check "its memory is limited to the manifest's guard (64 MiB) and its processes to 256" bash -c "[ \"\$(systemctl show -p ControlGroup --value $U)\" ] && [ \"\$(podman inspect -f '{{.HostConfig.Memory}} {{.HostConfig.PidsLimit}}' $C)\" = '67108864 256' ]"
+r=$(SA "{\"call\":\"list\",\"listing\":\"services\",\"session\":\"$ADMIN_COOKIE\",\"over_https\":true}"); echo "# $r" >> "$OUT"
+check "Health and services lists the add-on's service beside the base ones, healthy" python3 -c "
+import json,sys; s={x['name']:x for x in json.loads(sys.argv[1])['ok']['services']}
+assert s['vmweb/web']['health']=='healthy', s.get('vmweb/web')" "$r"
+IF=$(nft list table inet deltos_addons 2>/dev/null | grep -o 'iifname \"dla[0-9a-f]*\" drop' | head -1)
+check "the add-on firewall keeps its network from the internet" bash -c "[ -n '$IF' ] && ip link show $(echo "$IF" | cut -d'"' -f2)"
+w=$(podman exec $C /bin/busybox wget -q -T 8 -O /dev/null http://10.0.2.2:9/ 2>&1); info "a container reaching past the box: ${w:-reached it}"
+check "a container cannot reach past the box (timed out, not refused)" bash -c "echo '$w' | grep -qi 'timed out'"
+# healed when frozen (Track E §23.5): its health check stops passing, Podman
+# kills it and systemd starts it again
+n0=$(systemctl show -p NRestarts --value $U); t0=$(date +%s)
+podman kill --signal STOP $C >/dev/null
+if until_t 240 bash -c "[ \"\$(systemctl show -p NRestarts --value $U)\" -gt $n0 ] && systemctl is-active --quiet $U && curl -s --max-time 5 http://127.0.0.1:30000/ | grep -q Served"; then ok "a frozen add-on is found by its health check, killed and started again"; else bad "a frozen add-on is found by its health check, killed and started again"; fi
+info "frozen add-on serving again after $(( $(date +%s) - t0 )) s"
+r=$(ACT set_addon_running '{"id":"vmweb","on":false}' "$ADMIN_COOKIE" true); echo "# $r" >> "$OUT"
+check "the admin stops the add-on: its unit stopped and not started at boot" bash -c "echo '$r' | grep -q '\"ok\"' && ! systemctl is-active --quiet $U && ! systemctl is-enabled --quiet $U && ! curl -s --max-time 5 http://127.0.0.1:30000/"
+r=$(ACT set_addon_running '{"id":"vmweb","on":true}' "$ADMIN_COOKIE" true); echo "# $r" >> "$OUT"
+if until_t 120 bash -c "systemctl is-active --quiet $U && curl -s --max-time 5 http://127.0.0.1:30000/ | grep -q Served"; then ok "and starts it again"; else bad "and starts it again"; fi
+r=$(ACTC remove_addon '{"id":"vmweb","keep_data":false}'); echo "# $r" >> "$OUT"
+j=$(echo "$r" | grep -q '"job"' && JOBL "$r" || echo "$r"); echo "# $j" >> "$OUT"
+check "removing the add-on stops it and takes its unit, image, network and firewall rule" bash -c "! systemctl is-active --quiet $U && [ ! -e /etc/systemd/system/$U ] && ! podman image exists localhost/deltos/vmweb/web:0.1.0 && ! podman network exists deltos-vmweb && ! nft list table inet deltos_addons | grep -q drop && [ ! -e /usr/lib/deltos/apps/vmweb ]"
+r=$(ACTC remove_addon '{"id":"platform","keep_data":false}'); j=$(echo "$r" | grep -q '"job"' && JOBL "$r" || echo "$r"); echo "# $j" >> "$OUT"
+check "and then the platform add-on" bash -c "[ ! -e /usr/lib/deltos/apps/platform ]"
+rm -f /run/deltos/drives/usb1/*.deltos-addon*
 # System updates (docs/shelld.md section 3.5): the box's own ARM64 programs,
 # signed with a throwaway update key, applied beside the running release and
 # rolled back, the real services restarting onto each
@@ -354,9 +408,6 @@ r=$(SA "{\"call\":\"list\",\"listing\":\"updates\",\"session\":\"$ADMIN_COOKIE\"
 check "with the key, the update is signed, newer, with its notes" python3 -c "
 import json,sys; u=json.loads(sys.argv[1])['ok']['updates'][0]
 assert u['signed'] and u['newer'] and u['version']=='0.2.0' and u['notes']=='same programs, new number', u" "$r"
-ACTC() { local d t; d=$(SA "{\"call\":\"describe\",\"action\":\"$1\",\"args\":$2}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["ok"]["args_digest"])')
-  t=$(runuser -u deltos-deltd -- python3 $SC "{\"call\":\"issue_ticket\",\"ctx\":{\"https\":true},\"token\":\"$ADMIN_COOKIE\",\"password\":\"$ADMIN_PW\",\"action\":\"$1\",\"args_digest\":\"$d\"}" /run/deltos/identity/identityd.sock | python3 -c 'import json,sys; print(json.load(sys.stdin)["ok"])')
-  SA "{\"call\":\"act\",\"action\":\"$1\",\"args\":$2,\"session\":\"$ADMIN_COOKIE\",\"over_https\":true,\"ticket\":\"$t\"}"; }
 started() { [ "$(systemctl show -p ActiveEnterTimestamp --timestamp=unix --value "$1" | tr -d @)" -ge "$2" ] && systemctl is-active --quiet "$1"; }
 export -f started
 t0=$(date +%s)

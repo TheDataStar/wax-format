@@ -47,7 +47,9 @@ ProtectKernelModules=yes
 ProtectKernelLogs=yes
 # No ProtectClock: set_clock moves the system clock (docs/shelld.md §3.4).
 ProtectHostname=yes
-RestrictAddressFamilies=AF_UNIX
+# AF_NETLINK: podman reads the interfaces when it makes an add-on's
+# network (docs/addon-platform.md §3); still no address of any kind.
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
 RestrictRealtime=yes
 LockPersonality=yes
 MemoryDenyWriteExecute=yes

@@ -93,6 +93,9 @@ pub struct Config {
     /// deltos-healthd's history, read for the support file (§3.6). `None`:
     /// none on this box.
     pub health_db: Option<PathBuf>,
+    /// Podman and systemd, for add-ons' containers (`docs/addon-platform.md`;
+    /// tests: a recorder).
+    pub runtime: Arc<dyn crate::runtime::Runtime>,
     /// `iw` and `ip`, for the Wi-Fi network the box joins (the browser rig: stand-ins).
     pub radios: Arc<dyn crate::wifi::Radios>,
 }
@@ -471,7 +474,7 @@ impl Shell {
                     }
                 }
                 Ok(json!({
-                    "services": crate::services::list(&ms, self.cfg.units.as_ref()),
+                    "services": crate::services::list(&ms, self.cfg.units.as_ref(), &reg.apps.iter().map(|(k, v)| (k.clone(), v.units.clone())).collect()),
                     "box": crate::services::vitals(&self.cfg.vitals_root),
                     "damaged_data": damaged,
                 }))
@@ -596,7 +599,7 @@ fn run(cfg: &Config, jobs: &Mutex<BTreeMap<String, Job>>, finished: &Mutex<VecDe
         .map_err(|(c, d)| Failure::new(&c, d)),
         Authz::Addon(z) => {
             let mut progress = |s: &str| set_job(jobs, &w.job, |j| j.state = s.into());
-            addons::perform(&cfg.addons, z, &cfg.sources(), &cfg.trust, &addons::Measured(&cfg.addons), &mut progress)
+            addons::perform(&cfg.addons, z, &cfg.sources(), &cfg.trust, &addons::Measured(&cfg.addons), cfg.runtime.as_ref(), &mut progress)
                 .map(|o| serde_json::to_value(o).unwrap())
                 .map_err(|e| Failure::new(e.code(), e.to_string()))
         }
@@ -658,7 +661,7 @@ fn support_report(cfg: &Config) -> Value {
                 })
                 .collect();
             let addons_v: Vec<Value> = reg.apps.iter().map(|(id, r)| json!({ "id": id, "version": r.version, "wanted_running": r.wanted_running })).collect();
-            (json!(crate::services::list(ms, cfg.units.as_ref())), Value::Object(logs), json!(addons_v))
+            (json!(crate::services::list(ms, cfg.units.as_ref(), &reg.apps.iter().map(|(k, v)| (k.clone(), v.units.clone())).collect())), Value::Object(logs), json!(addons_v))
         }
         Err(e) => (json!({ "unreadable": e.to_string() }), Value::Null, Value::Null),
     };
