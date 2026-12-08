@@ -369,10 +369,19 @@ files, and its data only if the admin chose to delete it.
 `set_addon_running` (`service.restart`) records whether the admin wants it
 running.
 
-**Starting and stopping is not built.** That is G1, the platform add-on
-(stage 5). Until then `installed.json` records `wanted_running`, and G1 will
-act on it. The add-on's permissions joining `identityd`'s catalogue, its
-address from G2 and its health checks wait for the same pieces.
+**Running (2026-12-08, WebOS stage 34).** A compose add-on runs under
+Podman and systemd (`docs/addon-platform.md` §3, §14): after it is
+registered its images are loaded, its network made, a loopback port from
+30000 given to each service that publishes one (kept in `installed.json`
+as `ports`, with its `units`), one unit per service written to
+`/etc/systemd/system/deltos-addon-<id>-<service>.service`, the add-on
+firewall written, and the units started, each waiting for its first passing
+health check. Anything failing undoes a new install completely, or puts
+an update's previous version back. `set_addon_running` enables and starts
+the units, or stops and disables them; `roll_back_addon` starts the kept
+version's units; `remove_addon` stops them and removes units, images,
+network and firewall rule. The add-on's permissions joining `identityd`'s
+catalogue and its address through `deltd` come with stage 35.
 
 **Dependencies one at a time.** The fit check refuses a compose add-on
 until `platform` is installed, so the dashboard installs the platform
@@ -465,8 +474,10 @@ a drive on an admin's request.
 - **`join_network`**: built 2026-11-30, §3.7, on a second radio. Joining on
   the hotspot's own radio (concurrent AP and client on one chipset) waits
   for real hardware (Track E §6, E7).
-- **`restart_service` for add-ons**: needs G1. Base services are built
-  (§3.2); each also restarts on failure on its own.
+- **`restart_service` for add-ons**: each add-on service restarts on
+  failure, and when its health check fails, on its own (stage 34);
+  restarting one by hand from Health and services comes with stage 36.
+  Base services are built (§3.2).
 - **The internal list** (§9): its callers (`identityd` on kiosk sign-out,
   `deltd`'s catalogue, the health daemon) do not call shelld yet.
 - **`deltd`'s side**: the endpoints that pass requests to shelld (deltd API
