@@ -105,6 +105,8 @@ export default {
   "who.secure": "Signed in on the secure connection",
   "signout": "Sign out",
   "conn.secure": "Secure",
+  "needs.top.one": "{n} thing needs you in Box settings",
+  "needs.top.other": "{n} things need you in Box settings",
   "conn.secure.more": "This device trusts the box, and everything between them is private.",
   "conn.plain": "Ordinary connection",
   "conn.plain.more": "Fine for reading. Changing the box, and teacher or admin passwords, need the secure connection.",
