@@ -4,9 +4,13 @@
 # restarts, stops and recoveries, kept in /var/lib/deltos/health/. It reads
 # /proc, /sys and `systemctl show` only, changes nothing, and has no network.
 # deltd (group deltos-deltd) reads the file for Box settings.
+#
+# Like identityd, it starts once the box has its first admin: a box nobody
+# has set up starts nothing (docs/box-radio-and-boot.md §2).
 [Unit]
 Description=DeltOS health history (deltos-healthd)
 Documentation=https://github.com/TheDataStar/wax-format/blob/main/docs/box-health.md
+ConditionPathExists=/var/lib/deltos/identity/identity.sqlite
 After=systemd-tmpfiles-setup.service systemd-sysusers.service
 StartLimitIntervalSec=10min
 StartLimitBurst=10

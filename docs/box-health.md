@@ -49,6 +49,10 @@ sign-ins. It is not telemetry (contract §16): nothing leaves the box.
 These should be checked on a real board (SD card writes once a minute are
 small, one row in one table), like the watchdog's 60 s (box-radio-and-boot §2.2).
 
+It starts once the box has its first admin (the same condition as
+identityd's), so a box nobody has set up starts nothing (box-radio-and-boot
+§2).
+
 ## 4. When things go wrong
 
 * **The history file is damaged:** healthd sets it aside

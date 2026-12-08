@@ -229,9 +229,9 @@ j=$(JOB "$(ACT install_addon '{"source":"drive-usb1/notes-0.1.0.deltos-addon","i
 check "an add-on is refused while the box has no add-on key (failed_signature)" bash -c "echo '$j' | grep -q failed_signature && [ ! -e /usr/lib/deltos/apps/notes ]"
 # Health and services (docs/shelld.md, stage 11): what the real systemd says
 r=$(SA "{\"call\":\"list\",\"listing\":\"services\",\"session\":\"$ADMIN_COOKIE\",\"over_https\":true}"); echo "# $r" >> "$OUT"
-check "shelld lists the four base services, every one healthy with its memory" python3 -c "
+check "shelld lists the five base services, every one healthy with its memory" python3 -c "
 import json,sys; s=json.loads(sys.argv[1])['ok']['services']
-assert sorted(x['name'] for x in s)==['dns-dhcp','home','hotspot','identity'], s
+assert sorted(x['name'] for x in s)==['dns-dhcp','health','home','hotspot','identity'], s
 assert all(x['health']=='healthy' and (x['memory_bytes'] or 0)>0 for x in s), s" "$r"
 check "shelld reads the box's load and memory" python3 -c "
 import json,sys; b=json.loads(sys.argv[1])['ok']['box']; assert b['load'] and b['memory_total_bytes']>0, b" "$r"
