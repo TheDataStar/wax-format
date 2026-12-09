@@ -269,3 +269,6 @@ The QR check needs a QR reader: Python with `zxing-cpp` and `Pillow`, named by `
     nobody has measured enough to tell whether it fits, asks before going
     back, and lists only add-ons (it had shown the base services as
     removable ones) (`docs/addon-platform.md` §17).
+38. **Video and music designed** (2026-12-09): the first real add-on,
+    Jellyfin behind a door service of DeltOS's own, so nobody signs in to it
+    twice (`docs/media-hub.md`).
