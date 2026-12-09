@@ -145,9 +145,11 @@ impl Action {
         }
     }
 
-    /// Installs and updates can take minutes (image archives): a job.
+    /// Installs and updates can take minutes (image archives), and so can
+    /// going back, which starts the kept version and waits for its health
+    /// check (over two minutes on the emulated box): a job.
     pub fn is_long(&self) -> bool {
-        matches!(self, Action::InstallAddon { .. } | Action::UpdateAddon { .. })
+        matches!(self, Action::InstallAddon { .. } | Action::UpdateAddon { .. } | Action::RollBackAddon { .. })
     }
 
     pub fn canonical_args(&self) -> String {
@@ -469,6 +471,20 @@ pub struct Offered {
     pub source: String,
     pub bytes: u64,
     pub signed: bool,
+    /// The id and version its file name says (`<id>-<version>.deltos-addon`),
+    /// so the admin can choose it without typing them; the bundle is never
+    /// opened to list it, and installing checks it holds exactly these.
+    pub id: Option<String>,
+    pub version: Option<String>,
+}
+
+/// `notes-0.2.0.deltos-addon` → (`notes`, `0.2.0`): the id, then a version
+/// that starts with a digit, after the last hyphen that has one.
+pub fn named_in_file(file: &str) -> Option<(String, String)> {
+    let stem = file.strip_suffix(BUNDLE_SUFFIX)?;
+    let at = stem.match_indices('-').map(|(i, _)| i).rev().find(|&i| stem[i + 1..].starts_with(|c: char| c.is_ascii_digit()))?;
+    let (id, version) = (&stem[..at], &stem[at + 1..]);
+    (!id.is_empty() && !version.is_empty()).then(|| (id.to_string(), version.to_string()))
 }
 
 /// Where bundles can come from: each origin is a folder (a mounted drive, or
@@ -492,7 +508,8 @@ pub trait Sources {
                     continue;
                 }
                 let signed = dir.join(format!("{name}{SIG_SUFFIX}")).is_file();
-                out.push(Offered { source, bytes: md.len(), signed });
+                let (id, version) = named_in_file(&name).unzip();
+                out.push(Offered { source, bytes: md.len(), signed, id, version });
             }
         }
         out.sort_by(|a, b| a.source.cmp(&b.source));

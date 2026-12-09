@@ -8,6 +8,12 @@
 //!   vm_test_addon OUTDIR BUSYBOX ARCH
 //!     OUTDIR/addon.pub                          the throwaway public key
 //!     OUTDIR/vmweb-0.1.0.deltos-addon(.minisig) the bundle
+//!     OUTDIR/vmweb-0.2.0.deltos-addon(.minisig) its update: the page names
+//!                                               its version
+//!     OUTDIR/vmweb-0.3.0.deltos-addon(.minisig) a broken update: the server
+//!                                               listens where its health check
+//!                                               does not look, so it never
+//!                                               passes and the box goes back
 //!     OUTDIR/platform-0.1.0.deltos-addon(.minisig) the platform add-on it
 //!                                               stands on, from its draft manifest
 //!
@@ -40,9 +46,14 @@ fn tar_of(files: &[(&str, &[u8], u32)]) -> Vec<u8> {
 }
 
 /// An OCI image archive (image-layout in a tar) with one uncompressed layer.
-fn oci_archive(busybox: &[u8], arch: &str) -> Vec<u8> {
-    let page = b"<!doctype html><title>VM web</title><p>Served by a DeltOS add-on.</p>\n";
-    let layer = tar_of(&[("bin/", b"", 0o755), ("bin/busybox", busybox, 0o755), ("www/", b"", 0o755), ("www/index.html", page, 0o644)]);
+fn oci_archive(busybox: &[u8], arch: &str, version: &str) -> Vec<u8> {
+    let page = format!("<!doctype html><title>VM web</title><p>Served by a DeltOS add-on, version {version}.</p>\n");
+    let layer = tar_of(&[
+        ("bin/", b"", 0o755),
+        ("bin/busybox", busybox, 0o755),
+        ("www/", b"", 0o755),
+        ("www/index.html", page.as_bytes(), 0o644),
+    ]);
     let layer_d = hex(&Sha256::digest(&layer));
     let config = serde_json::to_vec(&serde_json::json!({
         "architecture": arch, "os": "linux",
@@ -82,7 +93,7 @@ const PLATFORM: &str = include_str!("../../deltos-apps/addons/platform.toml");
 const MANIFEST: &str = r#"schema = 1
 id = "vmweb"
 name = "VM web"
-version = "0.1.0"
+version = "VERSION"
 kind = "addon"
 summary = "A test add-on: one small web server."
 licence = "GPL-2.0-only"
@@ -130,7 +141,7 @@ paths = ["/var/lib/deltos/apps/vmweb/"]
 const COMPOSE: &str = r#"services:
   web:
     image: web
-    command: ["/bin/busybox", "httpd", "-f", "-p", "8080", "-h", "/www"]
+    command: ["/bin/busybox", "httpd", "-f", "-p", "LISTEN", "-h", "/www"]
     ports: ["8080"]
     healthcheck:
       test: ["CMD", "/bin/busybox", "wget", "-q", "-T", "3", "-O", "/dev/null", "http://127.0.0.1:8080/"]
@@ -142,8 +153,10 @@ const COMPOSE: &str = r#"services:
 
 fn main() {
     // what shelld will check first, checked here so a mistake shows before the VM
-    let m = deltos_apps::manifest::parse(MANIFEST).expect("the test manifest");
-    deltos_apps::compose::check(COMPOSE, &["web".to_string()]).expect("the test compose file");
+    let manifest = |v: &str| MANIFEST.replace("VERSION", v);
+    let compose = |listen: &str| COMPOSE.replace("LISTEN", listen);
+    let m = deltos_apps::manifest::parse(&manifest("0.1.0")).expect("the test manifest");
+    deltos_apps::compose::check(&compose("8080"), &["web".to_string()]).expect("the test compose file");
     assert_eq!(m.id, "vmweb");
     deltos_apps::manifest::parse(PLATFORM).expect("the platform manifest");
 
@@ -155,22 +168,29 @@ fn main() {
     let key = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
     std::fs::write(out.join("addon.pub"), key.pk.to_box().unwrap().into_string()).unwrap();
 
-    let image = oci_archive(&busybox, &arch);
-    let bundle = tar_of(&[
-        ("deltos-app.toml", MANIFEST.as_bytes(), 0o644),
-        ("compose.yaml", COMPOSE.as_bytes(), 0o644),
-        ("LICENCE", b"busybox: GPL-2.0-only\n", 0o644),
-        ("images/", b"", 0o755),
-        ("images/web.oci.tar", &image, 0o644),
-    ]);
+    let vmweb = |version: &str, listen: &str| {
+        let image = oci_archive(&busybox, &arch, version);
+        tar_of(&[
+            ("deltos-app.toml", manifest(version).as_bytes(), 0o644),
+            ("compose.yaml", compose(listen).as_bytes(), 0o644),
+            ("LICENCE", b"busybox: GPL-2.0-only\n", 0o644),
+            ("images/", b"", 0o755),
+            ("images/web.oci.tar", &image, 0o644),
+        ])
+    };
     let platform = tar_of(&[
         ("deltos-app.toml", PLATFORM.as_bytes(), 0o644),
         ("LICENCE", b"Podman: Apache-2.0\n", 0o644),
     ]);
-    for (name, bytes) in [("vmweb-0.1.0.deltos-addon", &bundle), ("platform-0.1.0.deltos-addon", &platform)] {
+    for (name, bytes) in [
+        ("vmweb-0.1.0.deltos-addon", vmweb("0.1.0", "8080")),
+        ("vmweb-0.2.0.deltos-addon", vmweb("0.2.0", "8080")),
+        ("vmweb-0.3.0.deltos-addon", vmweb("0.3.0", "8081")),
+        ("platform-0.1.0.deltos-addon", platform),
+    ] {
         let file = out.join(name);
-        std::fs::write(&file, bytes).unwrap();
-        let sig = minisign::sign(Some(&key.pk), &key.sk, std::io::Cursor::new(bytes), None, None).unwrap();
+        std::fs::write(&file, &bytes).unwrap();
+        let sig = minisign::sign(Some(&key.pk), &key.sk, std::io::Cursor::new(&bytes), None, None).unwrap();
         std::fs::write(format!("{}.minisig", file.display()), sig.into_string()).unwrap();
     }
 }

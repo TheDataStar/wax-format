@@ -581,6 +581,17 @@ fn an_add_on_installs_updates_rolls_back_stops_and_is_removed() {
     let l = b.shelld.call(&json!({ "call": "list", "listing": "addon_sources", "session": b.admin, "over_https": true })).unwrap();
     assert_eq!(l["bundles"][0]["source"], "incoming/notes-0.1.0.deltos-addon", "{l}");
     assert_eq!(l["bundles"][0]["signed"], true);
+    // named by its file, so Box settings can offer it without anyone typing
+    assert_eq!((l["bundles"][0]["id"].as_str(), l["bundles"][0]["version"].as_str()), (Some("notes"), Some("0.1.0")));
+    for (file, want) in [
+        ("x-2d-viewer-1.0.deltos-addon", Some(("x-2d-viewer", "1.0"))),
+        ("notes-0.2.0-rc1.deltos-addon", Some(("notes", "0.2.0-rc1"))),
+        ("notes.deltos-addon", None),
+        ("-1.0.deltos-addon", None),
+    ] {
+        let got = addons::named_in_file(file);
+        assert_eq!(got.as_ref().map(|(a, b)| (a.as_str(), b.as_str())), want, "{file}");
+    }
 
     let j = b.act(&b.admin, "install_addon", json!({ "source": "incoming/notes-0.1.0.deltos-addon", "id": "notes", "version": "0.1.0" })).unwrap();
     let j = b.wait(&b.admin, &j);
@@ -639,7 +650,9 @@ fn an_add_on_installs_updates_rolls_back_stops_and_is_removed() {
     let notes = apps["apps"].as_array().unwrap().iter().find(|a| a["id"] == "notes").unwrap().clone();
     assert_eq!((notes["version"].as_str(), notes["previous"].as_str()), (Some("0.2.0"), Some("0.1.0")));
     assert_eq!(notes["host"], "notes.deltos.lan", "Box settings shows where it opens");
-    b.act(&b.admin, "roll_back_addon", json!({ "id": "notes", "version": "0.1.0" })).unwrap();
+    // going back starts the kept version and waits for its health check: a job
+    let j = b.act(&b.admin, "roll_back_addon", json!({ "id": "notes", "version": "0.1.0" })).unwrap();
+    assert_eq!(b.wait(&b.admin, &j)["state"], "done");
     assert_eq!(addons::Register::load(&lay).unwrap().apps["notes"].version, "0.1.0");
 
     assert!(b.runtime.calls().iter().any(|c| c == "load localhost/deltos/notes/app:0.2.0"));

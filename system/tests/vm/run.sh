@@ -100,7 +100,7 @@ ACCEL="-accel tcg,thread=multi -cpu max"
 [ -w /dev/kvm ] && [ "$(uname -m)" = aarch64 ] && ACCEL="-accel kvm -cpu host"
 
 # Runs both boots; the guest powers itself off after the checks.
-timeout 90m qemu-system-aarch64 -M virt $ACCEL -smp 4 -m 2048 \
+timeout 120m qemu-system-aarch64 -M virt $ACCEL -smp 4 -m 2048 \
     -drive if=pflash,format=raw,readonly=on,file="$FW" \
     -drive if=pflash,format=raw,file="$WORK/vars.fd" \
     -drive if=virtio,format=qcow2,file="$WORK/disk.qcow2" \

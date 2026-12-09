@@ -264,3 +264,8 @@ The QR check needs a QR reader: Python with `zxing-cpp` and `Pillow`, named by `
     floor is now measured on the emulated box, 8 MiB per running add-on and
     51,416 KiB installed, instead of 768 MiB / 8 GiB
     (`docs/addon-platform.md` §16).
+37. **Updating add-ons** (2026-12-09): Box settings' Add-ons page offers
+    Install, Update or nothing for each bundle on a drive, says plainly when
+    nobody has measured enough to tell whether it fits, asks before going
+    back, and lists only add-ons (it had shown the base services as
+    removable ones) (`docs/addon-platform.md` §17).

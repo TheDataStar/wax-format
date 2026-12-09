@@ -112,7 +112,7 @@ Type=oneshot
 ExecStart=$S/system/tests/vm/guest-test.sh
 ExecStopPost=/bin/systemctl poweroff --no-block
 StandardOutput=journal+console
-TimeoutStartSec=45min
+TimeoutStartSec=70min
 [Install]
 WantedBy=multi-user.target
 UNIT

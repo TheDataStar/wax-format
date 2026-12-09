@@ -417,9 +417,31 @@ check "the admin stops the add-on: its unit stopped and not started at boot" bas
 if until_t 10 bash -c "[ \"\$($P curl -s --max-time 10 --cacert $CA -b $J/door -o /dev/null -w %{http_code} https://vmweb.deltos.lan/)\" = 503 ]"; then ok "through deltd a stopped add-on says it is switched off (503)"; else bad "through deltd a stopped add-on says it is switched off (503)"; fi
 r=$(ACT set_addon_running '{"id":"vmweb","on":true}' "$ADMIN_COOKIE" true); echo "# $r" >> "$OUT"
 if until_t 120 bash -c "systemctl is-active --quiet $AU && curl -s --max-time 5 http://127.0.0.1:30000/ | grep -q Served"; then ok "and starts it again"; else bad "and starts it again"; fi
-r=$(ACTC remove_addon '{"id":"vmweb","keep_data":false}'); echo "# $r" >> "$OUT"
+# update and roll back (docs/addon-platform.md section 17): a new version
+# replaces the running one, one that never passes its health check is taken
+# back out and the version before runs again, and the admin goes back
+VL() { SA "{\"call\":\"list\",\"listing\":\"addons\",\"session\":\"$ADMIN_COOKIE\",\"over_https\":true}" | python3 -c 'import json,sys; a=[x for x in json.load(sys.stdin)["ok"]["apps"] if x["id"]=="vmweb"][0]; print(a["version"], a.get("previous"))'; }
+echo kept > /var/lib/deltos/apps/vmweb/marker
+t0=$(date +%s)
+j=$(JOBL "$(ACTC update_addon '{"source":"drive-usb1/vmweb-0.2.0.deltos-addon","id":"vmweb","version":"0.2.0","accept_unmeasured":true}')"); echo "# $j" >> "$OUT"
+info "update_addon to 0.2.0 took $(( $(date +%s) - t0 )) s"; v=$(VL)
+check "the admin updates the add-on: 0.2.0 serves, 0.1.0 kept to go back to" bash -c "echo '$j' | grep -q '\"state\":\"done\"' && curl -s --max-time 10 http://127.0.0.1:30000/ | grep -q 'version 0.2.0' && [ '$v' = '0.2.0 0.1.0' ] && podman image exists localhost/deltos/vmweb/web:0.2.0 && podman image exists localhost/deltos/vmweb/web:0.1.0"
+check "the open door goes on to the new version through deltd" bash -c "$P curl -s --max-time 20 --cacert $CA -b $J/door https://vmweb.deltos.lan/ | grep -q 'version 0.2.0'"
+t0=$(date +%s)
+j=$(JOBL "$(ACTC update_addon '{"source":"drive-usb1/vmweb-0.3.0.deltos-addon","id":"vmweb","version":"0.3.0","accept_unmeasured":true}')"); echo "# $j" >> "$OUT"
+info "an update that never passes its health check was given up after $(( $(date +%s) - t0 )) s"; v=$(VL)
+check "an update that never passes its health check fails and the version before serves again" bash -c "echo '$j' | grep -q '\"state\":\"failed' && systemctl is-active --quiet $AU && curl -s --max-time 10 http://127.0.0.1:30000/ | grep -q 'version 0.2.0' && [ '$v' = '0.2.0 0.1.0' ]"
+check "and nothing of the broken version is left: no image, no programs" bash -c "! podman image exists localhost/deltos/vmweb/web:0.3.0 && [ ! -e /usr/lib/deltos/apps/vmweb/0.3.0 ]"
+t0=$(date +%s)
+r=$(JOBL "$(ACT roll_back_addon '{"id":"vmweb","version":"0.1.0"}' "$ADMIN_COOKIE" true)"); echo "# $r" >> "$OUT"
+info "roll_back_addon to 0.1.0 took $(( $(date +%s) - t0 )) s"
+until_t 120 bash -c "systemctl is-active --quiet $AU && curl -s --max-time 5 http://127.0.0.1:30000/ | grep -q 'version 0.1.0'"; v=$(VL)
+check "the admin goes back to 0.1.0 (a job) and it serves" bash -c "echo '$r' | grep -q '\"state\":\"done\"' && curl -s --max-time 5 http://127.0.0.1:30000/ | grep -q 'version 0.1.0' && [ '$v' = '0.1.0 0.2.0' ]"
+r=$(ACTC remove_addon '{"id":"vmweb","keep_data":true}'); echo "# $r" >> "$OUT"
 j=$(echo "$r" | grep -q '"job"' && JOBL "$r" || echo "$r"); echo "# $j" >> "$OUT"
-check "removing the add-on stops it and takes its unit, image, network and firewall rule" bash -c "! systemctl is-active --quiet $AU && [ ! -e /etc/systemd/system/$AU ] && ! podman image exists localhost/deltos/vmweb/web:0.1.0 && ! podman network exists deltos-vmweb && ! nft list table inet deltos_addons | grep -q drop && [ ! -e /usr/lib/deltos/apps/vmweb ]"
+check "removing the add-on stops it and takes its unit, images, network and firewall rule" bash -c "! systemctl is-active --quiet $AU && [ ! -e /etc/systemd/system/$AU ] && ! podman image exists localhost/deltos/vmweb/web:0.1.0 && ! podman image exists localhost/deltos/vmweb/web:0.2.0 && ! podman network exists deltos-vmweb && ! nft list table inet deltos_addons | grep -q drop && [ ! -e /usr/lib/deltos/apps/vmweb ]"
+check "the admin chose to keep its data, and it is kept" bash -c "[ \"\$(cat /var/lib/deltos/apps/vmweb/marker)\" = kept ]"
+rm -rf /var/lib/deltos/apps/vmweb
 r=$(ACTC remove_addon '{"id":"platform","keep_data":false}'); j=$(echo "$r" | grep -q '"job"' && JOBL "$r" || echo "$r"); echo "# $j" >> "$OUT"
 check "its permission leaves the role editor's list and every role with it" bash -c "[ \"\$(G $J/admin https /roles)\" = 200 ] && ! grep -q vmweb.use $J/admin.out"
 check "and then the platform add-on" bash -c "[ ! -e /usr/lib/deltos/apps/platform ]"

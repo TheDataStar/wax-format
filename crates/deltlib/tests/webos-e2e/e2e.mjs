@@ -847,6 +847,49 @@ await step("admin", async () => {
   await confirmIfAsked(".toast:has-text('going back to DeltOS 0.1.0')");
   check("and goes back to the release it kept, the password asked again", asked === askedUpd + 2 && binLink() === "releases/0.1.0/bin", binLink());
 
+  // Add-ons (docs/addon-platform.md §17): signed add-ons on the stick. The box
+  // cannot tell whether they fit, so it says so plainly and installs only when
+  // the admin accepts, with the password; then an update, and back
+  const installedApps = () => JSON.parse(fs.readFileSync(path.join(DIR, "sh/root/var/lib/deltos/apps/installed.json"), "utf8")).apps;
+  async function acceptIfAsked(name, until) {
+    const first = await Promise.race([
+      page.waitForSelector(`.ask:has-text('Install ${name} anyway?')`, { timeout: 60000 }).then(() => "ask"),
+      page.waitForSelector(until, { timeout: 60000 }).then(() => "done"),
+    ]);
+    if (first === "ask") {
+      await page.click(".ask button[type=submit]");
+      await confirmIfAsked(until);
+    }
+    return first === "ask";
+  }
+  await page.locator(`${W} .side button`, { hasText: "Add-ons" }).click();
+  await page.waitForSelector(`${W} .row:has-text('platform-0.1.0')`);
+  await page.locator(`${W} .row:has-text('platform-0.1.0') button`, { hasText: "Install" }).click();
+  const askedPlat = await acceptIfAsked("platform", `${W} .row.item:has-text('App platform')`);
+  check("installing an add-on nobody has measured asks plainly first, then for the password, and installs it", askedPlat && installedApps().platform?.version === "0.1.0", JSON.stringify(installedApps()));
+  await page.locator(`${W} .row:has-text('vmweb-0.1.0') button`, { hasText: "Install" }).click();
+  await acceptIfAsked("vmweb", `${W} .row.item:has-text('VM web')`);
+  await page.waitForSelector(`${W} .row:has-text('vmweb-0.2.0') button:has-text('Update')`);
+  const offeredText = await page.textContent(`${W} .row:has-text('vmweb-0.1.0')`);
+  check("the add-on on the stick that is installed says so; its newer version offers Update", offeredText.includes("Installed") && (await page.locator(`${W} .row:has-text('vmweb-0.1.0') button`).count()) === 0, offeredText);
+  await shot(page, "43-admin-addons.png");
+  await page.locator(`${W} .row:has-text('vmweb-0.2.0') button`, { hasText: "Update" }).click();
+  await acceptIfAsked("VM web", ".toast:has-text('Updated to 0.2.0')");
+  await page.waitForSelector(`${W} .row.item:has-text('VM web'):has-text('0.2.0')`);
+  check("the admin updates it from the stick, the version before kept", installedApps().vmweb?.version === "0.2.0" && installedApps().vmweb?.previous === "0.1.0", JSON.stringify(installedApps().vmweb));
+  await page.locator(`${W} .row.item:has-text('VM web') button`, { hasText: "Go back" }).click();
+  await page.waitForSelector(".ask:has-text('Go back to VM web 0.1.0?')");
+  await page.click(".ask button[type=submit]");
+  await page.waitForSelector(".toast:has-text('Back on 0.1.0')");
+  check("and goes back to the version before, asked first", installedApps().vmweb?.version === "0.1.0", JSON.stringify(installedApps().vmweb));
+  for (const name of ["VM web", "App platform"]) {
+    await page.locator(`${W} .row.item:has-text('${name}') button`, { hasText: "Remove" }).click();
+    await page.waitForSelector(`.ask:has-text('Remove ${name}?')`);
+    await page.click(".ask button[type=submit]");
+    await confirmIfAsked(`${W} .card2:has-text('Installed add-ons'):not(:has-text('${name}'))`);
+  }
+  check("and removes them, the password asked again", Object.keys(installedApps()).length === 0, JSON.stringify(installedApps()));
+
   // Home screen: a notice to everyone and a pack put first, seen on the home screen
   await page.locator(`${W} .side button`, { hasText: "Home screen" }).click();
   await page.waitForSelector(`${W} .card2:has-text('Home screen notice')`);
