@@ -100,7 +100,7 @@ fn provisional_floors_fit_provisionally() {
     assert_eq!(
         f.ram,
         Sum::Known {
-            needed: (256 << 20) + (400 << 20) + (768 << 20),
+            needed: (256 << 20) + (400 << 20) + (8 << 20),
             have: 2 * GIB,
             trust: deltos_apps::fit::Trust::Provisional
         }
@@ -125,9 +125,9 @@ fn an_unmeasured_operating_system_is_named() {
 
 #[test]
 fn over_budget_is_refused_even_with_open_floors() {
-    // 256 MiB OS, 1,100 MiB of measured base and the 768 MiB platform is already over 2 GiB,
+    // 256 MiB OS, 1,800 MiB of measured base and the 8 MiB platform is already over 2 GiB,
     // whatever the open floors turn out to be.
-    let mut inst = measured_base(1100 << 20);
+    let mut inst = measured_base(1800 << 20);
     inst.push(base().into_iter().find(|a| a.id == "hotspot").unwrap());
     let f = check(&min_spec(), &inst, &[addon("platform.toml")], 20 * GIB);
     assert_eq!(f.verdict, Verdict::DoesNotFit);
@@ -140,7 +140,7 @@ fn storage_counts_the_set_against_free_space() {
         &min_spec(),
         &measured_base(1 << 20),
         &[addon("platform.toml")],
-        4 * GIB,
+        32 << 20,
     );
     assert!(f.blockers.contains(&Blocker::Storage), "{f:#?}");
 }

@@ -259,3 +259,8 @@ The QR check needs a QR reader: Python with `zxing-cpp` and `Pillow`, named by `
     address (`media.deltos.lan`), let in by `deltd` with a one-time code and
     checked on every request against the live session; signing out shuts
     it (`docs/addon-platform.md` §15).
+36. **The add-on platform measured** (2026-12-09): Box settings' Add-ons
+    list shows each add-on's address with an Open button; the platform's
+    floor is now measured on the emulated box, 8 MiB per running add-on and
+    51,416 KiB installed, instead of 768 MiB / 8 GiB
+    (`docs/addon-platform.md` §16).

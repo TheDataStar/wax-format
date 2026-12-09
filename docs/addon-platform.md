@@ -233,8 +233,10 @@ change.
 the `podman` package and its configuration, installed by the first add-on
 that needs it, and never on a Kiosk box. Its manifest's floor (contract §6's
 provisional 768 MiB / 8 GiB, written for a Docker engine and Caddy) is
-**replaced by a measurement** on the emulated ARM64 box once it runs, and
-recorded with `evidence = "measured"` only when taken on the minimum spec.
+**replaced by a measurement** on the emulated ARM64 box (stage 36, §16):
+8 MiB and 51,416 KiB, still `evidence = "provisional"` because the box was
+emulated, the same as the base services' figures; `measured` waits for a real
+board.
 Its `run` changes from a `deltos-platform.service` daemon to `form =
 "systemd"` with no daemon of its own (there is none to run).
 
@@ -387,3 +389,28 @@ What stage 34 built, and the small choices made while building it
   `secure_only` one over HTTPS, signing out shuts the door), and on the
   emulated ARM64 box with the real Podman add-on reached at
   `https://vmweb.deltos.lan/` through a one-time code.
+
+## 16. As built: stage 36 (2026-12-09), the platform measured
+
+- **The floor, measured** on the emulated 2 GB aarch64 box in the VM recipe
+  (334/334), replacing contract §6's 768 MiB / 8 GiB:
+
+  | What | Measured |
+  |---|---|
+  | The platform's packages installed (`podman`, `crun`, `conmon`, `catatonit`, `netavark`, `aardvark-dns` and their libraries) | 51,416 KiB |
+  | Running between add-ons | nothing: its one unit, the add-on firewall, is a oneshot |
+  | Beside each running add-on's own server: `conmon` / `catatonit` resident | 2,156 kB / 508 kB |
+  | The busybox test add-on's whole unit (`MemoryCurrent`: server, `conmon`, `catatonit`, page cache) | 8,056,832 B |
+  | Its image in container storage | 4,156 KiB |
+  | Installing it (image loaded, unit written, started healthy), under emulation | 149 s |
+
+  `platform.toml` now says 8 MiB and 52,649,984 bytes, `evidence =
+  "provisional"` (an emulated box, like the base services' figures) until a
+  real board is measured. An add-on's own floor should allow about 3 MiB
+  for `conmon` and `catatonit` per service, on top of its server.
+- **Opening an add-on from Box settings.** The Add-ons list shows each
+  add-on's address (`host` in shelld's `addons` listing) and an Open button
+  when the admin may open it now (the same launcher check as §15).
+- **Checked on the emulated box:** an add-on's permission joins `/roles`
+  (seeded into `teacher`, as `vm_test_addon`'s manifest asks) and leaves
+  every role when the add-on is removed.

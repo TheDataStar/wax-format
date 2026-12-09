@@ -427,8 +427,10 @@ const PAGES = {
     const [inst, offered] = await Promise.all([get("/apps"), get("/apps/sources")]);
     const apps = inst.apps || [], bundles = offered.bundles || [];
     const appRow = (a) => h("div.row.item",
-      h("div.open", h("span.lico", icon("grid")), h("div.tx", h("b", a.name || a.id), h("small", [a.version, a.wanted_running ? t("admin.running") : t("admin.stopped")].join(" · ")))),
+      h("div.open", h("span.lico", icon("grid")), h("div.tx", h("b", a.name || a.id), h("small", [a.version, a.wanted_running ? t("admin.running") : t("admin.stopped"), a.host].filter(Boolean).join(" · ")))),
       h("div.acts",
+        // opened as anyone opens it: from the launcher's list (docs/addon-platform.md §15)
+        a.host && a.wanted_running && byId["addon:" + a.id] ? btn(t("admin.openAddon"), "ext", () => openApp("addon:" + a.id)) : null,
         btn(a.wanted_running ? t("admin.stop") : t("admin.start"), a.wanted_running ? "x" : "fwd", async () => {
           try { await change("PUT", `/apps/${enc(a.id)}/running`, { on: !a.wanted_running }); redraw(); } catch (e) { failed(e); }
         }),

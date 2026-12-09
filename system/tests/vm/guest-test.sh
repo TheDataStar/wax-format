@@ -364,6 +364,11 @@ j=$(JOBL "$(ACTC install_addon '{"source":"drive-usb1/vmweb-0.1.0.deltos-addon",
 info "install_addon of a $(( $(stat -c %s $VA/vmweb-0.1.0.deltos-addon) / 1024 )) kB add-on, image loaded and started healthy, took $(( $(date +%s) - t0 )) s"
 AU=deltos-addon-vmweb-web.service; AC=deltos-vmweb-web
 echo "$j" | grep -q '"state":"done"' || { journalctl -b -u $AU --no-pager | tail -30; podman images; podman ps -a; } >> "$OUT" 2>&1
+# the platform's own cost, measured (docs/addon-platform.md §11): what its
+# packages take on disk and what each
+# container adds beside the add-on's own server (conmon and catatonit)
+PODMAN_PKGS="podman crun conmon catatonit netavark aardvark-dns golang-github-containers-common golang-github-containers-image libsubid4 libyajl2"
+echo "platform_packages_installed_kib=$(dpkg-query -W -f '${Installed-Size}\n' $PODMAN_PKGS 2>/dev/null | awk '{s+=$1} END {print s+0}')" >> $M
 check "an add-on installs through shelld: its image loaded under the box's tag, its unit written and running" bash -c "echo '$j' | grep -q '\"state\":\"done\"' && podman image exists localhost/deltos/vmweb/web:0.1.0 && [ -f /etc/systemd/system/$AU ] && systemctl is-active --quiet $AU && systemctl is-enabled --quiet $AU"
 check "it serves its page on its loopback port, 127.0.0.1:30000" bash -c "curl -s --max-time 10 http://127.0.0.1:30000/ | grep -q 'Served by a DeltOS add-on'"
 check "and on no other address" bash -c "! curl -s --max-time 5 http://10.42.0.1:30000/"
@@ -371,6 +376,9 @@ check "and on no other address" bash -c "! curl -s --max-time 5 http://10.42.0.1
 check "deltd is told where the add-on answers: vmweb.deltos.lan on port 30000" python3 -c "
 import json; r=[a for a in json.load(open('/etc/deltos/addon-routes.json'))['apps'] if a['id']=='vmweb']
 assert r and r[0]['host']=='vmweb' and r[0]['port']==30000 and r[0]['running'], r"
+check "its permission joins the role editor's list, given to teachers as its manifest asks" bash -c "[ \"\$(G $J/admin https /roles)\" = 200 ] && python3 -c \"
+import json; v=json.load(open('$J/admin.out')); assert 'vmweb.use' in v['permissions']
+assert 'vmweb.use' in [r for r in v['items'] if r['name']=='teacher'][0]['permissions']\""
 check "the admin's launcher lists the add-on" bash -c "[ \"\$(G $J/admin https /launcher)\" = 200 ] && grep -q '\"vmweb.deltos.lan\"' $J/admin.out"
 check "without the box's door a phone gets the box's own page, never the add-on (403)" bash -c "[ \"\$($P curl -s --max-time 10 --cacert $CA -o /tmp/nodoor.html -w %{http_code} https://vmweb.deltos.lan/)\" = 403 ] && grep -q 'Open this add-on from DeltOS' /tmp/nodoor.html"
 code=$(W $J/admin https POST /apps/vmweb/open); AURL=$(jf $J/admin.out "['url']"); echo "# open: $code $AURL" >> "$OUT"
@@ -380,6 +388,13 @@ check "the phone follows it and the add-on's page comes through deltd over HTTPS
 check "the address works once only" bash -c "[ \"\$($P curl -s --max-time 10 --cacert $CA -o /dev/null -w %{http_code} '$AURL')\" = 403 ]"
 check "the door cookie is the add-on host's own: __Host-, no Domain" bash -c "grep -q '__Host-deltos-app' $J/door && ! grep -q '^\.deltos.lan' $J/door"
 CPID=$(podman inspect -f '{{.State.Pid}}' $AC 2>/dev/null)
+{ echo "addon_conmon_rss_kib=$(ps -o rss= -C conmon | awk '{s+=$1} END {print s+0}')"
+  echo "addon_init_rss_kib=$(ps -o rss= -p $CPID | awk '{print $1+0}')"
+  echo "addon_server_rss_kib=$(ps -o rss= --ppid $CPID | awk '{s+=$1} END {print s+0}')"
+  echo "addon_unit_memory_bytes=$(systemctl show -p MemoryCurrent --value $AU)"
+  echo "addon_container_storage_kib=$(du -sk /var/lib/containers/storage 2>/dev/null | cut -f1)"
+  echo "addon_bundle_bytes=$(stat -c %s $VA/vmweb-0.1.0.deltos-addon)"; } >> $M
+
 check "its server runs as an unprivileged user from the containers' range, with no capabilities" bash -c "[ \"\$(stat -c %u /proc/$CPID)\" -ge 2147483647 ] && grep -q '^CapEff:[[:space:]]*0000000000000000' /proc/$CPID/status"
 check "its memory is limited to the manifest's guard (64 MiB) and its processes to 256" bash -c "[ \"\$(systemctl show -p ControlGroup --value $AU)\" ] && [ \"\$(podman inspect -f '{{.HostConfig.Memory}} {{.HostConfig.PidsLimit}}' $AC)\" = '67108864 256' ]"
 r=$(SA "{\"call\":\"list\",\"listing\":\"services\",\"session\":\"$ADMIN_COOKIE\",\"over_https\":true}"); echo "# $r" >> "$OUT"
@@ -406,6 +421,7 @@ r=$(ACTC remove_addon '{"id":"vmweb","keep_data":false}'); echo "# $r" >> "$OUT"
 j=$(echo "$r" | grep -q '"job"' && JOBL "$r" || echo "$r"); echo "# $j" >> "$OUT"
 check "removing the add-on stops it and takes its unit, image, network and firewall rule" bash -c "! systemctl is-active --quiet $AU && [ ! -e /etc/systemd/system/$AU ] && ! podman image exists localhost/deltos/vmweb/web:0.1.0 && ! podman network exists deltos-vmweb && ! nft list table inet deltos_addons | grep -q drop && [ ! -e /usr/lib/deltos/apps/vmweb ]"
 r=$(ACTC remove_addon '{"id":"platform","keep_data":false}'); j=$(echo "$r" | grep -q '"job"' && JOBL "$r" || echo "$r"); echo "# $j" >> "$OUT"
+check "its permission leaves the role editor's list and every role with it" bash -c "[ \"\$(G $J/admin https /roles)\" = 200 ] && ! grep -q vmweb.use $J/admin.out"
 check "and then the platform add-on" bash -c "[ ! -e /usr/lib/deltos/apps/platform ]"
 rm -f /run/deltos/drives/usb1/*.deltos-addon*
 # System updates (docs/shelld.md section 3.5): the box's own ARM64 programs,

@@ -9,11 +9,18 @@ upstream = "Podman under systemd (G1); deltd as the proxy (G2)"
 min_profile = "classroom"
 
 [resources]
+# Measured 2026-12-09 on the emulated 2 GB aarch64 box (stage 36 VM run,
+# 334/334). The platform runs nothing of its own between add-ons: its one
+# unit is the firewall, a oneshot. Each running add-on adds conmon (2,156 kB
+# resident) and catatonit (508 kB) beside its own server; the busybox test
+# add-on's whole unit was charged 8,056,832 bytes. The floor is that, rounded
+# up to 8 MiB. Storage is the podman package closure Ubuntu 24.04 installs:
+# 51,416 KiB. Provisional, not measured, until a real board is: emulated.
 evidence = "provisional"
-min_ram_bytes = 805306368       # 768 MiB, contract §6 "G1 + G2"
-min_storage_bytes = 8589934592  # 8 GiB, contract §6 "G1 + G2"
+min_ram_bytes = 8388608
+min_storage_bytes = 52649984
 arch = "any"
-basis = "Contract §6 provisional row 'G1 + G2 (orchestrator, proxy)': a number to argue with, not a measurement."
+basis = "Emulated 2 GB aarch64 box, 2026-12-09: one running add-on's unit charge (8,056,832 B) and the podman packages (51,416 KiB). Replaces contract §6's 768 MiB / 8 GiB, written for a Docker engine and Caddy."
 
 [run]
 # Podman under systemd (docs/addon-platform.md §3, §11): no daemon of its
