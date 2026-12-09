@@ -8,6 +8,9 @@ pub mod capacity;
 pub mod compose;
 pub mod fit;
 pub mod manifest;
+// the box measures itself on Linux only; the desktop apps use deltlib, and so
+// this crate, on Windows and macOS too
+#[cfg(target_os = "linux")]
 pub mod measure;
 pub mod routes;
 
