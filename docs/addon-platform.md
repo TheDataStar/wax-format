@@ -434,6 +434,10 @@ What stage 34 built, and the small choices made while building it
     saw only "Please enter your password again" with nothing to type it
     into.
   - **Go back** names the version it goes back to and asks first.
+- **`roll_back_addon` is a job** now, like install and update: it starts
+  the kept version and waits for its health check, which took over two
+  minutes on the emulated box, longer than `deltd`'s 90 s wait for an
+  answer from shelld.
 - **Checked on the emulated box** (VM recipe): an update to 0.2.0 serves
   the new page, also through the door already open; an update whose server
   never passes its health check (`vmweb` 0.3.0 listens where its check

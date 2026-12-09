@@ -145,9 +145,11 @@ impl Action {
         }
     }
 
-    /// Installs and updates can take minutes (image archives): a job.
+    /// Installs and updates can take minutes (image archives), and so can
+    /// going back, which starts the kept version and waits for its health
+    /// check (over two minutes on the emulated box): a job.
     pub fn is_long(&self) -> bool {
-        matches!(self, Action::InstallAddon { .. } | Action::UpdateAddon { .. })
+        matches!(self, Action::InstallAddon { .. } | Action::UpdateAddon { .. } | Action::RollBackAddon { .. })
     }
 
     pub fn canonical_args(&self) -> String {

@@ -432,9 +432,11 @@ j=$(JOBL "$(ACTC update_addon '{"source":"drive-usb1/vmweb-0.3.0.deltos-addon","
 info "an update that never passes its health check was given up after $(( $(date +%s) - t0 )) s"; v=$(VL)
 check "an update that never passes its health check fails and the version before serves again" bash -c "echo '$j' | grep -q '\"state\":\"failed' && systemctl is-active --quiet $AU && curl -s --max-time 10 http://127.0.0.1:30000/ | grep -q 'version 0.2.0' && [ '$v' = '0.2.0 0.1.0' ]"
 check "and nothing of the broken version is left: no image, no programs" bash -c "! podman image exists localhost/deltos/vmweb/web:0.3.0 && [ ! -e /usr/lib/deltos/apps/vmweb/0.3.0 ]"
-r=$(ACT roll_back_addon '{"id":"vmweb","version":"0.1.0"}' "$ADMIN_COOKIE" true); echo "# $r" >> "$OUT"
+t0=$(date +%s)
+r=$(JOBL "$(ACT roll_back_addon '{"id":"vmweb","version":"0.1.0"}' "$ADMIN_COOKIE" true)"); echo "# $r" >> "$OUT"
+info "roll_back_addon to 0.1.0 took $(( $(date +%s) - t0 )) s"
 until_t 120 bash -c "systemctl is-active --quiet $AU && curl -s --max-time 5 http://127.0.0.1:30000/ | grep -q 'version 0.1.0'"; v=$(VL)
-check "the admin goes back to 0.1.0 and it serves" bash -c "echo '$r' | grep -q '\"ok\"' && curl -s --max-time 5 http://127.0.0.1:30000/ | grep -q 'version 0.1.0' && [ '$v' = '0.1.0 0.2.0' ]"
+check "the admin goes back to 0.1.0 (a job) and it serves" bash -c "echo '$r' | grep -q '\"state\":\"done\"' && curl -s --max-time 5 http://127.0.0.1:30000/ | grep -q 'version 0.1.0' && [ '$v' = '0.1.0 0.2.0' ]"
 r=$(ACTC remove_addon '{"id":"vmweb","keep_data":true}'); echo "# $r" >> "$OUT"
 j=$(echo "$r" | grep -q '"job"' && JOBL "$r" || echo "$r"); echo "# $j" >> "$OUT"
 check "removing the add-on stops it and takes its unit, images, network and firewall rule" bash -c "! systemctl is-active --quiet $AU && [ ! -e /etc/systemd/system/$AU ] && ! podman image exists localhost/deltos/vmweb/web:0.1.0 && ! podman image exists localhost/deltos/vmweb/web:0.2.0 && ! podman network exists deltos-vmweb && ! nft list table inet deltos_addons | grep -q drop && [ ! -e /usr/lib/deltos/apps/vmweb ]"

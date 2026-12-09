@@ -650,7 +650,9 @@ fn an_add_on_installs_updates_rolls_back_stops_and_is_removed() {
     let notes = apps["apps"].as_array().unwrap().iter().find(|a| a["id"] == "notes").unwrap().clone();
     assert_eq!((notes["version"].as_str(), notes["previous"].as_str()), (Some("0.2.0"), Some("0.1.0")));
     assert_eq!(notes["host"], "notes.deltos.lan", "Box settings shows where it opens");
-    b.act(&b.admin, "roll_back_addon", json!({ "id": "notes", "version": "0.1.0" })).unwrap();
+    // going back starts the kept version and waits for its health check: a job
+    let j = b.act(&b.admin, "roll_back_addon", json!({ "id": "notes", "version": "0.1.0" })).unwrap();
+    assert_eq!(b.wait(&b.admin, &j)["state"], "done");
     assert_eq!(addons::Register::load(&lay).unwrap().apps["notes"].version, "0.1.0");
 
     assert!(b.runtime.calls().iter().any(|c| c == "load localhost/deltos/notes/app:0.2.0"));
