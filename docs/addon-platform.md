@@ -364,6 +364,16 @@ What stage 34 built, and the small choices made while building it
   - The box's own small pages on an add-on's host: "Open this add-on from
     DeltOS" (403, no door), "switched off" (503), "not answering" (502),
     each with a link home. `/.deltos/` is the box's and never forwarded.
+- **The add-on's permissions** go to `identityd` (`set_app_permissions`,
+  `docs/identityd.md` §5.6): shelld sends every installed add-on's
+  `defines` after each add-on action and when it starts; a new one goes
+  into the built-in bundles its `seed_bundles` names, once, and leaves every
+  bundle when its add-on is removed. The role editor composes roles from
+  them. The routes file lists which are secure-only, and `deltd` names
+  those to the add-on only over HTTPS with a secure session.
+- **Restart and log** in Health and services take an add-on's service by
+  the name the listing gives it, `<id>/<service>` (`restart_service`,
+  `service_log`), only for a unit shelld wrote.
 - **The WebOS** lists the add-ons from `GET /launcher` under "Add-ons" in
   the launcher, the home screen's apps and search everything. One opens in
   a **new browser tab** (decided under delegation: an add-on is a whole

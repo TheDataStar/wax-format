@@ -484,11 +484,10 @@ impl Shell {
                 let name = req.get("name").and_then(Value::as_str).unwrap_or("");
                 let reg = addons::Register::load(&self.cfg.addons).map_err(internal)?;
                 let ms = addons::installed_manifests(&self.cfg.addons, &reg, None).map_err(internal)?;
-                let m = ms
-                    .iter()
-                    .find(|m| m.id == name && m.run.form == deltos_apps::manifest::RunForm::Systemd)
+                let au = reg.apps.iter().map(|(k, v)| (k.clone(), v.units.clone())).collect();
+                let unit = crate::services::unit_of(&ms, &au, name)
                     .ok_or_else(|| Failure::new("invalid_request", format!("no service {name:?} on this box")))?;
-                let lines = self.cfg.units.log(&m.run.entry, crate::services::LOG_LINES).map_err(|e| Failure::new("internal", e))?;
+                let lines = self.cfg.units.log(&unit, crate::services::LOG_LINES).map_err(|e| Failure::new("internal", e))?;
                 Ok(json!({ "name": name, "lines": lines }))
             }
             "wifi" => {
@@ -582,8 +581,11 @@ fn run(cfg: &Config, jobs: &Mutex<BTreeMap<String, Job>>, finished: &Mutex<VecDe
         }
         Authz::Service(z) => {
             let reg = addons::Register::load(&cfg.addons).map_err(|e| Failure::new(e.code(), e.to_string()));
-            reg.and_then(|reg| addons::installed_manifests(&cfg.addons, &reg, None).map_err(|e| Failure::new(e.code(), e.to_string())))
-                .and_then(|ms| crate::services::perform(&ms, cfg.units.as_ref(), z).map_err(|(c, d)| Failure::new(&c, d)))
+            reg.and_then(|reg| {
+                let ms = addons::installed_manifests(&cfg.addons, &reg, None).map_err(|e| Failure::new(e.code(), e.to_string()))?;
+                let au = reg.apps.iter().map(|(k, v)| (k.clone(), v.units.clone())).collect();
+                crate::services::perform(&ms, &au, cfg.units.as_ref(), z).map_err(|(c, d)| Failure::new(&c, d))
+            })
         }
         Authz::Storage(z) => crate::storage::perform(cfg.mounter.as_ref(), &cfg.drives, z).map_err(|(c, d)| Failure::new(&c, d)),
         Authz::Power(z) => crate::power::perform(cfg.host.as_ref(), cfg.units.as_ref(), z).map_err(|(c, d)| Failure::new(&c, d)),
@@ -599,9 +601,12 @@ fn run(cfg: &Config, jobs: &Mutex<BTreeMap<String, Job>>, finished: &Mutex<VecDe
         .map_err(|(c, d)| Failure::new(&c, d)),
         Authz::Addon(z) => {
             let mut progress = |s: &str| set_job(jobs, &w.job, |j| j.state = s.into());
-            addons::perform(&cfg.addons, z, &cfg.sources(), &cfg.trust, &addons::Measured(&cfg.addons), cfg.runtime.as_ref(), &mut progress)
+            let r = addons::perform(&cfg.addons, z, &cfg.sources(), &cfg.trust, &addons::Measured(&cfg.addons), cfg.runtime.as_ref(), &mut progress)
                 .map(|o| serde_json::to_value(o).unwrap())
-                .map_err(|e| Failure::new(e.code(), e.to_string()))
+                .map_err(|e| Failure::new(e.code(), e.to_string()));
+            // whatever happened, identityd's list follows what is installed
+            sync_app_permissions(cfg);
+            r
         }
     };
     let (result, detail) = match &r {
@@ -740,5 +745,25 @@ fn serve_conn(conn: UnixStream, shell: &Shell) -> std::io::Result<()> {
         let mut v = shell.answer(line.trim_end()).to_string();
         v.push('\n');
         w.write_all(v.as_bytes())?;
+    }
+}
+
+/// Tell `identityd` the permissions every installed add-on defines, so they
+/// can be put in roles (docs/addon-platform.md §15). The same however often
+/// it is sent; sent after every add-on action and when shelld starts.
+pub fn sync_app_permissions(cfg: &Config) -> bool {
+    let perms = match addons::app_permissions(&cfg.addons) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("deltos-shelld: add-on permissions not read: {e}");
+            return false;
+        }
+    };
+    match cfg.identityd.call(&json!({ "call": "set_app_permissions", "permissions": perms })) {
+        Ok(_) => true,
+        Err(e) => {
+            eprintln!("deltos-shelld: add-on permissions not given to identityd: {e:?}");
+            false
+        }
     }
 }

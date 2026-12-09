@@ -118,7 +118,9 @@ pub const DELTD_CALLS: &[&str] = &[
 
 /// `deltos-shelld`'s second check (privilege boundary §5 step 6) and the
 /// ticket redemption (§6 step 3). Nothing that writes a profile.
-pub const SHELLD_CALLS: &[&str] = &["session", "has_permission", "redeem_ticket"];
+/// And the permissions installed add-ons define, which only shelld, the
+/// program that installs them, sets (docs/addon-platform.md §15).
+pub const SHELLD_CALLS: &[&str] = &["session", "has_permission", "redeem_ticket", "set_app_permissions"];
 
 pub fn allowed(caller: Caller, call: &str) -> bool {
     match caller {
@@ -236,6 +238,7 @@ fn dispatch(r: &Register, call: &str, q: &Value) -> Result<Value, Error> {
             to(r.class_progress(&ctx(q)?, &s("token")?, &s("class")?, &arg::<Vec<ProgressItem>>(q, "items")?)?)
         }
         "record_progress" => to(r.record_progress(&arg::<ProgressBy>(q, "by")?, &arg::<NewEvent>(q, "event")?)?),
+        "set_app_permissions" => to(r.set_app_permissions(&arg::<Vec<crate::register::AppPermission>>(q, "permissions")?)?),
         "redeem_ticket" => to(r.redeem_ticket(&s("token")?, &s("ticket")?, &s("action")?, &s("args_digest")?)?),
         _ => Err(Error::Invalid(format!("no call {call:?}"))),
     }

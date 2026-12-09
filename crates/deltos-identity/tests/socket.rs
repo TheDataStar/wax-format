@@ -54,10 +54,13 @@ fn shelld_may_only_check_sessions_and_redeem_tickets() {
         let v = answer(&reg, Caller::Shelld, &json!({ "call": call }).to_string());
         assert_eq!(v["error"]["code"], "permission_denied", "{call}");
     }
-    for call in ["session", "has_permission", "redeem_ticket"] {
-        let v = answer(&reg, Caller::Shelld, &json!({ "call": call, "token": "x", "permission": "p", "ticket": "t", "action": "a", "args_digest": "d" }).to_string());
+    for call in ["session", "has_permission", "redeem_ticket", "set_app_permissions"] {
+        let v = answer(&reg, Caller::Shelld, &json!({ "call": call, "token": "x", "permission": "p", "ticket": "t", "action": "a", "args_digest": "d", "permissions": [] }).to_string());
         assert_ne!(v["error"]["code"], "permission_denied", "{call}");
     }
+    // the add-ons' permissions are shelld's to set, never deltd's
+    let v = answer(&reg, Caller::Deltd, &json!({ "call": "set_app_permissions", "permissions": [] }).to_string());
+    assert_eq!(v["error"]["code"], "permission_denied");
     let v = answer(&reg, Caller::Deltd, "not json");
     assert_eq!(v["error"]["code"], "invalid_request");
 }

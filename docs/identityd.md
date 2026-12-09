@@ -61,7 +61,7 @@ One JSON object per line each way. A request is `{"call": "<name>", ...}`; the a
 | Caller | Calls |
 |---|---|
 | `deltd` (user `deltos-deltd`) | `session`, `session_for_partition`, `tap_list`, `password_allowed`, `sign_in_password`, `sign_in_card`, `sign_in_device`, `sign_in_tap`, `sign_out`, `sign_out_everywhere`, `issue_card`, `list_devices`, `remove_device`, `create_profile`, `list_members`, `list_profiles` (everyone but the guest, for an admin over a secure session; added 2026-11-29), the role editor's `catalogue`, `list_roles`, `put_role`, `delete_role`, `update_profile` and `remove_profile` (all `admin.console` over a secure session; added 2026-11-29, §5.2), `guest_access` and `set_guest_access` (`admin.console`, secure; added 2026-11-30, §5.3), `list_classes`, `create_class`, `rename_class` and `delete_class` (`admin.console`, secure; added 2026-11-30, §5.5), `issue_guest_card` (the one Guest's card, while Guest access is on, `profile.manage` box-wide; added 2026-11-30), `change_password`, `set_password`, `issue_ticket`, `confirm_action` (a change `deltd` makes itself, such as pairing another box: a secure session holding the named permission box-wide and the password asked again, the first try without a password answered `confirmation_required`; added 2026-11-30, `docs/fleet.md`), `record_progress`, `holds` (does this session's person hold a permission at a scope), `class_progress` (deltd API §6.6: for a class's teacher over a secure session, which of the class's students opened or completed each page asked about, and nothing else) |
-| `deltos-shelld` (user `deltos-shelld`, once it exists) | `session`, `has_permission`, `redeem_ticket` only: its second check (privilege boundary §5 step 6) and ticket redemption. It can write nothing. |
+| `deltos-shelld` (user `deltos-shelld`) | `session`, `has_permission`, `redeem_ticket`: its second check (privilege boundary §5 step 6) and ticket redemption; and `set_app_permissions` (2026-12-08, §5.6), the permissions installed add-ons define. It writes nothing about a person. |
 | anyone else | disconnected before a byte is read |
 
 Calls that act on a browser carry a `ctx`: `https`, `kiosk`, `peer` (for rate limits only, never stored), and the `browser` and `session` cookies the browser sent.
@@ -144,6 +144,16 @@ Until now a class was only a name typed onto a person (`class_or_group`) and ont
 - **Removing** is only for a class no one is in and no one holds a role for; `deltd` drops the lists given to it and a notice for it. No password is asked again: nothing about a person is lost.
 - Calls `list_classes`, `create_class`, `rename_class`, `delete_class`: `admin.console` box-wide, secure session.
 
+### 5.6 Add-ons' own permissions (2026-12-08, schema 5)
+
+An add-on defines permissions of its own in its manifest (`[[defines]]`, contract §4.1, §15), such as `media.watch`. Schema 5 adds `app_permissions` (`permission`, `app`, `summary`, `secure_only`). Decided under delegation:
+
+- **Only `deltos-shelld` sets them**, the program that installs add-ons, with one call, `set_app_permissions`, carrying every installed add-on's list. shelld sends it after every add-on action and when it starts, so the two never disagree for long and a missed call heals itself.
+- **The catalogue** the role editor composes from is base DeltOS's permissions and these.
+- **Seeding happens once**: a permission new to the box is put in the built-in bundles its manifest's `seed_bundles` names (never `admin`, who holds everything; never Guest for a secure-only one). An admin's later change to a bundle is kept the next time the list is sent.
+- **Removed with the add-on**: a permission no installed add-on defines leaves the catalogue and every bundle.
+- Base DeltOS's names, a name defined twice and a name outside `a-z 0-9 . _` are refused. Guest cannot be given an add-on's secure-only permission by hand either.
+
 ### 5.1 A class signing in at once (measured 2026-11-22)
 
 `examples/signin_burst.rs` signs in N people at the same moment while
@@ -209,5 +219,5 @@ Once per box, after the network settings (`docs/box-radio-and-boot.md` §4):
 | `entry_viewed` and progress events through the session (contract §5.2) | `deltd` (deltd API step 3) |
 | Clearing a person's pack storage on the kiosk at sign-out (`clear_kiosk_partition`) | `deltos-shelld` (privilege boundary §9) |
 | Admin alerts on repeated failed sign-ins (F15) | Track F (F15) |
-| Sign-in for the other `*.deltos.lan` services (forward-auth hand-off from `identityd`) | Track G (G2) |
+| ~~Sign-in for the other `*.deltos.lan` services~~ Built 2026-12-08: `deltd` lets people into add-ons with a one-time code and checks every request against the live session (`docs/addon-platform.md` §15) | |
 | Measuring the rate limits and the password-hash time on the minimum spec | Track F with Track D |

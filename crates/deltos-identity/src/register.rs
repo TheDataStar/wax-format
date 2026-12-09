@@ -24,7 +24,9 @@ use crate::secret;
 /// schema-2 register's built-in `teacher` gains it when opened.
 /// 4 (2026-11-30): `classes`, the box's classes as records (docs/identityd.md
 /// §5.5), seeded from every class name already on a person or a grant.
-pub const SCHEMA_VERSION: i64 = 4;
+/// 5 (2026-12-08): `app_permissions`, the permissions installed add-ons
+/// define (contract §4.1, §15), set by `deltos-shelld` from what it installed.
+pub const SCHEMA_VERSION: i64 = 5;
 
 /// The built-in role bundles (contract §4.2's seed values). `admin` holds
 /// every permission, including ones apps add later, as a property of the
@@ -179,6 +181,18 @@ pub struct Grant {
 pub struct Held {
     pub permission: String,
     pub scope: Option<String>,
+}
+
+/// One permission an installed add-on defines (contract §15 `defines`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppPermission {
+    pub permission: String,
+    pub app: String,
+    pub summary: String,
+    #[serde(default)]
+    pub secure_only: bool,
+    #[serde(default)]
+    pub seed_bundles: Vec<String>,
 }
 
 /// A live session, as every caller sees it.
@@ -550,6 +564,17 @@ CREATE TABLE classes(
 );
 "#;
 
+/// The permissions installed add-ons define (schema 5): the catalogue an
+/// admin composes roles from is base DeltOS's and these.
+const APP_PERMISSIONS_SCHEMA: &str = r#"
+CREATE TABLE app_permissions(
+    permission  TEXT PRIMARY KEY,
+    app         TEXT NOT NULL,
+    summary     TEXT NOT NULL,
+    secure_only INTEGER NOT NULL
+);
+"#;
+
 /// Fill `classes` with every class name a person or a grant already uses.
 const CLASSES_SEED: &str = r#"
 INSERT OR IGNORE INTO classes
@@ -734,6 +759,7 @@ impl Register {
             c.execute_batch(SCHEMA)?;
             c.execute_batch(PROGRESS_SCHEMA)?;
             c.execute_batch(CLASSES_SCHEMA)?;
+            c.execute_batch(APP_PERMISSIONS_SCHEMA)?;
             c.execute("INSERT INTO meta VALUES ('schema_version', ?1)", [SCHEMA_VERSION.to_string()])?;
             for (name, all, perms) in SEED_ROLES {
                 c.execute("INSERT INTO roles VALUES (?1, 1, ?2)", params![name, *all as i64])?;
@@ -771,6 +797,12 @@ impl Register {
                 // 3 -> 4: classes as records, from the names already in use
                 c.execute_batch(&format!(
                     "BEGIN; {CLASSES_SCHEMA} {CLASSES_SEED} UPDATE meta SET value = '4' WHERE key = 'schema_version'; COMMIT;"
+                ))?;
+            }
+            if v < 5 {
+                // 4 -> 5: add-ons' own permissions, none until shelld sets them
+                c.execute_batch(&format!(
+                    "BEGIN; {APP_PERMISSIONS_SCHEMA} UPDATE meta SET value = '5' WHERE key = 'schema_version'; COMMIT;"
                 ))?;
             }
         }
@@ -1528,11 +1560,65 @@ impl Register {
         self.admin_session(ctx, token)?;
         let c = self.db();
         let mut all: BTreeSet<String> = BASE_PERMISSIONS.iter().map(|p| p.to_string()).collect();
-        let mut st = c.prepare("SELECT DISTINCT permission FROM role_permissions")?;
+        let mut st = c.prepare("SELECT permission FROM role_permissions UNION SELECT permission FROM app_permissions")?;
         for p in st.query_map([], |r| r.get::<_, String>(0))? {
             all.insert(p?);
         }
         Ok(all.into_iter().collect())
+    }
+
+    /// Set the permissions installed add-ons define, all at once (called by
+    /// `deltos-shelld` after every add-on change and when it starts, so it
+    /// is the same however often it is called). A permission new to the box
+    /// is put in the built-in bundles its add-on names (contract §4.2
+    /// `seed_bundles`), once: an admin's later change to a bundle stays. A
+    /// permission no add-on defines any more leaves every bundle.
+    pub fn set_app_permissions(&self, perms: &[AppPermission]) -> Result<()> {
+        let mut seen = BTreeSet::new();
+        for p in perms {
+            let ok = (3..=64).contains(&p.permission.len())
+                && p.permission.contains('.')
+                && p.permission.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._".contains(&b));
+            if !ok || BASE_PERMISSIONS.contains(&p.permission.as_str()) {
+                return Err(Error::Invalid(format!("{:?} cannot be an add-on's permission", p.permission)));
+            }
+            if !seen.insert(p.permission.clone()) {
+                return Err(Error::Invalid(format!("{} is defined twice", p.permission)));
+            }
+            valid_text(&p.summary, "summary", 200)?;
+        }
+        let mut c = self.db();
+        let tx = c.transaction()?;
+        let before: BTreeSet<String> = {
+            let mut st = tx.prepare("SELECT permission FROM app_permissions")?;
+            let v = st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+            v
+        };
+        for gone in before.difference(&seen) {
+            tx.execute("DELETE FROM role_permissions WHERE permission = ?1", [gone])?;
+        }
+        tx.execute("DELETE FROM app_permissions", [])?;
+        for p in perms {
+            tx.execute(
+                "INSERT INTO app_permissions VALUES (?1, ?2, ?3, ?4)",
+                params![p.permission, p.app, p.summary, p.secure_only as i64],
+            )?;
+            if before.contains(&p.permission) {
+                continue;
+            }
+            for b in &p.seed_bundles {
+                // admin holds everything; Guest never a secure-only one
+                if b == "admin" || (b == "guest" && p.secure_only) {
+                    continue;
+                }
+                tx.execute(
+                    "INSERT OR IGNORE INTO role_permissions SELECT name, ?2 FROM roles WHERE name = ?1 AND built_in = 1",
+                    params![b, p.permission],
+                )?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn list_roles(&self, ctx: &Ctx, token: &str) -> Result<Vec<RoleView>> {
@@ -1570,7 +1656,12 @@ impl Register {
         // Guest is whoever is on the Wi-Fi: never signed in over HTTPS, so a
         // secure-only permission could never be used and is refused, not kept
         if name == "guest" {
-            if let Some(p) = permissions.iter().find(|p| crate::policy::is_secure_only(p)) {
+            let app_secure = |p: &str| -> bool {
+                self.db()
+                    .query_row("SELECT secure_only FROM app_permissions WHERE permission = ?1", [p], |r| r.get::<_, bool>(0))
+                    .unwrap_or(false)
+            };
+            if let Some(p) = permissions.iter().find(|p| crate::policy::is_secure_only(p) || app_secure(p)) {
                 return Err(Error::Invalid(format!("Guest never has a secure session, so cannot hold {p}")));
             }
         }

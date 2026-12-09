@@ -181,9 +181,15 @@ pub fn may_open(r: &Route, s: &Session, https: bool) -> bool {
     !r.requires.is_empty() && r.requires.iter().all(holds) && (!r.secure_only || (https && s.secure))
 }
 
-/// The add-on's own permissions the person holds, as `deltd` tells it.
-fn held(r: &Route, s: &Session) -> Vec<String> {
-    r.permissions.iter().filter(|p| s.permissions.contains("*") || s.permissions.contains(*p)).cloned().collect()
+/// The add-on's own permissions the person holds here, as `deltd` tells
+/// it: a secure-only one only over HTTPS with a secure session.
+fn held(r: &Route, s: &Session, https: bool) -> Vec<String> {
+    r.permissions
+        .iter()
+        .filter(|p| s.permissions.contains("*") || s.permissions.contains(*p))
+        .filter(|p| (https && s.secure) || !r.secure_permissions.contains(p))
+        .cloned()
+        .collect()
 }
 
 /// `deltos.lan` from `home.deltos.lan`.
@@ -439,7 +445,7 @@ async fn forward(upstream: IpAddr, route: &Route, s: &Session, host: &str, conn:
     set(h, "x-deltos-profile", &s.profile_id);
     // a name may be any language: sent as UTF-8, percent-encoded
     set(h, "x-deltos-name", &percent_encoding::utf8_percent_encode(&s.display_name, percent_encoding::NON_ALPHANUMERIC).to_string());
-    set(h, "x-deltos-permissions", &held(route, s).join(","));
+    set(h, "x-deltos-permissions", &held(route, s, conn.https).join(","));
     set(h, "x-deltos-secure", if conn.https && s.secure { "1" } else { "0" });
     if let Some(p) = conn.peer {
         set(h, "x-forwarded-for", &p.to_canonical().to_string());

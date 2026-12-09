@@ -275,6 +275,7 @@ requires = ["{id}.read"]
 [[defines]]
 name = "{id}.read"
 summary = "Read the notes"
+seed_bundles = ["teacher"]
 
 [sign_in]
 method = "forward_auth"
@@ -605,6 +606,22 @@ fn an_add_on_installs_updates_rolls_back_stops_and_is_removed() {
     let routes = deltos_apps::routes::read(&lay.routes).unwrap();
     let n = routes.by_host("notes").cloned().expect("a route for notes");
     assert_eq!((n.id.as_str(), n.port, n.running, n.requires.clone(), n.permissions.clone()), ("notes", 30000, true, vec!["notes.read".to_string()], vec!["notes.read".to_string()]));
+    // identityd hears its permission, put in the bundle its manifest names
+    let teacher_holds = || {
+        let roles = b.id.call(&json!({ "call": "list_roles", "ctx": { "https": true }, "token": b.admin })).unwrap();
+        roles.as_array().unwrap().iter().find(|r| r["name"] == "teacher").unwrap()["permissions"].as_array().unwrap().contains(&json!("notes.read"))
+    };
+    assert!(teacher_holds(), "the teacher bundle holds notes.read");
+    // its service restarts by the name the listing gives it, and its log reads
+    let j = b.wait(&b.admin, &b.act(&b.admin, "restart_service", json!({ "name": "notes/app" })).unwrap());
+    assert_eq!(j["state"], "done", "{j}");
+    assert!(b.units.restarted.lock().unwrap().contains(&"deltos-addon-notes-app.service".to_string()));
+    let l = b.shelld.call(&json!({ "call": "list", "listing": "service_log", "name": "notes/app", "session": b.admin, "over_https": true })).unwrap();
+    assert_eq!(l["lines"][0], "deltos-addon-notes-app.service: line 0");
+    // never a unit the box did not write
+    let j = b.wait(&b.admin, &b.act(&b.admin, "restart_service", json!({ "name": "notes/other" })).unwrap());
+    assert_eq!(j["state"], "failed");
+    assert_eq!(code(b.act(&b.admin, "restart_service", json!({ "name": "notes/a/b" }))), "invalid_request");
     // Health and services lists it beside the base services
     let sv = b.shelld.call(&json!({ "call": "list", "listing": "services", "session": b.admin, "over_https": true })).unwrap();
     let row = sv["services"].as_array().unwrap().iter().find(|s| s["name"] == "notes/app").cloned();
@@ -649,6 +666,7 @@ fn an_add_on_installs_updates_rolls_back_stops_and_is_removed() {
     assert!(calls.iter().any(|c| c == "network-rm deltos-notes") && calls.iter().any(|c| c == "rmi localhost/deltos/notes/app:0.1.0"), "{calls:?}");
     assert!(!addons::Register::load(&lay).unwrap().apps.contains_key("notes"));
     assert!(deltos_apps::routes::read(&lay.routes).unwrap().apps.is_empty(), "no route once removed");
+    assert!(!teacher_holds(), "its permission leaves with it");
 
     // put back, then removed with its data
     let j = b.act(&b.admin, "install_addon", json!({ "source": "incoming/notes-0.2.0.deltos-addon", "id": "notes", "version": "0.2.0" })).unwrap();

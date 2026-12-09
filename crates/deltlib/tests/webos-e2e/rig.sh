@@ -179,8 +179,8 @@ mkdir -p "$DIR/health"
 
 # --- two add-ons deltd is the proxy for (docs/addon-platform.md §8), both a
 # stand-in on loopback; on a box deltos-shelld writes this file from what it
-# installed. "notes" needs a permission students hold (an add-on's own
-# permissions cannot be granted yet); "vault" only over HTTPS, for admins.
+# installed. "notes" needs a permission students already hold, so no role
+# changes for the check; "vault" only over HTTPS, for admins.
 python3 -I "$HERE/addon.py" 30000 >"$DIR/addon.log" 2>&1 & echo $! > "$DIR/addon.pid"
 cat > "$DIR/addon-routes.json" <<'ROUTES'
 {"schema":1,"apps":[

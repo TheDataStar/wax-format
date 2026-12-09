@@ -396,6 +396,22 @@ impl Register {
     }
 }
 
+/// The permissions every installed add-on defines, for `identityd`'s
+/// `set_app_permissions` (docs/addon-platform.md §15).
+pub fn app_permissions(layout: &Layout) -> Result<serde_json::Value> {
+    let reg = Register::load(layout)?;
+    let mut out = Vec::new();
+    for m in installed_manifests(layout, &reg, None)?.iter().filter(|m| m.kind == Kind::Addon) {
+        for p in &m.defines {
+            out.push(serde_json::json!({
+                "permission": p.name, "app": m.id, "summary": p.summary,
+                "secure_only": p.secure_only, "seed_bundles": p.seed_bundles,
+            }));
+        }
+    }
+    Ok(serde_json::Value::Array(out))
+}
+
 /// Write the routes file again from the register as it is (at start, so a
 /// box updated from a release that wrote none gets one).
 pub fn refresh_routes(layout: &Layout) -> Result<()> {

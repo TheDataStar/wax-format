@@ -258,6 +258,15 @@ fn run(a: Args) -> Result<(), String> {
     if let Err(e) = addons::refresh_routes(&cfg.addons) {
         eprintln!("deltos-shelld: the add-on routes could not be written: {e}");
     }
+    // and identityd hears what the installed add-ons' permissions are
+    // (a few tries: it may still be starting; the next add-on action sends
+    // them again in any case)
+    for _ in 0..5 {
+        if deltos_shelld::server::sync_app_permissions(&cfg) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
     let shell = Shell::new(cfg, services);
 
     let _ = std::fs::remove_file(&a.socket);

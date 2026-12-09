@@ -36,6 +36,9 @@ pub struct Route {
     pub secure_only: bool,
     /// The permissions it defines, the ones `deltd` tells it the person holds.
     pub permissions: Vec<String>,
+    /// Those of them held only with a secure session (contract §4.2).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub secure_permissions: Vec<String>,
     pub sign_in: SignInMethod,
     /// Whether the admin has it running; a stopped one says so, never forwards.
     pub running: bool,
@@ -71,6 +74,7 @@ pub fn route_of(m: &AppManifest, loopback_port: u16, running: bool) -> Option<Ro
         requires: reach.requires.clone(),
         secure_only: reach.secure_only,
         permissions: m.defines.iter().map(|p| p.name.clone()).collect(),
+        secure_permissions: m.defines.iter().filter(|p| p.secure_only).map(|p| p.name.clone()).collect(),
         sign_in: m.sign_in.method,
         running,
     })
