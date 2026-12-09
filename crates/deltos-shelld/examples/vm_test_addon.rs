@@ -113,6 +113,7 @@ requires = ["vmweb.use"]
 [[defines]]
 name = "vmweb.use"
 summary = "Open the test add-on"
+seed_bundles = ["teacher"]
 
 [sign_in]
 method = "forward_auth"

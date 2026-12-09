@@ -210,7 +210,7 @@ The sweep found the hardware budget perfectly circular: Tracks D, G and H each d
 | **Feature** | **`min_ram_bytes`** | **`min_storage_bytes`** | **`gpu`** | **Gate** |
 |---|---|---|---|---|
 | Shell + baseline daemons | 384 MB | 4 GB | — | Every profile. Leaves headroom for one pack within the §2.1 minimum spec. |
-| G1 + G2 (orchestrator, proxy) | 768 MB | 8 GB | — | `classroom` and above. Previously uncosted at the cheapest profile that runs it. |
+| G1 + G2 (orchestrator, proxy) | 768 MB | 8 GB | — | `classroom` and above. Previously uncosted at the cheapest profile that runs it. **Replaced 2026-12-09 by a measurement on the emulated 2 GB aarch64 box (Podman under systemd, no engine or Caddy): 8 MiB per running add-on, 51,416 KiB installed** (`docs/addon-platform.md` §16); still provisional until a real board. |
 | D5 small model (1–3B, Q4) | 3 GB | 6 GB | `preferred` | Measured RAM ≥ 4 GB. |
 | D5 larger model (7–8B, Q4) | 8 GB | 12 GB | `preferred` | Measured RAM ≥ 16 GB. |
 

@@ -413,6 +413,7 @@ impl Shell {
                             "version": m.version,
                             "previous": r.and_then(|r| r.previous.clone()),
                             "wanted_running": r.map(|r| r.wanted_running),
+                            "host": m.reach.as_ref().and_then(|x| x.host.as_ref()).map(|h| format!("{h}.deltos.lan")),
                         })
                     })
                     .collect();

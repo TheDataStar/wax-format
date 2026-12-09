@@ -638,6 +638,7 @@ fn an_add_on_installs_updates_rolls_back_stops_and_is_removed() {
     let apps = b.shelld.call(&json!({ "call": "list", "listing": "addons", "session": b.admin, "over_https": true })).unwrap();
     let notes = apps["apps"].as_array().unwrap().iter().find(|a| a["id"] == "notes").unwrap().clone();
     assert_eq!((notes["version"].as_str(), notes["previous"].as_str()), (Some("0.2.0"), Some("0.1.0")));
+    assert_eq!(notes["host"], "notes.deltos.lan", "Box settings shows where it opens");
     b.act(&b.admin, "roll_back_addon", json!({ "id": "notes", "version": "0.1.0" })).unwrap();
     assert_eq!(addons::Register::load(&lay).unwrap().apps["notes"].version, "0.1.0");
 

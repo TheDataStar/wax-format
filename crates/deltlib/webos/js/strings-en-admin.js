@@ -368,6 +368,7 @@ export default {
   "admin.addons.noneOffered.more": "Add-on bundles on a plugged-in drive show here.",
   "admin.running": "running",
   "admin.stopped": "stopped",
+  "admin.openAddon": "Open",
   "admin.start": "Start",
   "admin.stop": "Stop",
   "admin.removeApp": "Remove {name}?",
