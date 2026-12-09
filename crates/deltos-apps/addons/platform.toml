@@ -5,7 +5,7 @@ version = "0.1.0"
 kind = "addon"
 summary = "Runs add-on apps in their own containers and gives each one its address under deltos.lan."
 licence = "Apache-2.0"
-upstream = "Docker Engine + Compose (G1), reverse proxy (G2)"
+upstream = "Podman under systemd (G1); deltd as the proxy (G2)"
 min_profile = "classroom"
 
 [resources]
@@ -16,18 +16,17 @@ arch = "any"
 basis = "Contract §6 provisional row 'G1 + G2 (orchestrator, proxy)': a number to argue with, not a measurement."
 
 [run]
-# The orchestrator itself: a systemd unit, the one add-on allowed to be one.
-# Docker's engine runs as root; how far that is acceptable is open (§10).
+# Podman under systemd (docs/addon-platform.md §3, §11): no daemon of its
+# own. Its one unit is the add-on firewall every add-on unit needs.
 form = "systemd"
-entry = "deltos-platform.service"
-listens = [{ port = 8443, proto = "tcp", bind = "loopback" }]
+entry = "deltos-addons-firewall.service"
 
 [sign_in]
 method = "none"
 
 [health]
 probe = "systemd"
-target = "deltos-platform.service"
+target = "deltos-addons-firewall.service"
 
 [backup]
 paths = ["/var/lib/deltos/apps/platform/config/"]

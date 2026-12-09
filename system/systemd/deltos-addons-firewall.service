@@ -1,0 +1,22 @@
+# The add-on firewall (docs/addon-platform.md §6): keeps every add-on whose
+# manifest does not ask for the internet ([run] internet = true) from
+# reaching past the box. deltos-shelld writes /etc/deltos/addons.nft when
+# an add-on is installed, updated, rolled back or removed and restarts this
+# unit; at boot it loads before any add-on starts (each add-on's units are
+# After= and Requires= it). Until the first add-on, there is no file and
+# nothing to load.
+[Unit]
+Description=DeltOS add-on firewall
+Documentation=https://github.com/TheDataStar/wax-format/blob/main/docs/addon-platform.md
+ConditionPathExists=/var/lib/deltos/identity/identity.sqlite
+ConditionPathExists=/etc/deltos/addons.nft
+After=deltos-uplink-firewall.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/deltos/addons.nft
+ExecStop=-/usr/sbin/nft delete table inet deltos_addons
+
+[Install]
+WantedBy=deltos-box.target

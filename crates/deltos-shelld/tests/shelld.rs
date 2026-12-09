@@ -38,6 +38,7 @@ struct Box_ {
     units: Arc<FakeUnits>,
     mounter: Arc<FakeMounter>,
     host: Arc<FakeHost>,
+    runtime: Arc<deltos_shelld::runtime::Recorded>,
 }
 
 /// iw and ip: the box's own radio (wlan0, the hotspot) and a USB adapter
@@ -210,7 +211,8 @@ impl Box_ {
             b.append_data(&mut h, name, data).unwrap();
         };
         add("deltos-app.toml", manifest.as_bytes());
-        add("compose.yaml", b"services: {}\n");
+        add("compose.yaml", COMPOSE.as_bytes());
+        add("images/app.oci.tar", b"an OCI archive");
         add("LICENCE", b"MIT\n");
         for (n, d) in extra {
             add(n, d);
@@ -226,6 +228,20 @@ impl Box_ {
         std::fs::write(self.sources().join(format!("{file}.minisig")), sig.into_string()).unwrap();
     }
 }
+
+/// The Compose file every test bundle carries: one service, watched, on
+/// one port, with one volume (docs/addon-platform.md §4).
+const COMPOSE: &str = r#"volumes:
+  files:
+services:
+  app:
+    image: app
+    command: ["/bin/busybox", "httpd", "-f", "-p", "8080"]
+    ports: ["8080"]
+    volumes: ["files:/srv"]
+    healthcheck:
+      test: ["CMD", "/bin/busybox", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+"#;
 
 fn manifest(id: &str, version: &str, evidence: &str) -> String {
     let res = if evidence == "open" {
@@ -314,6 +330,7 @@ fn start_with(deltd_uids: Vec<u32>, trust: Option<bool>) -> Box_ {
     let mounter = Arc::new(FakeMounter::default());
     let host = Arc::new(FakeHost::default());
     std::fs::create_dir_all(root.join("drives")).unwrap();
+    let runtime = Arc::new(deltos_shelld::runtime::Recorded::default());
     let cfg = Config {
         identityd: deltos_identity::Client::with_connections(&id_shelld, 2),
         log: ActionLog::open(&root.join("actions.log")).unwrap(),
@@ -337,16 +354,18 @@ fn start_with(deltd_uids: Vec<u32>, trust: Option<bool>) -> Box_ {
         update_folders: vec![("incoming".into(), root.join("incoming"))],
         vitals_root: root.join("no-proc"),
         health_db: Some(root.join("health.sqlite")),
+        runtime: runtime.clone(),
         radios: Arc::new(FakeRadios),
     };
     let shell = Shell::new(cfg, Box::new(deltos_backup::restore::NoServices));
+    let _ = &runtime;
     let sock = root.join("shelld.sock");
     let l = UnixListener::bind(&sock).unwrap();
     std::thread::spawn(move || deltos_shelld::serve(l, shell));
 
     let id = deltos_identity::Client::with_connections(&id_deltd, 2);
     let admin = sign_in(&id, "admin", &admin_pw, true);
-    Box_ { shelld: Client::new(&sock), id, admin, admin_pw, key, dir, units, mounter, host }
+    Box_ { shelld: Client::new(&sock), id, admin, admin_pw, key, dir, units, mounter, host, runtime }
 }
 
 fn start() -> Box_ {
@@ -508,6 +527,37 @@ fn the_box_joins_a_school_network_on_its_second_radio() {
 }
 
 #[test]
+fn an_add_on_whose_compose_file_asks_for_power_or_cannot_run_is_not_installed() {
+    let b = start();
+    let lay = b.layout();
+    // a Compose file asking for the box's powers: refused before anything is placed
+    let bad = COMPOSE.replace("    image: app\n", "    image: app\n    privileged: true\n");
+    let mut t = tar::Builder::new(Vec::new());
+    for (n, d) in [("deltos-app.toml", manifest("notes", "0.1.0", "provisional")), ("compose.yaml", bad), ("LICENCE", "MIT\n".into()), ("images/app.oci.tar", "x".into())] {
+        let mut h = tar::Header::new_gnu();
+        h.set_size(d.len() as u64);
+        h.set_mode(0o644);
+        h.set_cksum();
+        t.append_data(&mut h, n, d.as_bytes()).unwrap();
+    }
+    b.write_signed("notes-0.1.0.deltos-addon", &t.into_inner().unwrap());
+    let j = b.wait(&b.admin, &b.act(&b.admin, "install_addon", json!({ "source": "incoming/notes-0.1.0.deltos-addon", "id": "notes", "version": "0.1.0" })).unwrap());
+    assert!(j["error"]["detail"].as_str().unwrap().contains("privileged is refused"), "{j}");
+    assert!(!lay.programs.join("notes").exists() && !addons::Register::load(&lay).unwrap().apps.contains_key("notes"));
+    assert!(!b.runtime.calls().iter().any(|c| c.contains("notes")), "nothing loaded or started");
+
+    // one that cannot start is taken back out whole
+    b.bundle("notes-0.1.0.deltos-addon", &manifest("notes", "0.1.0", "provisional"), &[]);
+    *b.runtime.fail_on.lock().unwrap() = Some("start deltos-addon-notes".into());
+    let j = b.wait(&b.admin, &b.act(&b.admin, "install_addon", json!({ "source": "incoming/notes-0.1.0.deltos-addon", "id": "notes", "version": "0.1.0" })).unwrap());
+    assert_eq!(j["state"], "failed", "{j}");
+    assert!(!lay.programs.join("notes").exists() && !addons::Register::load(&lay).unwrap().apps.contains_key("notes"));
+    assert!(!lay.units.join("deltos-addon-notes-app.service").exists());
+    let calls = b.runtime.calls();
+    assert!(calls.iter().any(|c| c == "stop deltos-addon-notes-app.service") && calls.iter().any(|c| c == "rmi localhost/deltos/notes/app:0.1.0"), "{calls:?}");
+}
+
+#[test]
 fn an_add_on_installs_updates_rolls_back_stops_and_is_removed() {
     let b = start();
     b.bundle("notes-0.1.0.deltos-addon", &manifest("notes", "0.1.0", "provisional"), &[("images/app.tar", b"oci")]);
@@ -522,6 +572,23 @@ fn an_add_on_installs_updates_rolls_back_stops_and_is_removed() {
     let lay = b.layout();
     assert!(lay.programs.join("notes/0.1.0/images/app.tar").is_file());
     assert!(lay.data.join("notes").is_dir());
+    // it runs (docs/addon-platform.md): its image loaded under the box's own
+    // tag, its network, a unit written and started, the firewall keeping it
+    // off the internet, a loopback port, its volume's folder
+    let unit = std::fs::read_to_string(lay.units.join("deltos-addon-notes-app.service")).unwrap();
+    assert!(unit.contains("\"--publish=127.0.0.1:30000:8080/tcp\"") && unit.contains("localhost/deltos/notes/app:0.1.0"), "{unit}");
+    assert!(lay.data.join("notes/data/files").is_dir());
+    let calls = b.runtime.calls();
+    for want in ["load localhost/deltos/notes/app:0.1.0", "network deltos-notes dla", "firewall 1", "reload", "start deltos-addon-notes-app.service"] {
+        assert!(calls.iter().any(|c| c.starts_with(want)), "{want}: {calls:?}");
+    }
+    let r = addons::Register::load(&lay).unwrap();
+    assert_eq!(r.apps["notes"].ports.get("app"), Some(&30000));
+    assert!(std::fs::read_to_string(&lay.firewall).unwrap().contains(" drop"));
+    // Health and services lists it beside the base services
+    let sv = b.shelld.call(&json!({ "call": "list", "listing": "services", "session": b.admin, "over_https": true })).unwrap();
+    let row = sv["services"].as_array().unwrap().iter().find(|s| s["name"] == "notes/app").cloned();
+    assert_eq!(row.as_ref().map(|r| (r["unit"].clone(), r["kind"].clone())), Some((json!("deltos-addon-notes-app.service"), json!("addon"))), "{sv}");
     assert!(!lay.programs.join(".staging").read_dir().unwrap().any(|_| true), "staging is left empty");
     // installing it again is refused: update it instead
     let j = b.act(&b.admin, "install_addon", json!({ "source": "incoming/notes-0.1.0.deltos-addon", "id": "notes", "version": "0.1.0" })).unwrap();
@@ -537,9 +604,14 @@ fn an_add_on_installs_updates_rolls_back_stops_and_is_removed() {
     b.act(&b.admin, "roll_back_addon", json!({ "id": "notes", "version": "0.1.0" })).unwrap();
     assert_eq!(addons::Register::load(&lay).unwrap().apps["notes"].version, "0.1.0");
 
+    assert!(b.runtime.calls().iter().any(|c| c == "load localhost/deltos/notes/app:0.2.0"));
+    assert!(std::fs::read_to_string(lay.units.join("deltos-addon-notes-app.service")).unwrap().contains("app:0.1.0"), "the unit runs the version gone back to");
+    assert_eq!(addons::Register::load(&lay).unwrap().apps["notes"].ports.get("app"), Some(&30000), "a service keeps its port");
+
     // stop it
     b.act(&b.admin, "set_addon_running", json!({ "id": "notes", "on": false })).unwrap();
     assert!(!addons::Register::load(&lay).unwrap().apps["notes"].wanted_running);
+    assert_eq!(b.runtime.calls().last().map(String::as_str), Some("stop deltos-addon-notes-app.service"));
 
     // the platform cannot go while notes stands on it
     let r = b.act_confirmed(&b.admin, &b.admin_pw, "remove_addon", json!({ "id": "platform", "keep_data": true })).unwrap_err();
@@ -551,6 +623,9 @@ fn an_add_on_installs_updates_rolls_back_stops_and_is_removed() {
     b.act_confirmed(&b.admin, &b.admin_pw, "remove_addon", json!({ "id": "notes", "keep_data": true })).unwrap();
     assert!(!lay.programs.join("notes").exists());
     assert!(lay.data.join("notes/note.txt").is_file());
+    assert!(!lay.units.join("deltos-addon-notes-app.service").exists());
+    let calls = b.runtime.calls();
+    assert!(calls.iter().any(|c| c == "network-rm deltos-notes") && calls.iter().any(|c| c == "rmi localhost/deltos/notes/app:0.1.0"), "{calls:?}");
     assert!(!addons::Register::load(&lay).unwrap().apps.contains_key("notes"));
 
     // put back, then removed with its data

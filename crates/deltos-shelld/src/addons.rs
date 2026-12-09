@@ -15,9 +15,12 @@
 //! manifest is checked against the id and version the admin chose and the fit
 //! check is run, and only then is it renamed into place and registered.
 //!
-//! Starting and stopping the add-on's containers is G1's (the platform
-//! add-on, stage 5), not built yet. Until then the register records whether
-//! the admin wants each add-on running, and G1 will read it.
+//! Running it (`docs/addon-platform.md`, stage 34): an add-on whose manifest
+//! says `form = "compose"` has its Compose file checked against the subset a
+//! box accepts before anything is placed; once registered its images are
+//! loaded, its network made, one systemd unit per service written and the
+//! add-on firewall rewritten, through a [`Runtime`]. systemd then starts and
+//! watches the containers like any base service.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -26,7 +29,10 @@ use std::path::{Component, Path, PathBuf};
 
 use deltos_apps::fit::{self, Capability, Verdict};
 use deltos_apps::manifest::Kind;
+use deltos_apps::compose::{self, Plan};
 use deltos_apps::AppManifest;
+
+use crate::runtime::Runtime;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -68,6 +74,9 @@ pub enum Error {
     NoStorage(String),
     #[error("{0}")]
     Io(String),
+    /// The container runtime or systemd refused (`docs/addon-platform.md`).
+    #[error("{0}")]
+    Runtime(String),
 }
 
 impl Error {
@@ -81,6 +90,7 @@ impl Error {
             Error::Unmeasured(_) => "confirmation_required",
             Error::NoStorage(_) => "not_enough_storage",
             Error::Io(_) => "internal",
+            Error::Runtime(_) => "internal",
         }
     }
 }
@@ -292,6 +302,13 @@ pub struct Layout {
     pub data: PathBuf,
     /// `/var/lib/deltos/capability.json` (contract §9).
     pub capability: PathBuf,
+    /// Where each add-on service's systemd unit is written:
+    /// `/etc/systemd/system`.
+    pub units: PathBuf,
+    /// The add-on firewall: `/etc/deltos/addons.nft` (§6).
+    pub firewall: PathBuf,
+    /// `podman`, as the units name it.
+    pub podman: String,
 }
 
 impl Layout {
@@ -300,6 +317,9 @@ impl Layout {
             programs: root.join("usr/lib/deltos/apps"),
             data: root.join("var/lib/deltos/apps"),
             capability: root.join("var/lib/deltos/capability.json"),
+            units: root.join("etc/systemd/system"),
+            firewall: root.join("etc/deltos/addons.nft"),
+            podman: "/usr/bin/podman".into(),
         }
     }
     pub fn box_default() -> Layout {
@@ -326,6 +346,12 @@ pub struct Installed {
     /// Whether the admin wants it running; G1 (stage 5) acts on it.
     pub wanted_running: bool,
     pub installed_by: String,
+    /// Each service's loopback port (127.0.0.1:30000–30999, §6).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub ports: BTreeMap<String, u16>,
+    /// The systemd units written for it, in the file's order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub units: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -549,15 +575,16 @@ pub fn perform(
     sources: &dyn Sources,
     trust: &Trust,
     measure: &dyn Measure,
+    rt: &dyn Runtime,
     progress: &mut dyn FnMut(&str),
 ) -> Result<Outcome> {
     let by = a.by;
     match a.action {
         Action::InstallAddon { source, id, version, accept_unmeasured } => {
-            place(layout, &by, &source, &id, &version, accept_unmeasured, false, sources, trust, measure, progress)
+            place(layout, &by, &source, &id, &version, accept_unmeasured, false, sources, trust, measure, rt, progress)
         }
         Action::UpdateAddon { source, id, version, accept_unmeasured } => {
-            place(layout, &by, &source, &id, &version, accept_unmeasured, true, sources, trust, measure, progress)
+            place(layout, &by, &source, &id, &version, accept_unmeasured, true, sources, trust, measure, rt, progress)
         }
         Action::RollBackAddon { id, version } => {
             let mut reg = Register::load(layout)?;
@@ -569,7 +596,25 @@ pub fn perform(
                 return Err(Error::Io(format!("{id} {version} is in the register but its files are missing")));
             }
             let now = std::mem::replace(&mut i.version, version.clone());
-            i.previous = Some(now);
+            i.previous = Some(now.clone());
+            let dir = layout.bundle_dir(&id, &version);
+            let m = read_manifest(&dir)?;
+            if let Some(plan) = plan_of(&dir, &m)? {
+                if let Err(e) = activate(layout, rt, &mut reg, &id, &m, &plan) {
+                    // back onto the version that was running
+                    let i = reg.apps.get_mut(&id).expect("just read");
+                    i.version = now.clone();
+                    i.previous = Some(version.clone());
+                    let back = layout.bundle_dir(&id, &now);
+                    if let (Ok(bm), true) = (read_manifest(&back), true) {
+                        if let Ok(Some(bp)) = plan_of(&back, &bm) {
+                            let _ = activate(layout, rt, &mut reg, &id, &bm, &bp);
+                        }
+                    }
+                    reg.save(layout)?;
+                    return Err(e);
+                }
+            }
             reg.save(layout)?;
             Ok(Outcome::RolledBack { id, version })
         }
@@ -583,10 +628,17 @@ pub fn perform(
             if !needed_by.is_empty() {
                 return Err(Error::Invalid(format!("{id} is needed by {}; remove those first", needed_by.join(", "))));
             }
-            // out of the register first: a crash part-way leaves files but
-            // never a registered add-on with half its files gone
+            // its containers stop first, then it leaves the register: a crash
+            // part-way leaves files but never a registered add-on with half
+            // its files gone
+            let gone = reg.apps.get(&id).cloned().expect("checked above");
+            deactivate(layout, rt, &id, &gone)?;
             reg.apps.remove(&id);
             reg.save(layout)?;
+            write_firewall(layout, rt, &reg)?;
+            for v in std::iter::once(&gone.version).chain(gone.previous.as_ref()) {
+                remove_images(layout, rt, &id, v);
+            }
             remove_tree(&layout.programs.join(&id))?;
             if !keep_data {
                 remove_tree(&layout.data.join(&id))?;
@@ -597,6 +649,8 @@ pub fn perform(
             let mut reg = Register::load(layout)?;
             let i = reg.apps.get_mut(&id).ok_or_else(|| Error::NotFound(format!("{id} is not installed")))?;
             i.wanted_running = on;
+            let units = i.units.clone();
+            if on { rt.start(&units) } else { rt.stop(&units) }.map_err(Error::Runtime)?;
             reg.save(layout)?;
             Ok(Outcome::RunningSet { id, wanted_running: on })
         }
@@ -637,6 +691,7 @@ fn place(
     sources: &dyn Sources,
     trust: &Trust,
     measure: &dyn Measure,
+    rt: &dyn Runtime,
     progress: &mut dyn FnMut(&str),
 ) -> Result<Outcome> {
     let reg = Register::load(layout)?;
@@ -699,6 +754,10 @@ fn place(
         }
     }
 
+    // the Compose file a box accepts (addon-platform §4), checked before
+    // anything is placed
+    let plan = plan_of(&tree, &m)?;
+
     let cap = measure.capability()?;
     let installed = installed_manifests(layout, &reg, if update { Some(id) } else { None })?;
     let f = fit::check(&cap, &installed, std::slice::from_ref(&m), measure.free_storage_bytes()?);
@@ -730,11 +789,18 @@ fn place(
         set_mode(&data, 0o750)?;
     }
     let mut reg = Register::load(layout)?;
-    let (outcome, drop_version) = match current {
+    let (outcome, drop_version) = match current.clone() {
         None => {
             reg.apps.insert(
                 id.into(),
-                Installed { version: version.into(), previous: None, wanted_running: true, installed_by: by.into() },
+                Installed {
+                    version: version.into(),
+                    previous: None,
+                    wanted_running: true,
+                    installed_by: by.into(),
+                    ports: BTreeMap::new(),
+                    units: Vec::new(),
+                },
             );
             (Outcome::Installed { id: id.into(), version: version.into(), verdict: verdict.into() }, None)
         }
@@ -742,7 +808,14 @@ fn place(
             let old_prev = c.previous.clone();
             reg.apps.insert(
                 id.into(),
-                Installed { version: version.into(), previous: Some(c.version.clone()), wanted_running: c.wanted_running, installed_by: by.into() },
+                Installed {
+                    version: version.into(),
+                    previous: Some(c.version.clone()),
+                    wanted_running: c.wanted_running,
+                    installed_by: by.into(),
+                    ports: c.ports.clone(),
+                    units: c.units.clone(),
+                },
             );
             (
                 Outcome::Updated { id: id.into(), version: version.into(), previous: c.version, verdict: verdict.into() },
@@ -751,14 +824,210 @@ fn place(
         }
     };
     reg.save(layout)?;
+    if let Some(plan) = &plan {
+        progress("starting");
+        if let Err(e) = activate(layout, rt, &mut reg, id, &m, plan) {
+            match &current {
+                None => {
+                    // a fresh install that cannot run is taken back out whole
+                    if let Some(i) = reg.apps.get(id).cloned() {
+                        let _ = deactivate(layout, rt, id, &i);
+                    }
+                    reg.apps.remove(id);
+                    reg.save(layout)?;
+                    let _ = write_firewall(layout, rt, &reg);
+                    remove_images(layout, rt, id, version);
+                    remove_tree(&layout.programs.join(id))?;
+                }
+                Some(c) => {
+                    // an update that cannot run goes back to the version before
+                    reg.apps.insert(id.into(), c.clone());
+                    let back = layout.bundle_dir(id, &c.version);
+                    if let Ok(bm) = read_manifest(&back) {
+                        if let Ok(Some(bp)) = plan_of(&back, &bm) {
+                            let _ = activate(layout, rt, &mut reg, id, &bm, &bp);
+                        }
+                    }
+                    reg.save(layout)?;
+                    remove_images(layout, rt, id, version);
+                    remove_tree(&layout.bundle_dir(id, version))?;
+                }
+            }
+            return Err(e);
+        }
+        reg.save(layout)?;
+    } else if m.id == deltos_apps::manifest::PLATFORM_ID {
+        // the platform's one unit is the add-on firewall: load it now, so
+        // the platform is running before its first add-on
+        write_firewall(layout, rt, &reg)?;
+    }
     // keep the current and the previous version, no more (G1 keeps two)
     if let Some(v) = drop_version {
         if v != version {
             remove_tree(&layout.bundle_dir(id, &v))?;
+            remove_images(layout, rt, id, &v);
         }
     }
     progress("installed");
     Ok(outcome)
+}
+
+/// The checked Compose plan of an add-on run by Compose; `None` for one run
+/// by its own systemd unit (the platform).
+pub fn plan_of(dir: &Path, m: &AppManifest) -> Result<Option<Plan>> {
+    if m.run.form != deltos_apps::manifest::RunForm::Compose {
+        return Ok(None);
+    }
+    let file = dir.join(&m.run.entry);
+    let yaml = fs::read_to_string(&file).map_err(|e| Error::Invalid(format!("the bundle's {} cannot be read: {e}", m.run.entry)))?;
+    let mut images = Vec::new();
+    if let Ok(rd) = fs::read_dir(dir.join("images")) {
+        for e in rd.flatten() {
+            let n = e.file_name().to_string_lossy().into_owned();
+            if let Some(stem) = n.strip_suffix(".oci.tar") {
+                images.push(stem.to_string());
+            }
+        }
+    }
+    compose::check(&yaml, &images).map(Some).map_err(|e| Error::Invalid(format!("{} {}: {e}", m.id, m.run.entry)))
+}
+
+/// First and last loopback port an add-on service may be given (§6).
+pub const PORTS: std::ops::RangeInclusive<u16> = 30000..=30999;
+
+/// The box's memory guard for one add-on (§7): its measured peak if it has
+/// one, else twice its floor, else none it can say.
+pub fn memory_guard(m: &AppManifest) -> Option<u64> {
+    m.load.as_ref().and_then(|l| l.peak_ram_bytes).or(m.resources.min_ram_bytes.map(|r| r.saturating_mul(2)))
+}
+
+fn write_atomically(path: &Path, text: &str, mode: u32) -> Result<()> {
+    let dir = path.parent().expect("a file in a folder");
+    fs::create_dir_all(dir)?;
+    let tmp = dir.join(format!(".{}.tmp", path.file_name().unwrap().to_string_lossy()));
+    let mut f = fs::File::create(&tmp)?;
+    f.write_all(text.as_bytes())?;
+    f.sync_all()?;
+    set_mode(&tmp, mode)?;
+    fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+/// Make the registered add-on `id` run the version `m` describes: images,
+/// network, its folders, ports, units, firewall; then start it if the admin
+/// wants it running. Updates the register entry (the caller saves it).
+fn activate(layout: &Layout, rt: &dyn Runtime, reg: &mut Register, id: &str, m: &AppManifest, plan: &Plan) -> Result<()> {
+    let version = m.version.clone();
+    let dir = layout.bundle_dir(id, &version);
+    // ports: a service keeps the one it had; a new one takes the first free
+    let mut used: Vec<u16> = reg.apps.iter().filter(|(k, _)| k.as_str() != id).flat_map(|(_, i)| i.ports.values().copied()).collect();
+    let old = reg.apps.get(id).map(|i| i.ports.clone()).unwrap_or_default();
+    let mut ports = BTreeMap::new();
+    for s in plan.services.iter().filter(|s| s.port.is_some()) {
+        let p = match old.get(&s.name) {
+            Some(p) if !used.contains(p) => *p,
+            _ => PORTS.clone().find(|p| !used.contains(p)).ok_or_else(|| Error::NoStorage("every add-on port on this box is taken".into()))?,
+        };
+        used.push(p);
+        ports.insert(s.name.clone(), p);
+    }
+    let mut seen = Vec::new();
+    for s in &plan.services {
+        if !seen.contains(&s.image) {
+            rt.load_image(&dir.join("images").join(format!("{}.oci.tar", s.image)), &compose::image_tag(id, &s.image, &version)).map_err(Error::Runtime)?;
+            seen.push(s.image.clone());
+        }
+    }
+    rt.ensure_network(&compose::network_name(id), &compose::interface_name(id)).map_err(Error::Runtime)?;
+    let data = layout.data.join(id);
+    for s in &plan.services {
+        for (vol, _, _) in &s.volumes {
+            let v = data.join("data").join(vol);
+            if !v.exists() {
+                fs::create_dir_all(&v)?;
+                set_mode(&v, 0o750)?;
+            }
+        }
+    }
+    let data_dir = data.to_string_lossy().into_owned();
+    let host = m.reach.as_ref().and_then(|r| r.host.as_ref()).map(|h| format!("{h}.deltos.lan"));
+    let mut units = Vec::new();
+    for s in &plan.services {
+        let name = compose::unit_name(id, &s.name);
+        let text = compose::unit(
+            s,
+            &compose::UnitContext {
+                id,
+                version: &version,
+                podman: &layout.podman,
+                data_dir: &data_dir,
+                host_port: ports.get(&s.name).copied(),
+                memory_bytes: memory_guard(m),
+                host: host.as_deref(),
+            },
+        );
+        write_atomically(&layout.units.join(&name), &text, 0o644)?;
+        units.push(name);
+    }
+    // units of a service the new version no longer has
+    let before = reg.apps.get(id).map(|i| i.units.clone()).unwrap_or_default();
+    let dropped: Vec<String> = before.into_iter().filter(|u| !units.contains(u)).collect();
+    if !dropped.is_empty() {
+        rt.stop(&dropped).map_err(Error::Runtime)?;
+        for u in &dropped {
+            let _ = fs::remove_file(layout.units.join(u));
+        }
+    }
+    let entry = reg.apps.get_mut(id).ok_or_else(|| Error::NotFound(format!("{id} is not installed")))?;
+    entry.ports = ports;
+    entry.units = units.clone();
+    let wanted = entry.wanted_running;
+    write_firewall(layout, rt, reg)?;
+    rt.reload().map_err(Error::Runtime)?;
+    if wanted {
+        rt.start(&units).map_err(Error::Runtime)?;
+    }
+    Ok(())
+}
+
+/// Stop an add-on's containers and take its units and network away.
+fn deactivate(layout: &Layout, rt: &dyn Runtime, id: &str, i: &Installed) -> Result<()> {
+    if i.units.is_empty() {
+        return Ok(());
+    }
+    rt.stop(&i.units).map_err(Error::Runtime)?;
+    for u in &i.units {
+        match fs::remove_file(layout.units.join(u)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
+    }
+    rt.reload().map_err(Error::Runtime)?;
+    rt.remove_network(&compose::network_name(id)).map_err(Error::Runtime)
+}
+
+fn remove_images(layout: &Layout, rt: &dyn Runtime, id: &str, version: &str) {
+    let dir = layout.bundle_dir(id, version);
+    let names: Vec<String> = fs::read_dir(dir.join("images"))
+        .map(|rd| rd.flatten().filter_map(|e| e.file_name().to_string_lossy().strip_suffix(".oci.tar").map(String::from)).collect())
+        .unwrap_or_default();
+    for n in names {
+        let _ = rt.remove_image(&compose::image_tag(id, &n, version));
+    }
+}
+
+/// Write the add-on firewall from the register and load it (§6).
+fn write_firewall(layout: &Layout, rt: &dyn Runtime, reg: &Register) -> Result<()> {
+    let mut nets = Vec::new();
+    for (id, i) in &reg.apps {
+        if i.units.is_empty() {
+            continue;
+        }
+        let internet = read_manifest(&layout.bundle_dir(id, &i.version)).map(|m| m.run.internet).unwrap_or(false);
+        nets.push((compose::interface_name(id), internet));
+    }
+    write_atomically(&layout.firewall, &compose::firewall(&nets), 0o644)?;
+    rt.apply_firewall(&layout.firewall).map_err(Error::Runtime)
 }
 
 fn sum_text(s: &fit::Sum) -> String {

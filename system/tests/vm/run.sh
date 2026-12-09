@@ -9,11 +9,12 @@
 # IMG      Ubuntu 24.04 arm64 cloud image (ubuntu-24.04-server-cloudimg-arm64.img)
 # --debs   arm64 .debs the image lacks: linux-modules-extra-<its kernel>
 #          (mac80211_hwsim), hostapd, dnsmasq-base, iw, wpasupplicant,
-#          libpcsclite1, wireless-regdb
+#          libpcsclite1, wireless-regdb, and podman with what it needs
+#          (system/tests/vm/deb-closure.py lists them)
 # --bin-dir  aarch64 builds of deltd, deltos-capability, deltos-net-render, deltos-net-provision,
 #          deltos-identityd, deltos-identity-provision, deltos-tls-provision,
 #          deltos-backup, deltos-shelld, deltos-pack-check, deltos-healthd and the examples
-#          configure_ap_standin and vm_test_pack
+#          configure_ap_standin, vm_test_pack and vm_test_addon
 # --pack   any .wax pack holding a page that matches "evaporation"
 # --more-packs  a folder with moby.wax (an English book with "Ishmael") and
 #          kusamakura.wax (a Japanese book titled 草枕), both made from real
@@ -51,6 +52,7 @@ cp "$BIN/deltos-make-update" "$SH/bin/"
 cp "$BIN/examples/configure_ap_standin" "$SH/bin/" 2>/dev/null || cp "$BIN/configure_ap_standin" "$SH/bin/"
 # the throwaway signed test packs (deltos-shelld example; docs/shelld.md §7)
 cp "$BIN/examples/vm_test_pack" "$SH/bin/" 2>/dev/null || cp "$BIN/vm_test_pack" "$SH/bin/"
+cp "$BIN/examples/vm_test_addon" "$SH/bin/" 2>/dev/null || cp "$BIN/vm_test_addon" "$SH/bin/"
 # optional: identityd's sign-in burst measurement (deltos-identity example)
 cp "$BIN/examples/signin_burst" "$SH/bin/" 2>/dev/null || true
 # The virtual radio's kernel modules come from linux-modules-extra. Only the

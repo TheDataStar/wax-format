@@ -4,7 +4,7 @@
 #   shelld-call.py '{"call":"list","listing":"actions"}'
 import socket, sys
 s = socket.socket(socket.AF_UNIX)
-s.settimeout(30)
+s.settimeout(120)
 s.connect(sys.argv[2] if len(sys.argv) > 2 else "/run/deltos/shelld/shelld.sock")
 buf = b""
 try:

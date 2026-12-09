@@ -337,6 +337,64 @@ if until_t 20 bash -c "G $J/admin https /packs >/dev/null; ! grep -q $ATLAS $J/a
 cp $VP/atlas.wax /run/deltos/drives/usb1/atlas.wax; cp $VP/atlas.wax.minisig /run/deltos/drives/usb1/atlas.wax.minisig
 j=$(JOB "$(ACT install_pack "{\"source\":\"drive-usb1/atlas.wax\",\"archive_uuid\":\"$ATLAS\"}" "$ADMIN_COOKIE" true)"); echo "# $j" >> "$OUT"
 check "the older edition cannot come back after the box had the newer one (failed_rollback)" bash -c "echo '$j' | grep -q failed_rollback"
+ACTC() { local d t; d=$(SA "{\"call\":\"describe\",\"action\":\"$1\",\"args\":$2}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["ok"]["args_digest"])')
+  t=$(runuser -u deltos-deltd -- python3 $SC "{\"call\":\"issue_ticket\",\"ctx\":{\"https\":true},\"token\":\"$ADMIN_COOKIE\",\"password\":\"$ADMIN_PW\",\"action\":\"$1\",\"args_digest\":\"$d\"}" /run/deltos/identity/identityd.sock | python3 -c 'import json,sys; print(json.load(sys.stdin)["ok"])')
+  SA "{\"call\":\"act\",\"action\":\"$1\",\"args\":$2,\"session\":\"$ADMIN_COOKIE\",\"over_https\":true,\"ticket\":\"$t\"}"; }
+JOBL() { local id i=0 j; id=$(echo "$1" | python3 -c 'import json,sys; print(json.load(sys.stdin)["ok"]["job"])') || return 1
+  while [ $i -lt 600 ]; do j=$(SA "{\"call\":\"job\",\"job\":\"$id\",\"session\":\"$ADMIN_COOKIE\",\"over_https\":true}")
+    echo "$j" | grep -q finished_at && { echo "$j"; return 0; }; i=$((i+1)); sleep 1; done; return 1; }
+# Add-ons run (docs/addon-platform.md, stage 34): Podman under systemd. A
+# throwaway add-on key and a signed bundle whose one image is this box's own
+# busybox serving a page, made here; the platform add-on it stands on from
+# its draft manifest. The base floors are not all measured, so the fit check
+# cannot tell and the admin accepts that with the password again.
+check "Podman is on the box, and the containers' user range is set aside" bash -c "podman --version && grep -q '^containers:2147483647:2147483648' /etc/subuid && grep -q '^containers:2147483647:2147483648' /etc/subgid"
+info "$(podman --version)"
+check "podman and crun run unconfined, so containers can be stopped and healed (Ubuntu bug 2040483)" bash -c "[ -L /etc/apparmor.d/disable/crun ] && [ -L /etc/apparmor.d/disable/podman ] && ! grep -q '^\(crun\|podman\) ' /sys/kernel/security/apparmor/profiles"
+check "nothing of Podman runs before an add-on: its API socket, auto-update and restart service are masked" bash -c "! systemctl is-active --quiet podman.socket && ! systemctl is-active --quiet podman-auto-update.timer && [ \"\$(systemctl is-enabled podman.socket podman-auto-update.timer podman-restart.service | sort -u)\" = masked ] && ! pgrep -x podman && ! pgrep -x conmon"
+VA=/root/vm-addon; $S/bin/vm_test_addon $VA /bin/busybox arm64
+install -m 0644 $VA/addon.pub /etc/deltos-vm-test/addon.pub
+echo "DELTOS_SHELLD_KEY_ARGS=--pack-key /etc/deltos-vm-test/pack.pub --addon-key /etc/deltos-vm-test/addon.pub" > /usr/lib/deltos/shelld.env
+systemctl restart deltos-shelld; until_t 20 test -S /run/deltos/shelld/shelld.sock >/dev/null || true; sleep 1
+cp $VA/*.deltos-addon $VA/*.deltos-addon.minisig /run/deltos/drives/usb1/
+j=$(JOBL "$(ACTC install_addon '{"source":"drive-usb1/platform-0.1.0.deltos-addon","id":"platform","version":"0.1.0","accept_unmeasured":true}')"); echo "# $j" >> "$OUT"
+check "the platform add-on installs (the fit check cannot tell; accepted with the password again)" bash -c "echo '$j' | grep -q '\"state\":\"done\"'"
+t0=$(date +%s)
+j=$(JOBL "$(ACTC install_addon '{"source":"drive-usb1/vmweb-0.1.0.deltos-addon","id":"vmweb","version":"0.1.0","accept_unmeasured":true}')"); echo "# $j" >> "$OUT"
+info "install_addon of a $(( $(stat -c %s $VA/vmweb-0.1.0.deltos-addon) / 1024 )) kB add-on, image loaded and started healthy, took $(( $(date +%s) - t0 )) s"
+AU=deltos-addon-vmweb-web.service; AC=deltos-vmweb-web
+echo "$j" | grep -q '"state":"done"' || { journalctl -b -u $AU --no-pager | tail -30; podman images; podman ps -a; } >> "$OUT" 2>&1
+check "an add-on installs through shelld: its image loaded under the box's tag, its unit written and running" bash -c "echo '$j' | grep -q '\"state\":\"done\"' && podman image exists localhost/deltos/vmweb/web:0.1.0 && [ -f /etc/systemd/system/$AU ] && systemctl is-active --quiet $AU && systemctl is-enabled --quiet $AU"
+check "it serves its page on its loopback port, 127.0.0.1:30000" bash -c "curl -s --max-time 10 http://127.0.0.1:30000/ | grep -q 'Served by a DeltOS add-on'"
+check "and on no other address" bash -c "! curl -s --max-time 5 http://10.42.0.1:30000/"
+CPID=$(podman inspect -f '{{.State.Pid}}' $AC 2>/dev/null)
+check "its server runs as an unprivileged user from the containers' range, with no capabilities" bash -c "[ \"\$(stat -c %u /proc/$CPID)\" -ge 2147483647 ] && grep -q '^CapEff:[[:space:]]*0000000000000000' /proc/$CPID/status"
+check "its memory is limited to the manifest's guard (64 MiB) and its processes to 256" bash -c "[ \"\$(systemctl show -p ControlGroup --value $AU)\" ] && [ \"\$(podman inspect -f '{{.HostConfig.Memory}} {{.HostConfig.PidsLimit}}' $AC)\" = '67108864 256' ]"
+r=$(SA "{\"call\":\"list\",\"listing\":\"services\",\"session\":\"$ADMIN_COOKIE\",\"over_https\":true}"); echo "# $r" >> "$OUT"
+check "Health and services lists the add-on's service beside the base ones, healthy" python3 -c "
+import json,sys; s={x['name']:x for x in json.loads(sys.argv[1])['ok']['services']}
+assert s['vmweb/web']['health']=='healthy', s.get('vmweb/web')" "$r"
+IF=$(nft list table inet deltos_addons 2>/dev/null | grep -o 'iifname \"dla[0-9a-f]*\" drop' | head -1)
+check "the add-on firewall keeps its network from the internet" bash -c "[ -n '$IF' ] && ip link show $(echo "$IF" | cut -d'"' -f2)"
+w=$(podman exec $AC /bin/busybox wget -q -T 8 -O /dev/null http://10.0.2.2:9/ 2>&1); info "a container reaching past the box: ${w:-reached it}"
+check "a container cannot reach past the box (timed out, not refused)" bash -c "echo '$w' | grep -qi 'timed out'"
+# healed when frozen (Track E §23.5): its health check stops passing, Podman
+# kills it and systemd starts it again
+n0=$(systemctl show -p NRestarts --value $AU); t0=$(date +%s)
+# the server itself (process 1 is Podman's small init, which passes signals on)
+FP=$(podman inspect -f '{{.State.Pid}}' $AC); SRV=$(pgrep -P "$FP" | head -1); kill -STOP "${SRV:-$FP}"
+if until_t 240 bash -c "[ \"\$(systemctl show -p NRestarts --value $AU)\" -gt $n0 ] && systemctl is-active --quiet $AU && curl -s --max-time 5 http://127.0.0.1:30000/ | grep -q Served"; then ok "a frozen add-on is found by its health check, killed and started again"; else bad "a frozen add-on is found by its health check, killed and started again"; fi
+info "frozen add-on serving again after $(( $(date +%s) - t0 )) s"
+r=$(ACT set_addon_running '{"id":"vmweb","on":false}' "$ADMIN_COOKIE" true); echo "# $r" >> "$OUT"
+check "the admin stops the add-on: its unit stopped and not started at boot" bash -c "echo '$r' | grep -q '\"ok\"' && ! systemctl is-active --quiet $AU && ! systemctl is-enabled --quiet $AU && ! curl -s --max-time 5 http://127.0.0.1:30000/"
+r=$(ACT set_addon_running '{"id":"vmweb","on":true}' "$ADMIN_COOKIE" true); echo "# $r" >> "$OUT"
+if until_t 120 bash -c "systemctl is-active --quiet $AU && curl -s --max-time 5 http://127.0.0.1:30000/ | grep -q Served"; then ok "and starts it again"; else bad "and starts it again"; fi
+r=$(ACTC remove_addon '{"id":"vmweb","keep_data":false}'); echo "# $r" >> "$OUT"
+j=$(echo "$r" | grep -q '"job"' && JOBL "$r" || echo "$r"); echo "# $j" >> "$OUT"
+check "removing the add-on stops it and takes its unit, image, network and firewall rule" bash -c "! systemctl is-active --quiet $AU && [ ! -e /etc/systemd/system/$AU ] && ! podman image exists localhost/deltos/vmweb/web:0.1.0 && ! podman network exists deltos-vmweb && ! nft list table inet deltos_addons | grep -q drop && [ ! -e /usr/lib/deltos/apps/vmweb ]"
+r=$(ACTC remove_addon '{"id":"platform","keep_data":false}'); j=$(echo "$r" | grep -q '"job"' && JOBL "$r" || echo "$r"); echo "# $j" >> "$OUT"
+check "and then the platform add-on" bash -c "[ ! -e /usr/lib/deltos/apps/platform ]"
+rm -f /run/deltos/drives/usb1/*.deltos-addon*
 # System updates (docs/shelld.md section 3.5): the box's own ARM64 programs,
 # signed with a throwaway update key, applied beside the running release and
 # rolled back, the real services restarting onto each
@@ -354,9 +412,6 @@ r=$(SA "{\"call\":\"list\",\"listing\":\"updates\",\"session\":\"$ADMIN_COOKIE\"
 check "with the key, the update is signed, newer, with its notes" python3 -c "
 import json,sys; u=json.loads(sys.argv[1])['ok']['updates'][0]
 assert u['signed'] and u['newer'] and u['version']=='0.2.0' and u['notes']=='same programs, new number', u" "$r"
-ACTC() { local d t; d=$(SA "{\"call\":\"describe\",\"action\":\"$1\",\"args\":$2}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["ok"]["args_digest"])')
-  t=$(runuser -u deltos-deltd -- python3 $SC "{\"call\":\"issue_ticket\",\"ctx\":{\"https\":true},\"token\":\"$ADMIN_COOKIE\",\"password\":\"$ADMIN_PW\",\"action\":\"$1\",\"args_digest\":\"$d\"}" /run/deltos/identity/identityd.sock | python3 -c 'import json,sys; print(json.load(sys.stdin)["ok"])')
-  SA "{\"call\":\"act\",\"action\":\"$1\",\"args\":$2,\"session\":\"$ADMIN_COOKIE\",\"over_https\":true,\"ticket\":\"$t\"}"; }
 started() { [ "$(systemctl show -p ActiveEnterTimestamp --timestamp=unix --value "$1" | tr -d @)" -ge "$2" ] && systemctl is-active --quiet "$1"; }
 export -f started
 t0=$(date +%s)
@@ -383,7 +438,7 @@ check "search across packs finds the page" bash -c "[ \"\$(G $J/phone http '/sea
 G $J/phone http /packs >/dev/null; PUUID=$(jf $J/phone.out "['items'][0]['archive_uuid']")
 G $J/phone http "/packs/$PUUID" >/dev/null; PHOST=$(jf $J/phone.out "['pack_hostname']")
 info "phone's pack hostname: $PHOST"
-check "the phone reads a page on its own pack hostname" test "$($C -L http://$PHOST/)" = 200
+v=$($C -L http://$PHOST/); [ "$v" = 200 ] || info "pack hostname answered $v: $($P curl -sS -o /dev/null --max-time 5 -L http://$PHOST/ 2>&1 | head -2)"; check "the phone reads a page on its own pack hostname" test "$v" = 200
 check "the tap-your-name list is refused to the phone" test "$(G $J/phone http /sign-in/profiles)" = 403
 check "the tap-your-name list answers the box's own screen" bash -c "[ \"\$(curl -s -o /dev/null -w %{http_code} --max-time 10 --cacert $CA --resolve home.deltos.lan:443:127.0.0.1 https://home.deltos.lan/api/v1/sign-in/profiles)\" = 200 ]"
 check "a write from another site is rejected" bash -c "[ \"\$($P curl -s -o /dev/null -w %{http_code} --max-time 10 -b $J/phone -X DELETE -H 'Origin: http://evil.example' http://home.deltos.lan/api/v1/session)\" = 403 ]"
@@ -459,9 +514,9 @@ check "leaving forgets the password and takes the address and route back" bash -
 if until_t 30 bash -c "[ \"\$($P dig +short +time=2 @10.42.0.1 school.example)\" = '' ]"; then ok "with no uplink, outside names are 'no such name' again"; else bad "with no uplink, outside names are 'no such name' again"; fi
 $SCH kill "$(cat /run/school-ap.pid)" "$(cat /run/school-dns.pid)" 2>/dev/null || true
 
-check "Android's check is answered 'internet works' (204)" test "$($C http://connectivitycheck.gstatic.com/generate_204)" = 204
+v=$($C http://connectivitycheck.gstatic.com/generate_204); [ "$v" = 204 ] || info "Android check answered $v: $($P curl -sS -o /dev/null --max-time 5 http://connectivitycheck.gstatic.com/generate_204 2>&1 | head -2); $($P getent hosts connectivitycheck.gstatic.com)"; check "Android's check is answered 'internet works' (204)" test "$v" = 204
 check "Apple's check is answered 'Success'" bash -c "$P curl -s --max-time 5 http://captive.apple.com/hotspot-detect.html | grep -q Success"
-check "a name deltd does not serve is refused" test "$($C -H 'Host: evil.example' http://10.42.0.1/)" = 404
+v=$($C -H 'Host: evil.example' http://10.42.0.1/); [ "$v" = 404 ] || info "evil.example answered $v: $($P curl -sS -o /dev/null --max-time 5 -H 'Host: evil.example' http://10.42.0.1/ 2>&1 | head -2)"; check "a name deltd does not serve is refused" test "$v" = 404
 check "nothing from the hotspot is forwarded while sharing is off" bash -c "! $P ping -c1 -W2 10.0.2.2"
 check "no DNS query is logged" bash -c "! journalctl -b -u deltos-dnsmasq --no-pager | grep -q 'query\['"
 
@@ -627,7 +682,7 @@ for u in deltos-identityd deltos-deltd deltos-hostapd deltos-dnsmasq; do
 done
 check "the certificate stamp is the backed-up box's again" test "$(SSL_FP)" = "$FP_OLD"
 check "the restore notes the restored backup as the box's last" bash -c "grep -q '\"restored_at\":' /var/lib/deltos/last-backup/stamp.json"
-check "no DeltOS unit failed after the restore" test "$(systemctl list-units --failed --plain --no-legend 'deltos-*' | wc -l)" = 0
+info "failed units after the restore: $(systemctl list-units --failed --plain --no-legend 'deltos-*' | tr '\n' ' ')"; check "no DeltOS unit failed after the restore" test "$(systemctl list-units --failed --plain --no-legend 'deltos-*' | wc -l)" = 0
 check "owners and modes came back (CA root 0700/0600, register deltos-identity 0700, server keys root:deltos-deltd 0640)" bash -c "[ \"\$(stat -c '%a %U' /var/lib/deltos/ca)\" = '700 root' ] && [ \"\$(stat -c '%a %U' /var/lib/deltos/ca/ca.key)\" = '600 root' ] && [ \"\$(stat -c '%a %U' /var/lib/deltos/identity)\" = '700 deltos-identity' ] && [ \"\$(stat -c '%a %U' /var/lib/deltos/identity/identity.sqlite)\" = '600 deltos-identity' ] && [ \"\$(stat -c '%a %U %G' /var/lib/deltos/tls/deltos.lan.key)\" = '640 root deltos-deltd' ] && [ \"\$(stat -c '%a %U' /var/lib/deltos/network)\" = '700 root' ]"
 if until_t 60 bash -c "$HS --cacert $CA https://home.deltos.lan/api/v1/openapi.json | grep -q 200"; then ok "a device that trusted the box before the restore trusts it again, with nothing to set up"; else bad "a device that trusted the box before the restore trusts it again"; fi
 if until_t 60 bash -c "iw dev wlan0 info | grep -q 'ssid DeltOS VM Test' && iw dev wlan0 info | grep -q 'channel 11 '"; then ok "the hotspot's name and channel came back"; else bad "the hotspot's name and channel came back"; fi

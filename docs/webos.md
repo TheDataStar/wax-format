@@ -248,3 +248,10 @@ The QR check needs a QR reader: Python with `zxing-cpp` and `Pillow`, named by `
 31. **A mark in the top bar when the box needs its admin** (built 2026-12-08): the Overview's "Needs you", counted wherever the admin is (`js/needs.js`).
 32. **The health history in the support file** (built 2026-12-08): a week hour by hour and the services' events (`docs/shelld.md` §3.6).
 33. **The add-on platform, designed** (2026-12-08): `docs/addon-platform.md`; built in stages 34 to 36.
+34. **Add-ons run** (2026-12-08): a compose add-on installed from a drive runs
+    under Podman and systemd, one unit per service, on its own loopback
+    port, unprivileged, inside its memory guard and with no internet unless
+    its manifest asks; healed when it freezes; stopped and started from Box
+    settings' Add-ons; removed with nothing left (`docs/addon-platform.md`
+    §14). Its services show in Health and services. Opening one from the
+    WebOS comes with stage 35.

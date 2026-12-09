@@ -107,6 +107,9 @@ struct Args {
     /// support file (docs/shelld.md §3.6).
     #[arg(long, default_value = "/var/lib/deltos/health/health.sqlite")]
     health_db: PathBuf,
+    /// Podman, which runs add-ons' containers (docs/addon-platform.md).
+    #[arg(long, default_value = "/usr/bin/podman")]
+    podman: PathBuf,
 }
 
 /// The uid and primary gid of a user.
@@ -222,7 +225,11 @@ fn run(a: Args) -> Result<(), String> {
         deltd_uids: deltd,
         net: NetPaths { registry: a.net_registry, settings: deltos_net::Layout::new(a.net_settings) },
         backup,
-        addons: addons::Layout::under(&a.root),
+        addons: {
+            let mut l = addons::Layout::under(&a.root);
+            l.podman = a.podman.to_string_lossy().into_owned();
+            l
+        },
         addon_folders: folders,
         drives: DrivesDir(a.drives),
         trust,
@@ -239,6 +246,7 @@ fn run(a: Args) -> Result<(), String> {
         host: std::sync::Arc::new(deltos_shelld::power::System { timedatectl: a.timedatectl.clone(), date: a.date.clone(), systemctl: a.systemctl.clone() }),
         vitals_root: PathBuf::from("/"),
         health_db: Some(a.health_db.clone()),
+        runtime: std::sync::Arc::new(deltos_shelld::runtime::Podman { podman: a.podman.clone(), systemctl: a.systemctl.clone() }),
         radios: match &a.iw {
             Some(iw) => std::sync::Arc::new(deltos_shelld::wifi::Iw { iw: iw.clone(), ip: a.ip.clone() }),
             None => std::sync::Arc::new(deltos_shelld::wifi::Survey { systemctl: a.systemctl.clone(), dir: a.wifi_dir.clone() }),

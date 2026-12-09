@@ -5,6 +5,7 @@
 //! Design: `docs/base-addons-admin.md`.
 
 pub mod capacity;
+pub mod compose;
 pub mod fit;
 pub mod manifest;
 pub mod measure;

@@ -190,6 +190,10 @@ pub struct Run {
     /// Hardware it needs handed to it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub devices: Vec<Device>,
+    /// An add-on that needs the internet says so; without it the box's
+    /// firewall keeps its containers off it (`docs/addon-platform.md` §6).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub internet: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]

@@ -81,7 +81,7 @@ podman run --rm --name deltos-<id>-<service> --replace
   --userns=auto --cap-drop=all --security-opt=no-new-privileges
   --read-only --read-only-tmpfs
   --network=deltos-<id> --publish 127.0.0.1:<port>:<container port>
-  --volume /var/lib/deltos/apps/<id>/data/<volume>:<path>:Z
+  --volume /var/lib/deltos/apps/<id>/data/<volume>:<path>:U
   --memory=<limit> --pids-limit=<limit>
   --health-cmd=... --health-interval=... --health-on-failure=kill
   --sdnotify=healthy
@@ -257,3 +257,66 @@ Its `run` changes from a `deltos-platform.service` daemon to `form =
 | Which devices an add-on may be given, and how (`devices` in the manifest) | Track G, when the first add-on needs one |
 | GPU access for add-ons (`gpu = "required"`) | contract §13.2 "which accelerators" |
 | Add-ons on a box without `userns` support in its kernel | refused at the fit check; measured when a real board is tested |
+
+## 14. As built: stage 34 (2026-12-08)
+
+What stage 34 built, and the small choices made while building it
+(decided under delegation, each the recommended one):
+
+- **`deltos-apps::compose`** checks the Compose file against §4 (unknown
+  keys refused by name, an image the bundle does not carry refused, a
+  `healthcheck` required on every service, `depends_on` cycles refused) and
+  writes the unit of §3 for each service. A volume is mounted with `:U`
+  rather than `:Z`: Ubuntu runs AppArmor, not SELinux, and `:U` gives the
+  folder to the container's own user range, so an add-on writes its own
+  files and nobody else's.
+- **shelld** runs the add-on through one small seam (`runtime::Runtime`):
+  `Podman` on a box (`podman load`, `podman tag`, `podman network create`,
+  `systemctl`), `Recorded` in the tests and the browser rig, which have no
+  containers. An install checks the Compose file before the fit check,
+  then after registering loads the images, makes the network, takes the
+  first free port from 30000, writes the units and the firewall, and starts
+  the units, waiting for each to pass its first health check. If any of
+  that fails, a new install is undone completely and an update goes back
+  to the version that was running. `roll_back_addon` writes and starts the
+  kept version's units; `remove_addon` stops them and removes units,
+  images, network and firewall rule.
+- **The firewall** is its own unit, `deltos-addons-firewall.service`
+  (`nft -f /etc/deltos/addons.nft`, table `inet deltos_addons`), which
+  every add-on unit needs. Each add-on network's bridge is named
+  `dla` + 8 hex digits of its id (an interface name holds 15 bytes at
+  most), so the rule names the bridge, not an address range podman chose.
+- **Container user ranges**: `install.sh` sets aside
+  `containers:2147483647:2147483648` in `/etc/subuid` and `/etc/subgid`,
+  far above any person's or service's id, for `--userns=auto`.
+- **shelld's own sandbox** gains `AF_NETLINK` (podman reads the interfaces
+  when it makes a network); it still has no network of its own, and the
+  containers run under systemd, not under shelld.
+- **Health and services** lists each add-on service as `<id>/<service>`,
+  titled with the add-on's name, from the same systemd facts as the base
+  services.
+- **Ubuntu 24.04's AppArmor and Podman.** Ubuntu gives `podman` and
+  `crun` AppArmor profiles of their own that only name them, and Podman's
+  container profile accepts signals only from unconfined processes, so on
+  24.04 no container can be stopped, killed or healed at all
+  ([Launchpad 2040483](https://bugs.launchpad.net/bugs/2040483), unfixed in
+  24.04's packages; found on the emulated box). `install.sh` turns those two
+  naming profiles off (`/etc/apparmor.d/disable/`), so the runtime runs
+  unconfined as on every other distribution, and every container keeps
+  Podman's own confinement. A profile of the box's own for the containers
+  was tried and dropped: Podman's health checks then ran under `crun`'s
+  label and were refused the network.
+- **Podman's own services are masked**: its API socket (a root door the box
+  does not use), its registry auto-update and its restart-policy service.
+- **Podman ships in the system image** with the base packages (Ubuntu 24.04's
+  `podman` 4.9 and what it needs). Nothing of it runs until an add-on is
+  installed: there is no daemon. The `platform` add-on stays the draft
+  manifest of §11 until stage 36 measures it.
+- **The emulated ARM64 box** (`system/tests/vm`) installs the platform and a
+  test add-on whose one image is the box's own busybox serving a page
+  (`crates/deltos-shelld/examples/vm_test_addon.rs`), and checks that it
+  serves on 127.0.0.1:30000 only, runs as an unprivileged user with no
+  capabilities inside its memory guard, cannot reach past the box, is
+  killed and started again when frozen, stops and starts from
+  `set_addon_running`, and is removed with nothing left behind.
+

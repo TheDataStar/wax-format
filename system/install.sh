@@ -80,6 +80,35 @@ for f in "$HERE"/apps/*.toml; do install -m 0644 "$f" "$U/deltos/apps/"; done
 for f in "$HERE"/systemd/*; do install -m 0644 "$f" "$U/systemd/system/"; done
 install -m 0644 "$HERE/sysusers.d/deltos.conf" "$U/sysusers.d/deltos.conf"
 install -m 0644 "$HERE/tmpfiles.d/deltos.conf" "$U/tmpfiles.d/deltos.conf"
+# Add-ons run under Podman with --userns=auto (docs/addon-platform.md §3):
+# it takes each container's user range from the "containers" entries, far
+# above any person's or service's id. /etc/deltos holds the add-on firewall.
+install -d -m 0755 "$DEST/etc/deltos"
+for f in subuid subgid; do
+    touch "$DEST/etc/$f"
+    grep -q '^containers:' "$DEST/etc/$f" || echo "containers:2147483647:2147483648" >> "$DEST/etc/$f"
+done
+# Podman's own API socket, its registry auto-update and its restart-policy
+# service come enabled with the package; a box uses none of them (systemd
+# runs each add-on, images come only in signed bundles), so they are masked:
+# no root API door, nothing pulled from the internet.
+install -d "$DEST/etc/systemd/system"
+# Ubuntu 24.04 gives podman and crun AppArmor profiles of their own
+# ("podman" and "crun", which only name them), and Podman's container
+# profile accepts signals only from unconfined processes, so no container
+# could be stopped or healed (https://bugs.launchpad.net/bugs/2040483,
+# unfixed in 24.04's packages). Both run unconfined, as on every other
+# distribution; the containers keep Podman's own profile
+# (docs/addon-platform.md §14).
+AA_UNNAMED="podman crun"
+for p in $AA_UNNAMED; do
+    if [ -e "$DEST/etc/apparmor.d/$p" ]; then
+        install -d "$DEST/etc/apparmor.d/disable"
+        ln -sfn "/etc/apparmor.d/$p" "$DEST/etc/apparmor.d/disable/$p"
+    fi
+done
+PODMAN_UNITS="podman.socket podman.service podman-auto-update.timer podman-auto-update.service podman-restart.service"
+for u in $PODMAN_UNITS; do ln -sfn /dev/null "$DEST/etc/systemd/system/$u"; done
 
 if [ -n "$DEST" ]; then
     if [ "$ENABLE" = 1 ]; then
@@ -93,6 +122,12 @@ fi
 systemd-sysusers deltos.conf
 systemd-tmpfiles --create deltos.conf
 systemctl daemon-reload
+systemctl stop $PODMAN_UNITS 2>/dev/null || true
+for p in $AA_UNNAMED; do
+    if [ -e "/etc/apparmor.d/$p" ] && command -v apparmor_parser >/dev/null; then
+        apparmor_parser -R "/etc/apparmor.d/$p" 2>/dev/null || true
+    fi
+done
 if [ "$ENABLE" = 1 ]; then
     systemctl enable deltos-box.target
 fi
