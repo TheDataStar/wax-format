@@ -272,3 +272,9 @@ The QR check needs a QR reader: Python with `zxing-cpp` and `Pillow`, named by `
 38. **Video and music designed** (2026-12-09): the first real add-on,
     Jellyfin behind a door service of DeltOS's own, so nobody signs in to it
     twice (`docs/media-hub.md`).
+39. **The Video and music door built** (2026-12-09): `deltos-media-door`
+    finishes Jellyfin's setup itself, keeps the shared viewer and the curator
+    accounts, signs each person in as the right one from what `deltd` says,
+    puts the viewer's token in place of the curator's for anyone who may not
+    curate, and keeps the shared accounts from being signed out or their
+    passwords changed (`docs/media-hub.md` §3a).

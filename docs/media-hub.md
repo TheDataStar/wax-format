@@ -41,7 +41,7 @@ with an account per person as a later option. Decided:
 - **Two Jellyfin accounts**, both made by the add-on itself on its first
   start, neither typed by anyone:
   - `DeltOS` (viewer): plays, keeps its place; cannot change the library.
-  - `DeltOS admin` (curator): Jellyfin administrator, for whoever holds
+  - `DeltOS curator` (curator): Jellyfin administrator, for whoever holds
     `media.curate` (secure only, seeded to `teacher`).
 - **A small door service of DeltOS's own, `deltos-media-door`,** is the
   add-on's front service (it publishes the manifest's port; Jellyfin listens
@@ -72,6 +72,50 @@ with an account per person as a later option. Decided:
   as a second image in the bundle (`FROM scratch`, one binary), so the box
   still pulls nothing.
 
+### 3a. The door as built (stage 39, 2026-12-09)
+
+`crates/deltos-media-door`, tested against a stand-in Jellyfin that answers
+the calls the door makes with Jellyfin 10.11's shapes
+(`tests/door.rs`). What the build settled:
+
+- **Passwords first.** Both passwords are chosen and written
+  (`accounts.json`, mode 0600, written whole then renamed) *before* any
+  account is made with them, so a door stopped half way through setup finds
+  the same ones on its next start. 32 random bytes each.
+- **Setup steps:** `/System/Info/Public`; if `StartupWizardCompleted` is
+  false, `/Startup/Configuration` (en-US), `GET` then `POST /Startup/User`
+  (the curator), `/Startup/RemoteAccess` (remote access on, port mapping
+  off: Jellyfin is only reachable through the door), `/Startup/Complete`.
+  Then the curator signs in, and the viewer is made with `/Users/New` only if
+  it cannot sign in, so a viewer the curator deleted comes back on the next
+  start. A restart makes nothing new.
+- **A Jellyfin set up by hand is not taken over:** if the curator account
+  does not take the door's password, the door says so in its log and keeps
+  waiting; it never resets anything.
+- **The start page** stores `{Servers:[{Id, Name, ManualAddress,
+  LastConnectionMode: 2, UserId, AccessToken}]}` under the web player's
+  `jellyfin_credentials` key, the address from `X-Forwarded-Proto` /
+  `X-Forwarded-Host` that `deltd` sets, then goes to `/web/`. The curator's
+  token is only ever in a page for a person `deltd` says holds
+  `media.curate` with `X-DeltOS-Secure: 1` (the exact permission name, not a
+  name containing it).
+- **Demoted on every request.** Someone whose `media.curate` was taken away
+  (or who opened the add-on over plain HTTP) may still hold the curator's
+  token in their browser; for anyone who may not curate the door puts the
+  viewer's token in its place, in the four headers Jellyfin reads it from
+  and in the `api_key` query (the WebSocket's), so the curator's token is
+  worth nothing without the permission.
+- **Kept by the door:** `POST /Sessions/Logout` answers 204 without reaching
+  Jellyfin (one person's "sign out" would end everyone's shared session), and
+  `POST /Users/{id}/Password` and `/EasyPassword` are refused with 403 (only
+  the door knows the passwords; a changed one would lock the door out).
+- **Health:** `/.door/health` is 200 only once setup is done and Jellyfin's
+  own `/health` answers; `deltos-media-door check` asks it, for the image's
+  health check (a `FROM scratch` image has no `wget`).
+- **Licences:** the door runs inside the add-on, not on the base box, so its
+  outside crates' licences go in the bundle (stage 40), not in
+  `crates/deltlib/notices.json`.
+
 ## 4. The library
 
 - The admin chooses **which drive folders** the library reads, from Box
@@ -100,7 +144,7 @@ stays `open`, so the fit check says "cannot tell" and the admin is asked plainly
 | Stage | What |
 |---|---|
 | 38 | This design |
-| 39 | `deltos-media-door` (setup, the two accounts, the start page, pass-through), tested against a stand-in Jellyfin API |
+| 39 | **Built** (§3a): `deltos-media-door` (setup, the two accounts, the start page, pass-through), tested against a stand-in Jellyfin API |
 | 40 | The bundle: Jellyfin image by digest + the door image; the manifest; the VM recipe installs it, opens it through `deltd` as a student and as a teacher, plays a short test video by byte range, and measures it |
 | 41 | Library folders from drives (Box settings, shelld read-only mounts) |
 | later | An account per person (Track H §2), DeltOS search asking the library |
