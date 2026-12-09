@@ -80,6 +80,19 @@ async function change(method, path, body = {}, { working } = {}) {
   return follow(r.job);
 }
 
+/** Whether version a is newer than b: dotted numbers compared in turn. */
+export function newerVersion(a, b) {
+  const p = (v) => String(v).split(/[.+-]/).map((x) => (/^\d+$/.test(x) ? Number(x) : x));
+  const x = p(a), y = p(b);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const m = x[i] ?? 0, n = y[i] ?? 0;
+    if (m === n) continue;
+    if (typeof m === "number" && typeof n === "number") return m > n;
+    return String(m) > String(n);
+  }
+  return false;
+}
+
 async function follow(id) {
   // a restart of the box's own server drops the connection for a moment
   const until = Date.now() + 90000;
@@ -348,7 +361,7 @@ const PAGES = {
         stat(t("admin.working"), status.damaged_packs ? t("admin.working.some") : t("admin.working.yes"), status.damaged_packs ? "warn" : "ok"),
         stat(t("admin.packs"), String(status.packs ?? 0)),
         stat(t("admin.onNow"), t("admin.devices", { n: (leases.leases || []).length })),
-        stat(t("admin.addons"), String((apps.apps || []).length)),
+        stat(t("admin.addons"), String((apps.apps || []).filter((a) => a.kind !== "base").length)),
         stat(t("admin.lastBackup"), lastBackup ? backupWhen(lastBackup) : t("admin.never"), lastBackup ? null : "warn")),
       card(t("admin.needsYou"), needs.length
         ? h("div.rows", needs.map(([text, sec]) => h("button.row", { type: "button", onclick: () => go(sec) }, h("span.lico.warn", icon("warn")), h("div.tx", h("b", text)), icon("fwd"))))
@@ -425,7 +438,9 @@ const PAGES = {
 
   async addons({ redraw }) {
     const [inst, offered] = await Promise.all([get("/apps"), get("/apps/sources")]);
-    const apps = inst.apps || [], bundles = offered.bundles || [];
+    // the base services are in the listing too (each has a manifest); they
+    // are Health and services' to show, not removable add-ons
+    const apps = (inst.apps || []).filter((a) => a.kind !== "base"), bundles = offered.bundles || [];
     const appRow = (a) => h("div.row.item",
       h("div.open", h("span.lico", icon("grid")), h("div.tx", h("b", a.name || a.id), h("small", [a.version, a.wanted_running ? t("admin.running") : t("admin.stopped"), a.host].filter(Boolean).join(" · ")))),
       h("div.acts",
@@ -435,7 +450,8 @@ const PAGES = {
           try { await change("PUT", `/apps/${enc(a.id)}/running`, { on: !a.wanted_running }); redraw(); } catch (e) { failed(e); }
         }),
         a.previous ? btn(t("admin.rollBack"), "back", async () => {
-          try { await change("POST", `/apps/${enc(a.id)}/rollback`, { version: a.previous }, { working: t("admin.working.job") }); redraw(); } catch (e) { failed(e); }
+          if (!(await ask({ title: t("admin.addons.rollBack", { name: a.name || a.id, version: a.previous }), more: t("admin.addons.rollBack.more"), ok: t("admin.rollBack") }))) return;
+          try { await change("POST", `/apps/${enc(a.id)}/rollback`, { version: a.previous }, { working: t("admin.working.job") }); toast(t("admin.addons.wentBack", { version: a.previous })); redraw(); } catch (e) { failed(e); }
         }) : null,
         btn(t("admin.remove"), "trash", async () => {
           const v = await form({ title: t("admin.removeApp", { name: a.name || a.id }), danger: true, ok: t("admin.remove"),
@@ -443,12 +459,32 @@ const PAGES = {
           if (!v) return;
           try { await change("DELETE", `/apps/${enc(a.id)}`, { keep_data: v.keep_data }, { working: t("admin.working.job") }); redraw(); } catch (e) { failed(e); }
         }, ".danger")));
-    const bundleRow = (b) => h("div.row",
-      h("span.lico", icon("download")),
-      h("div.tx", h("b", b.name || b.id), h("small", [b.version, b.source, b.signed === false ? t("admin.unsigned") : null].filter(Boolean).join(" · "))),
-      btn(t("admin.install"), "plus", async () => {
-        try { await change("POST", "/apps", { source: b.source, id: b.id, version: b.version }, { working: t("admin.installing") }); toast(t("admin.installed")); redraw(); } catch (e) { failed(e); }
-      }, ".primary"));
+    // install or update (docs/addon-platform.md §17): when the box cannot
+    // tell whether it fits, say why and go on only if the admin accepts it,
+    // with their password (docs/shelld.md §4.4)
+    const place = async (path, body, name, done) => {
+      const go = (b) => change("POST", path, b, { working: t("admin.addons.installing") });
+      try {
+        if (await go(body) == null) return;
+      } catch (e) {
+        if (e.code !== "confirmation_required" || body.accept_unmeasured) return failed(e);
+        if (!(await ask({ title: t("admin.addons.unmeasured", { name }), more: t("admin.addons.unmeasured.more"), ok: t("admin.addons.unmeasured.ok") }))) return;
+        try { if (await go({ ...body, accept_unmeasured: true }) == null) return; } catch (e2) { return failed(e2); }
+      }
+      toast(done);
+      redraw();
+    };
+    const have = Object.fromEntries(apps.map((a) => [a.id, a]));
+    const bundleRow = (b) => {
+      const cur = b.id && have[b.id], newer = cur && newerVersion(b.version, cur.version);
+      return h("div.row",
+        h("span.lico", icon("download")),
+        h("div.tx", h("b", (cur && cur.name) || b.id || b.source), h("small", [b.version, cur && cur.version !== b.version ? t("admin.addons.have", { version: cur.version }) : null, b.source, b.signed === false ? t("admin.unsigned") : null].filter(Boolean).join(" · "))),
+        !b.id || !b.version ? h("small.muted", t("admin.addons.unnamed"))
+          : !cur ? btn(t("admin.install"), "plus", () => place("/apps", { source: b.source, id: b.id, version: b.version }, b.id, t("admin.installed")), ".primary")
+          : newer ? btn(t("admin.addons.update"), "fwd", () => place(`/apps/${enc(b.id)}/update`, { source: b.source, version: b.version }, cur.name || b.id, t("admin.addons.updated", { version: b.version })), ".primary")
+          : h("small.muted", cur.version === b.version ? t("admin.installed") : t("admin.addons.older")));
+    };
     return [
       head(t("admin.addons")),
       card(t("admin.addons.installed"), apps.length ? h("div.rows", apps.map(appRow)) : empty("grid", t("admin.addons.none"), t("admin.addons.none.more"))),

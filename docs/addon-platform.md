@@ -414,3 +414,33 @@ What stage 34 built, and the small choices made while building it
 - **Checked on the emulated box:** an add-on's permission joins `/roles`
   (seeded into `teacher`, as `vm_test_addon`'s manifest asks) and leaves
   every role when the add-on is removed.
+
+## 17. As built: stage 37 (2026-12-09), updating and going back
+
+- **Box settings' Add-ons page** (`js/apps/admin.js`):
+  - Lists only add-ons. The `addons` listing carries the base services too
+    (each has a manifest, `kind = "base"`), and the page had been showing
+    them with Start and Remove; Health and services is where they belong.
+  - A bundle on a drive is offered by the id and version its file name
+    says (shelld's `addon_sources` listing gained `id` and `version`,
+    `docs/shelld.md` §4): **Install** when the box does not have it,
+    **Update** when it is newer than the one installed, "Installed" or
+    "Older than the one installed" otherwise. Before, an install from the
+    page sent no id or version and was always refused.
+  - When the fit check **cannot tell** (an open floor anywhere, which is
+    every box today), the page says so in plain words ("Install VM web
+    anyway?") and, if the admin accepts, sends the request again with
+    `accept_unmeasured`, which asks for the password. Before, the admin
+    saw only "Please enter your password again" with nothing to type it
+    into.
+  - **Go back** names the version it goes back to and asks first.
+- **Checked on the emulated box** (VM recipe): an update to 0.2.0 serves
+  the new page, also through the door already open; an update whose server
+  never passes its health check (`vmweb` 0.3.0 listens where its check
+  does not look) fails, and 0.2.0 serves again with nothing of 0.3.0 left;
+  going back to 0.1.0 serves it; removing it while keeping its data keeps
+  `/var/lib/deltos/apps/vmweb/`.
+- **Browser check** (`tests/webos-e2e`): the rig now runs shelld with a
+  stand-in `podman`, a throwaway add-on key and the VM's three signed test
+  bundles on its stick: install the platform and the add-on (asked
+  plainly, then the password), update, go back, remove.

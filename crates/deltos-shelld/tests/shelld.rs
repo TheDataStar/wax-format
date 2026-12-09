@@ -581,6 +581,17 @@ fn an_add_on_installs_updates_rolls_back_stops_and_is_removed() {
     let l = b.shelld.call(&json!({ "call": "list", "listing": "addon_sources", "session": b.admin, "over_https": true })).unwrap();
     assert_eq!(l["bundles"][0]["source"], "incoming/notes-0.1.0.deltos-addon", "{l}");
     assert_eq!(l["bundles"][0]["signed"], true);
+    // named by its file, so Box settings can offer it without anyone typing
+    assert_eq!((l["bundles"][0]["id"].as_str(), l["bundles"][0]["version"].as_str()), (Some("notes"), Some("0.1.0")));
+    for (file, want) in [
+        ("x-2d-viewer-1.0.deltos-addon", Some(("x-2d-viewer", "1.0"))),
+        ("notes-0.2.0-rc1.deltos-addon", Some(("notes", "0.2.0-rc1"))),
+        ("notes.deltos-addon", None),
+        ("-1.0.deltos-addon", None),
+    ] {
+        let got = addons::named_in_file(file);
+        assert_eq!(got.as_ref().map(|(a, b)| (a.as_str(), b.as_str())), want, "{file}");
+    }
 
     let j = b.act(&b.admin, "install_addon", json!({ "source": "incoming/notes-0.1.0.deltos-addon", "id": "notes", "version": "0.1.0" })).unwrap();
     let j = b.wait(&b.admin, &j);

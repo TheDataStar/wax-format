@@ -30,6 +30,7 @@ if ! setpriv --reuid=nobody --regid=nogroup --clear-groups test -x "$DIR"; then
   echo "rig.sh: $DIR must be reachable by user nobody (shelld runs as nobody); use a folder under /tmp" >&2; exit 1
 fi
 cargo build --release -q -p deltlib -p deltos-identity -p deltos-tls -p wss-core -p deltos-shelld -p deltos-net -p deltos-health --bins --manifest-path "$ROOT/Cargo.toml"
+cargo build --release -q -p deltos-shelld --example vm_test_addon --manifest-path "$ROOT/Cargo.toml"
 mkdir -p "$DIR"/{packs,b4,deltd,id,ca,tls,src}
 for p in deltd deltd2 identityd shelld healthd addon; do [ -f "$DIR/$p.pid" ] && kill "$(cat "$DIR/$p.pid")" 2>/dev/null || true; done
 sleep 0.3
@@ -86,6 +87,8 @@ state="$(dirname "$0")/restarted"
 for u; do unit=$u; done
 case "$1" in
   restart) echo "$unit" >> "$state"; exit 0 ;;
+  # an add-on's units: written by shelld, nothing runs them here
+  enable|disable|daemon-reload|reset-failed) exit 0 ;;
   # power: recorded, never done
   --no-block) echo "$2" >> "$(dirname "$0")/power"; exit 0 ;;
   show)
@@ -110,6 +113,17 @@ printf '#!/bin/sh\nfor a; do last=$a; done\nn=$(basename "$last"); grep -vx "$n"
 chmod 755 "$DIR/sh/fake-lsblk" "$DIR/sh/fake-mount" "$DIR/sh/fake-umount"
 printf '#!/bin/sh\nfor u; do unit=$u; done\necho "2026-11-30T09:00:00+0000 box $unit[1]: started"\necho "2026-11-30T09:00:01+0000 box $unit[1]: ready"\n' > "$DIR/sh/fake-journalctl"
 chmod 755 "$DIR/sh/fake-systemctl" "$DIR/sh/fake-journalctl"
+# Podman for add-ons (docs/addon-platform.md §14): images "load", nothing runs
+cat > "$DIR/sh/fake-podman" <<'SH'
+#!/bin/sh
+echo "$*" >> "$(dirname "$0")/podman.log"
+case "$1" in
+  load) echo "Loaded image: localhost/web:latest" ;;
+  network) [ "$2" = exists ] && exit 1 ;;
+esac
+exit 0
+SH
+chmod 755 "$DIR/sh/fake-podman"
 # the clock: timedatectl answers from a file, and "date" only records
 cat > "$DIR/sh/fake-timedatectl" <<'SH'
 #!/bin/sh
@@ -157,6 +171,12 @@ printf 'Search finds words with accents.\nThe Library opens faster.\n' > "$DIR/u
 "$BIN/deltos-make-update" --bin-dir "$DIR/upd/bin" --version 0.0.9 --key "$DIR/upd/update.key" -o "$DIR/sh/drives/usb-stick/deltos-0.0.9.deltos-update" >/dev/null
 # deltd serves the packs from where the key holder keeps them, as on a box
 mkdir -p "$DIR/sh/root/var/lib/deltos/packs" && cp "$DIR/packs/"*.wax "$DIR/sh/root/var/lib/deltos/packs/"
+# signed add-ons on the stick (a throwaway key): the platform, and an add-on
+# with its update, so Box settings can install, update and go back
+rm -rf "$DIR/addons" && "$BIN/examples/vm_test_addon" "$DIR/addons" /bin/true amd64
+# what the box measured about itself, where shelld's fit check reads it
+mkdir -p "$DIR/sh/root/var/lib/deltos" && printf '{"schema":1,"profile":"classroom","ram_bytes":4294967296,"storage_bytes":64000000000,"arch":"aarch64","gpu":"none","has_wifi":true,"can_ap":true,"has_rtc":false,"os_ram_bytes":311427072}\n' > "$DIR/sh/root/var/lib/deltos/capability.json"
+cp "$DIR/addons"/platform-0.1.0.deltos-addon* "$DIR/addons"/vmweb-0.1.0.deltos-addon* "$DIR/addons"/vmweb-0.2.0.deltos-addon* "$DIR/sh/drives/usb-stick/"
 chown -R nobody "$DIR/sh"
 setpriv --reuid=nobody --regid=nogroup --clear-groups "$BIN/deltos-shelld" --socket "$DIR/sh/shelld.sock" --identityd "$DIR/identityd.sock" --action-log "$DIR/sh/actions.log" \
   --deltd-uid 0 --net-registry "$DIR/sh/net/registry.sqlite" --net-settings "$DIR/sh/net/run" --root "$DIR/sh/root" \
@@ -164,6 +184,7 @@ setpriv --reuid=nobody --regid=nogroup --clear-groups "$BIN/deltos-shelld" --soc
   --systemctl "$DIR/sh/fake-systemctl" --journalctl "$DIR/sh/fake-journalctl" \
   --lsblk "$DIR/sh/fake-lsblk" --mount "$DIR/sh/fake-mount" --umount "$DIR/sh/fake-umount" \
   --timedatectl "$DIR/sh/fake-timedatectl" --date "$DIR/sh/fake-date" --update-key "$DIR/upd/update.pub" \
+  --podman "$DIR/sh/fake-podman" --addon-key "$DIR/addons/addon.pub" \
   --iw "$DIR/sh/fake-iw" --ip "$DIR/sh/fake-ip" --health-db "$DIR/health/health.sqlite" \
   >"$DIR/shelld.log" 2>&1 & echo $! > "$DIR/shelld.pid"
 for _ in $(seq 50); do [ -S "$DIR/sh/shelld.sock" ] && break; sleep 0.1; done

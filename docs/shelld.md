@@ -335,6 +335,11 @@ them under Wi-Fi and network, "Internet over Wi-Fi".
 `install_addon` and `update_addon` take a **source id** from the
 `addon_sources` listing (`<origin>/<file>.deltos-addon`; a path is refused
 before anything is read, rule 6), and the id and version the admin chose.
+The listing gives each bundle's `id` and `version` as its file name says
+them (`<id>-<version>.deltos-addon`, the version after the last hyphen
+followed by a digit; null when the name says neither), without opening the
+bundle; step 3 refuses a bundle that holds anything else (since
+2026-12-09, `docs/addon-platform.md` §17).
 
 1. **Fetching.** The bundle and its `.minisig` beside it are **copied** into
    root's staging folder (`/usr/lib/deltos/apps/.staging/<random>/`) before
