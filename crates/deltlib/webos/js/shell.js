@@ -8,7 +8,7 @@
 import { h, $, $$, fill, hueOf, initials } from "./dom.js";
 import { icon } from "./icons.js";
 import { t, timeText, dateText, agoText } from "./i18n.js";
-import { get, all, q } from "./api.js";
+import { get, all, q, post } from "./api.js";
 import * as prefs from "./prefs.js";
 import { APPS, GROUPS, byId, appName, appDesc, launchable, available, DEFAULT_PINS } from "./apps.js";
 import * as wm from "./wm.js";
@@ -23,7 +23,25 @@ export function openApp(id, arg = null, fromEl = null, forceNew = false) {
   const a = byId[id];
   if (!a) return null;
   recent(id);
+  if (a.addon) { openAddon(a); return null; }
   return wm.openWindow(a, arg, fromEl, forceNew);
+}
+
+/**
+ * An add-on opens at its own address, in a new tab, through a one-time code
+ * the box gives for this person (docs/addon-platform.md §9). The tab is
+ * opened at once, while the tap still counts, and sent on when the code comes.
+ */
+async function openAddon(a) {
+  const tab = window.open("", "_blank");
+  try {
+    const r = await post(`/apps/${encodeURIComponent(a.addon.id)}/open`);
+    if (tab) { tab.opener = null; tab.location.href = r.url; return; }
+    toast(t("addon.blocked", { name: a.addon.name }), { action: { label: t("addon.open", { name: a.addon.name }), run: () => window.open(r.url, "_blank", "noopener") } });
+  } catch (e) {
+    tab?.close();
+    toast(t("addon.failed", { name: a.addon.name }), { more: e.detail || e.title || "", error: true });
+  }
 }
 
 /** Open a page of a pack in a reader window ("read": in reader view). */

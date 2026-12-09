@@ -307,22 +307,48 @@ pub fn authorize(action: Action, caller: &Caller, id: &dyn IdentityCheck) -> Res
         return Err(Refusal::PermissionDenied);
     }
     let Action::RestartService { name } = &action;
-    if name.is_empty() || name.len() > 64 || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)) {
+    // a base service's id, or an add-on's `<id>/<service>`
+    let part = |p: &str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b));
+    let ok = name.len() <= 129 && match name.split_once('/') {
+        Some((a, b)) => part(a) && part(b),
+        None => part(name),
+    };
+    if !ok {
         return Err(Refusal::Invalid(format!("{name:?} is not a service name")));
     }
     Ok(Authorized { action, by: profile })
 }
 
-/// Restart the unit the named manifest runs. Only names a manifest gives:
-/// never a unit typed by a person (rule 6).
-pub fn perform(manifests: &[AppManifest], units: &dyn Units, z: Authorized) -> Result<serde_json::Value, (String, String)> {
+/// The unit a service name stands for: a base service's manifest id, or an
+/// add-on service's `<id>/<service>` as the listing names it. Only units
+/// the box wrote: never one typed by a person (rule 6).
+pub fn unit_of(manifests: &[AppManifest], addon_units: &std::collections::BTreeMap<String, Vec<String>>, name: &str) -> Option<String> {
+    match name.split_once('/') {
+        None => manifests.iter().find(|m| m.id == name && m.run.form == RunForm::Systemd).map(|m| m.run.entry.clone()),
+        Some((id, svc)) => {
+            let unit = format!("deltos-addon-{id}-{svc}.service");
+            manifests
+                .iter()
+                .any(|m| m.id == id && m.run.form == RunForm::Compose)
+                .then_some(())
+                .and_then(|_| addon_units.get(id))
+                .filter(|us| us.contains(&unit))
+                .map(|_| unit)
+        }
+    }
+}
+
+/// Restart the unit a service name stands for ([`unit_of`]).
+pub fn perform(
+    manifests: &[AppManifest],
+    addon_units: &std::collections::BTreeMap<String, Vec<String>>,
+    units: &dyn Units,
+    z: Authorized,
+) -> Result<serde_json::Value, (String, String)> {
     let Action::RestartService { name } = &z.action;
-    let m = manifests
-        .iter()
-        .find(|m| &m.id == name && m.run.form == RunForm::Systemd)
-        .ok_or_else(|| ("invalid_request".to_string(), format!("no service {name:?} on this box")))?;
-    units.restart(&m.run.entry).map_err(|e| ("internal".to_string(), e))?;
-    let st = units.state(&m.run.entry).unwrap_or_default();
+    let unit = unit_of(manifests, addon_units, name).ok_or_else(|| ("invalid_request".to_string(), format!("no service {name:?} on this box")))?;
+    units.restart(&unit).map_err(|e| ("internal".to_string(), e))?;
+    let st = units.state(&unit).unwrap_or_default();
     Ok(serde_json::json!({ "name": name, "health": health_word(&st) }))
 }
 

@@ -27,6 +27,7 @@
 //! [`packzone`], [`api`], [`server`].
 
 pub mod selfcheck;
+pub mod addonproxy;
 pub mod admin;
 pub mod api;
 pub mod catalog;

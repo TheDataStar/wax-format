@@ -748,6 +748,7 @@ dependencies = [
  "base64 0.22.1",
  "caseless",
  "clap",
+ "deltos-apps",
  "deltos-backup",
  "deltos-health",
  "deltos-identity",

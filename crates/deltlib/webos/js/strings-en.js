@@ -15,6 +15,10 @@ export default {
   "app.about.desc": "What this box is, how you are connected, and how to trust it.",
   "group.learn": "Learn",
   "group.system": "This box and you",
+  "group.addons": "Add-ons",
+  "addon.blocked": "Your browser kept {name} from opening in a new tab.",
+  "addon.open": "Open {name}",
+  "addon.failed": "{name} could not be opened.",
 
   // desktop
   "home": "Home",

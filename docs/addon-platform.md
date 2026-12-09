@@ -319,4 +319,71 @@ What stage 34 built, and the small choices made while building it
   capabilities inside its memory guard, cannot reach past the box, is
   killed and started again when frozen, stops and starts from
   `set_addon_running`, and is removed with nothing left behind.
+- **Stopping promptly.** Every container runs with `--init` (Podman's
+  `catatonit` as process 1), so SIGTERM reaches the server and a stop takes
+  a second, not the full timeout; the unit counts exit status 143 (stopped
+  by SIGTERM) as success and shelld clears a stopped unit's failed state,
+  so a stop the admin asked for is never shown as a failure.
+- **The platform add-on** runs nothing of its own: its `run` and health
+  target are `deltos-addons-firewall.service`, which installing it loads.
 
+## 15. As built: stage 35 (2026-12-08)
+
+- **The routes file.** shelld writes `/etc/deltos/addon-routes.json`
+  (`0644`, nothing secret: names, ports, permission names;
+  `deltos_apps::routes`) every time its register changes, and once when it
+  starts: for each installed add-on with a `[reach] host`, its name, the
+  loopback port of its front service, its `requires`, `secure_only`, the
+  permissions it defines, its sign-in method and whether the admin has it
+  running. The front service is the one publishing the first TCP port in
+  the manifest's `run.listens`; an install whose Compose file has no such
+  service is refused. `deltd` reads the file (`--addon-routes`), looking
+  again every two seconds and reading it only when it changed.
+- **deltd as the proxy** (`crates/deltlib/src/addonproxy.rs`), as §8 and §9
+  say, with these choices made while building it:
+  - `GET /api/v1/launcher` lists the add-ons this person may open here
+    (running, every `requires` held, HTTPS with a secure session for a
+    `secure_only` one); `POST /api/v1/apps/{id}/open` (the WebOS's origin
+    and anti-forgery token, like every write) answers
+    `{ url, expires_in: 60 }`. The address keeps the port the WebOS was
+    reached on, so a box on a non-standard port works too.
+  - The door cookie is `__Host-deltos-app` over HTTPS and `deltos-app`
+    over HTTP, `HttpOnly`, `SameSite=Lax`, no `Domain`, a session cookie.
+    Doors live in memory only (at most 50,000; a full table drops its
+    oldest half): when `deltd` restarts, people open their add-ons from
+    DeltOS again. A door whose session has ended is forgotten for good.
+  - The live check rides on `deltd`'s session cache (5 seconds, emptied on
+    every sign-in and sign-out), tighter than §9's 30 seconds.
+  - `X-DeltOS-Name` is the person's name in UTF-8, percent-encoded, since a
+    header holds ASCII; `X-DeltOS-Permissions` is comma-separated.
+  - The box's door cookie is taken out of the `Cookie` header before
+    forwarding, and a `Set-Cookie` from the add-on naming it is dropped.
+    Hop-by-hop headers go both ways; a WebSocket upgrade passes through.
+    Bodies stream both ways with no size limit of the box's; an add-on has
+    5 seconds to accept the connection and 60 to begin its answer.
+  - The box's own small pages on an add-on's host: "Open this add-on from
+    DeltOS" (403, no door), "switched off" (503), "not answering" (502),
+    each with a link home. `/.deltos/` is the box's and never forwarded.
+- **The add-on's permissions** go to `identityd` (`set_app_permissions`,
+  `docs/identityd.md` §5.6): shelld sends every installed add-on's
+  `defines` after each add-on action and when it starts; a new one goes
+  into the built-in bundles its `seed_bundles` names, once, and leaves every
+  bundle when its add-on is removed. The role editor composes roles from
+  them. The routes file lists which are secure-only, and `deltd` names
+  those to the add-on only over HTTPS with a secure session.
+- **Restart and log** in Health and services take an add-on's service by
+  the name the listing gives it, `<id>/<service>` (`restart_service`,
+  `service_log`), only for a unit shelld wrote.
+- **The WebOS** lists the add-ons from `GET /launcher` under "Add-ons" in
+  the launcher, the home screen's apps and search everything. One opens in
+  a **new browser tab** (decided under delegation: an add-on is a whole
+  site of its own and may refuse to be framed); the tab is opened at the
+  tap and sent on when the code arrives, so a popup blocker does not stop
+  it, and if one does a message offers the address.
+- **Checked** in `crates/deltlib/tests/addons.rs` (codes, doors, headers,
+  streaming, WebSocket, sign-out, permission taken away, switched off,
+  not answering), in the browser (`tests/webos-e2e`, a stand-in add-on:
+  a student opens one over HTTP and is named to it, an admin opens a
+  `secure_only` one over HTTPS, signing out shuts the door), and on the
+  emulated ARM64 box with the real Podman add-on reached at
+  `https://vmweb.deltos.lan/` through a one-time code.

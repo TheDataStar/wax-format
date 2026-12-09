@@ -37,6 +37,9 @@ pub struct Session {
     pub pack_partition: String,
     /// The person's class or group (Track F §3), if any.
     pub class_or_group: Option<String>,
+    /// The person's name as the box shows it (handed to an add-on that
+    /// signs people in through the box, docs/addon-platform.md §8).
+    pub display_name: String,
 }
 
 pub trait Identity: Send + Sync {
@@ -117,6 +120,7 @@ impl IdentitydLink {
             csrf: o.get("csrf")?.as_str()?.to_string(),
             pack_partition: o.get("partition")?.as_str()?.to_string(),
             class_or_group: o.get("class_or_group").and_then(|c| c.as_str()).map(str::to_string),
+            display_name: o.get("display_name").and_then(|c| c.as_str()).unwrap_or_default().to_string(),
         };
         Some((s, o.get("partition")?.as_str()?.to_string()))
     }
@@ -260,6 +264,7 @@ impl StaticIdentity {
                     csrf: s.csrf,
                     pack_partition: s.partition.clone(),
                     class_or_group: s.class_or_group,
+                    display_name: String::new(),
                 },
                 &s.partition,
             )?;

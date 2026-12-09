@@ -266,9 +266,19 @@ depends = ["platform"]
 [run]
 form = "compose"
 entry = "compose.yaml"
+listens = [{{ port = 8080, proto = "tcp", bind = "loopback" }}]
+
+[reach]
+host = "{id}"
+requires = ["{id}.read"]
+
+[[defines]]
+name = "{id}.read"
+summary = "Read the notes"
+seed_bundles = ["teacher"]
 
 [sign_in]
-method = "none"
+method = "forward_auth"
 
 [health]
 probe = "compose"
@@ -546,6 +556,13 @@ fn an_add_on_whose_compose_file_asks_for_power_or_cannot_run_is_not_installed() 
     assert!(!lay.programs.join("notes").exists() && !addons::Register::load(&lay).unwrap().apps.contains_key("notes"));
     assert!(!b.runtime.calls().iter().any(|c| c.contains("notes")), "nothing loaded or started");
 
+    // reached at notes.deltos.lan, but no service publishes the port the
+    // manifest names (docs/addon-platform.md §8)
+    b.bundle("notes-0.1.0.deltos-addon", &manifest("notes", "0.1.0", "provisional").replace("port = 8080", "port = 9090"), &[]);
+    let j = b.wait(&b.admin, &b.act(&b.admin, "install_addon", json!({ "source": "incoming/notes-0.1.0.deltos-addon", "id": "notes", "version": "0.1.0" })).unwrap());
+    assert!(j["error"]["detail"].as_str().unwrap().contains("no service publishes port 9090"), "{j}");
+    assert!(!lay.programs.join("notes").exists());
+
     // one that cannot start is taken back out whole
     b.bundle("notes-0.1.0.deltos-addon", &manifest("notes", "0.1.0", "provisional"), &[]);
     *b.runtime.fail_on.lock().unwrap() = Some("start deltos-addon-notes".into());
@@ -585,6 +602,26 @@ fn an_add_on_installs_updates_rolls_back_stops_and_is_removed() {
     let r = addons::Register::load(&lay).unwrap();
     assert_eq!(r.apps["notes"].ports.get("app"), Some(&30000));
     assert!(std::fs::read_to_string(&lay.firewall).unwrap().contains(" drop"));
+    // deltd proxies notes.deltos.lan to it (docs/addon-platform.md §8)
+    let routes = deltos_apps::routes::read(&lay.routes).unwrap();
+    let n = routes.by_host("notes").cloned().expect("a route for notes");
+    assert_eq!((n.id.as_str(), n.port, n.running, n.requires.clone(), n.permissions.clone()), ("notes", 30000, true, vec!["notes.read".to_string()], vec!["notes.read".to_string()]));
+    // identityd hears its permission, put in the bundle its manifest names
+    let teacher_holds = || {
+        let roles = b.id.call(&json!({ "call": "list_roles", "ctx": { "https": true }, "token": b.admin })).unwrap();
+        roles.as_array().unwrap().iter().find(|r| r["name"] == "teacher").unwrap()["permissions"].as_array().unwrap().contains(&json!("notes.read"))
+    };
+    assert!(teacher_holds(), "the teacher bundle holds notes.read");
+    // its service restarts by the name the listing gives it, and its log reads
+    let j = b.wait(&b.admin, &b.act(&b.admin, "restart_service", json!({ "name": "notes/app" })).unwrap());
+    assert_eq!(j["state"], "done", "{j}");
+    assert!(b.units.restarted.lock().unwrap().contains(&"deltos-addon-notes-app.service".to_string()));
+    let l = b.shelld.call(&json!({ "call": "list", "listing": "service_log", "name": "notes/app", "session": b.admin, "over_https": true })).unwrap();
+    assert_eq!(l["lines"][0], "deltos-addon-notes-app.service: line 0");
+    // never a unit the box did not write
+    let j = b.wait(&b.admin, &b.act(&b.admin, "restart_service", json!({ "name": "notes/other" })).unwrap());
+    assert_eq!(j["state"], "failed");
+    assert_eq!(code(b.act(&b.admin, "restart_service", json!({ "name": "notes/a/b" }))), "invalid_request");
     // Health and services lists it beside the base services
     let sv = b.shelld.call(&json!({ "call": "list", "listing": "services", "session": b.admin, "over_https": true })).unwrap();
     let row = sv["services"].as_array().unwrap().iter().find(|s| s["name"] == "notes/app").cloned();
@@ -612,6 +649,7 @@ fn an_add_on_installs_updates_rolls_back_stops_and_is_removed() {
     b.act(&b.admin, "set_addon_running", json!({ "id": "notes", "on": false })).unwrap();
     assert!(!addons::Register::load(&lay).unwrap().apps["notes"].wanted_running);
     assert_eq!(b.runtime.calls().last().map(String::as_str), Some("stop deltos-addon-notes-app.service"));
+    assert!(!deltos_apps::routes::read(&lay.routes).unwrap().by_host("notes").unwrap().running, "a stopped add-on's route says so");
 
     // the platform cannot go while notes stands on it
     let r = b.act_confirmed(&b.admin, &b.admin_pw, "remove_addon", json!({ "id": "platform", "keep_data": true })).unwrap_err();
@@ -627,6 +665,8 @@ fn an_add_on_installs_updates_rolls_back_stops_and_is_removed() {
     let calls = b.runtime.calls();
     assert!(calls.iter().any(|c| c == "network-rm deltos-notes") && calls.iter().any(|c| c == "rmi localhost/deltos/notes/app:0.1.0"), "{calls:?}");
     assert!(!addons::Register::load(&lay).unwrap().apps.contains_key("notes"));
+    assert!(deltos_apps::routes::read(&lay.routes).unwrap().apps.is_empty(), "no route once removed");
+    assert!(!teacher_holds(), "its permission leaves with it");
 
     // put back, then removed with its data
     let j = b.act(&b.admin, "install_addon", json!({ "source": "incoming/notes-0.2.0.deltos-addon", "id": "notes", "version": "0.2.0" })).unwrap();

@@ -6,6 +6,7 @@ import { setCsrf, whenSignedOut, del } from "./api.js";
 import { signIn, markSignedOut } from "./signin.js";
 import * as shell from "./shell.js";
 import * as wm from "./wm.js";
+import { loadAddons } from "./apps.js";
 
 prefs.load();
 setLanguage(prefs.prefs().language);
@@ -16,6 +17,8 @@ async function run() {
   const session = await signIn(root);
   setCsrf(session.csrf_token);
   shell.ctx.signOut = signOut;
+  shell.ctx.session = session;
+  await loadAddons();
   shell.start(root, session);
 }
 

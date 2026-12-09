@@ -1,0 +1,353 @@
+//! `deltd` as the add-ons' proxy (docs/addon-platform.md §8, §9): the
+//! one-time code, the door cookie, the live checks, the headers the add-on
+//! is given, streaming and WebSocket, over real sockets.
+
+use std::collections::{BTreeSet, HashMap};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use deltlib::addonproxy::Addons;
+use deltlib::catalog::Catalog;
+use deltlib::identity::{Identity, Session};
+use deltlib::library::Library;
+use deltlib::server::{router, AppState};
+use serde_json::{json, Value};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+
+const WEBOS: &str = "home.deltos.lan";
+
+/// Sessions that can be signed out and have permissions taken away.
+#[derive(Default)]
+struct People(Mutex<HashMap<String, Session>>);
+
+impl People {
+    fn put(&self, token: &str, profile: &str, perms: &[&str], secure: bool) {
+        let s = Session {
+            profile_id: profile.into(),
+            browser_id: format!("b-{profile}"),
+            secure,
+            permissions: perms.iter().map(|p| p.to_string()).collect::<BTreeSet<_>>(),
+            csrf: format!("csrf-{profile}"),
+            display_name: format!("Ana Lí {profile}"),
+            ..Default::default()
+        };
+        self.0.lock().unwrap().insert(token.into(), s);
+    }
+    fn drop_token(&self, token: &str) {
+        self.0.lock().unwrap().remove(token);
+    }
+}
+
+struct Ident(Arc<People>);
+
+impl Identity for Ident {
+    fn session_by_token(&self, token: &str) -> Option<Session> {
+        self.0 .0.lock().unwrap().get(token).cloned()
+    }
+    fn session_for_partition(&self, _: &str) -> Option<Session> {
+        None
+    }
+    fn partition_for(&self, _: &Session) -> Option<String> {
+        None
+    }
+}
+
+/// An add-on: answers every request with what it was sent, as JSON; on a
+/// WebSocket upgrade, switches and echoes bytes back.
+async fn upstream() -> u16 {
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let (mut s, _) = l.accept().await.unwrap();
+            tokio::spawn(async move {
+                let (head, rest) = read_head(&mut s).await;
+                let mut lines = head.split("\r\n");
+                let first = lines.next().unwrap_or("").to_string();
+                let headers: Vec<(String, String)> = lines
+                    .filter_map(|l| l.split_once(':').map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_string())))
+                    .collect();
+                let get = |k: &str| headers.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+                if get("upgrade").as_deref() == Some("websocket") {
+                    s.write_all(b"HTTP/1.1 101 Switching Protocols\r\nConnection: upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: x\r\n\r\n").await.unwrap();
+                    let mut b = [0u8; 64];
+                    while let Ok(n) = s.read(&mut b).await {
+                        if n == 0 || s.write_all(&b[..n]).await.is_err() {
+                            break;
+                        }
+                    }
+                    return;
+                }
+                let len: usize = get("content-length").and_then(|v| v.parse().ok()).unwrap_or(0);
+                let mut body = rest;
+                while body.len() < len {
+                    let mut b = vec![0u8; 65536];
+                    let n = s.read(&mut b).await.unwrap();
+                    body.extend_from_slice(&b[..n]);
+                }
+                let v = json!({ "line": first, "headers": headers, "body_len": body.len() });
+                let text = v.to_string();
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nSet-Cookie: own=1; Path=/\r\nSet-Cookie: deltos-app=stolen; Path=/\r\nConnection: close\r\n\r\n{text}",
+                    text.len()
+                );
+                let _ = s.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+    port
+}
+
+async fn read_head(s: &mut TcpStream) -> (String, Vec<u8>) {
+    let mut buf = Vec::new();
+    let mut b = [0u8; 4096];
+    loop {
+        let n = s.read(&mut b).await.unwrap();
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&b[..n]);
+        if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            let rest = buf[i + 4..].to_vec();
+            return (String::from_utf8_lossy(&buf[..i]).into_owned(), rest);
+        }
+    }
+    (String::from_utf8_lossy(&buf).into_owned(), vec![])
+}
+
+struct Answer {
+    status: u16,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+impl Answer {
+    fn header(&self, k: &str) -> Option<&str> {
+        self.headers.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str())
+    }
+    fn json(&self) -> Value {
+        serde_json::from_slice(&self.body).unwrap_or(Value::Null)
+    }
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&self.body).into_owned()
+    }
+}
+
+/// One request on its own connection to deltd, read to the end.
+async fn send(port: u16, method: &str, host: &str, path: &str, headers: &[(&str, &str)], body: &[u8]) -> Answer {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let mut req = format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nContent-Length: {}\r\n", body.len());
+    for (k, v) in headers {
+        req.push_str(&format!("{k}: {v}\r\n"));
+    }
+    req.push_str("\r\n");
+    s.write_all(req.as_bytes()).await.unwrap();
+    s.write_all(body).await.unwrap();
+    let mut all = Vec::new();
+    s.read_to_end(&mut all).await.unwrap();
+    let i = all.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+    let head = String::from_utf8_lossy(&all[..i]).into_owned();
+    let mut lines = head.split("\r\n");
+    let status = lines.next().unwrap().split(' ').nth(1).unwrap().parse().unwrap();
+    let headers: Vec<(String, String)> = lines.filter_map(|l| l.split_once(':').map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_string()))).collect();
+    let mut body = all[i + 4..].to_vec();
+    if headers.iter().any(|(k, v)| k == "transfer-encoding" && v == "chunked") {
+        body = dechunk(&body);
+    }
+    Answer { status, headers, body }
+}
+
+fn dechunk(mut b: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    loop {
+        let i = b.windows(2).position(|w| w == b"\r\n").unwrap();
+        let n = usize::from_str_radix(std::str::from_utf8(&b[..i]).unwrap().trim(), 16).unwrap();
+        if n == 0 {
+            return out;
+        }
+        out.extend_from_slice(&b[i + 2..i + 2 + n]);
+        b = &b[i + 4 + n..];
+    }
+}
+
+fn routes(path: &Path, port: u16, running: bool) {
+    let r = json!({ "schema": 1, "apps": [
+        { "id": "notes", "name": "Notes", "summary": "Write notes.", "host": "notes", "port": port,
+          "requires": ["notes.read"], "secure_only": false, "permissions": ["notes.read", "notes.share"],
+          "sign_in": "forward_auth", "running": running },
+        { "id": "vault", "name": "Vault", "summary": "Secrets.", "host": "vault", "port": port,
+          "requires": ["vault.open"], "secure_only": true, "permissions": ["vault.open"],
+          "sign_in": "forward_auth", "running": true }
+    ]});
+    std::fs::write(path, r.to_string()).unwrap();
+}
+
+struct Rig {
+    _dir: tempfile::TempDir,
+    port: u16,
+    people: Arc<People>,
+    routes: std::path::PathBuf,
+    up: u16,
+}
+
+async fn rig() -> Rig {
+    let dir = tempfile::tempdir().unwrap();
+    let packs = dir.path().join("packs");
+    std::fs::create_dir(&packs).unwrap();
+    let lib = Arc::new(Library::new(&packs, Catalog::in_memory().unwrap(), 2));
+    let people = Arc::new(People::default());
+    people.put("ana", "p-ana", &["notes.read"], false);
+    people.put("bo", "p-bo", &["library.read"], false);
+    people.put("admin", "p-admin", &["*"], false);
+    let up = upstream().await;
+    let routes_path = dir.path().join("addon-routes.json");
+    routes(&routes_path, up, true);
+    let app = router(AppState::new(lib, Arc::new(Ident(Arc::clone(&people))), WEBOS).with_addons(Arc::new(Addons::new(Some(routes_path.clone())))));
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    tokio::spawn(deltlib::tls::serve(l, app, None));
+    Rig { _dir: dir, port, people, routes: routes_path, up }
+}
+
+impl Rig {
+    async fn open(&self, token: &str, id: &str) -> Answer {
+        let cookie = format!("delt_session={token}");
+        let csrf = format!("csrf-p-{token}");
+        send(self.port, "POST", WEBOS, &format!("/api/v1/apps/{id}/open"), &[("cookie", &cookie), ("origin", "http://home.deltos.lan"), ("x-delt-csrf", &csrf)], b"").await
+    }
+    /// Open `id` as `token` and walk through the code: the door cookie.
+    async fn enter(&self, token: &str, id: &str) -> String {
+        let a = self.open(token, id).await;
+        assert_eq!(a.status, 200, "{}", a.text());
+        let url = a.json()["url"].as_str().unwrap().to_string();
+        let path = &url[url.find("/.deltos/").unwrap()..];
+        let e = send(self.port, "GET", &format!("{id}.deltos.lan"), path, &[], b"").await;
+        assert_eq!(e.status, 303, "{}", e.text());
+        assert_eq!(e.header("location"), Some("/"));
+        let c = e.header("set-cookie").unwrap().to_string();
+        assert!(c.starts_with("deltos-app=") && c.contains("HttpOnly") && c.contains("SameSite=Lax") && !c.contains("Domain"), "{c}");
+        c.split(';').next().unwrap().to_string()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_person_opens_an_add_on_with_a_one_time_code() {
+    let r = rig().await;
+    // the launcher lists what each person may open
+    let l = send(r.port, "GET", WEBOS, "/api/v1/launcher", &[("cookie", "delt_session=ana")], b"").await;
+    assert_eq!(l.json()["apps"], json!([{ "id": "notes", "name": "Notes", "summary": "Write notes.", "host": "notes.deltos.lan" }]));
+    let l = send(r.port, "GET", WEBOS, "/api/v1/launcher", &[("cookie", "delt_session=bo")], b"").await;
+    assert_eq!(l.json()["apps"], json!([]));
+    assert_eq!(send(r.port, "GET", WEBOS, "/api/v1/launcher", &[], b"").await.status, 401);
+
+    // the code: only for those who hold the permission, only from the WebOS
+    let a = r.open("ana", "notes").await;
+    let url = a.json()["url"].as_str().unwrap().to_string();
+    assert!(url.starts_with("http://notes.deltos.lan/.deltos/enter?code="), "{url}");
+    assert_eq!(r.open("bo", "notes").await.status, 403);
+    assert_eq!(r.open("ana", "nothing").await.status, 404);
+    let no_origin = send(r.port, "POST", WEBOS, "/api/v1/apps/notes/open", &[("cookie", "delt_session=ana"), ("x-delt-csrf", "csrf-p-ana")], b"").await;
+    assert_eq!(no_origin.status, 403, "a write from elsewhere is refused");
+    // a secure_only add-on over plain HTTP: not even for an admin
+    assert_eq!(r.open("admin", "vault").await.json()["code"], "secure_connection_required");
+
+    // no door: the box's own page, never the add-on
+    let n = send(r.port, "GET", "notes.deltos.lan", "/", &[], b"").await;
+    assert_eq!(n.status, 403);
+    assert!(n.text().contains("Open this add-on from DeltOS") && n.text().contains("http://home.deltos.lan/"), "{}", n.text());
+
+    // a code works once, on its own host only
+    let path = &url[url.find("/.deltos/").unwrap()..];
+    assert_eq!(send(r.port, "GET", "vault.deltos.lan", path, &[], b"").await.status, 403, "another add-on's host");
+    let a = r.open("ana", "notes").await;
+    let url = a.json()["url"].as_str().unwrap().to_string();
+    let path = url[url.find("/.deltos/").unwrap()..].to_string();
+    let first = send(r.port, "GET", "notes.deltos.lan", &path, &[], b"").await;
+    assert_eq!(first.status, 303);
+    assert_eq!(send(r.port, "GET", "notes.deltos.lan", &path, &[], b"").await.status, 403, "used once");
+    let door = first.header("set-cookie").unwrap().split(';').next().unwrap().to_string();
+
+    // through the door: forwarded, with the box's own headers and nothing
+    // the browser made up; the door cookie never reaches the add-on
+    let cookies = format!("{door}; own=7");
+    let f = send(
+        r.port,
+        "POST",
+        "notes.deltos.lan",
+        "/save?x=1",
+        &[("cookie", &cookies), ("x-deltos-profile", "p-admin"), ("x-forwarded-for", "6.6.6.6"), ("content-type", "text/plain")],
+        &vec![b'a'; 300_000],
+    )
+    .await;
+    assert_eq!(f.status, 200, "{}", f.text());
+    let v = f.json();
+    assert_eq!(v["line"], "POST /save?x=1 HTTP/1.1");
+    assert_eq!(v["body_len"], 300_000, "the body is streamed through whole");
+    let h: HashMap<String, Vec<String>> = v["headers"].as_array().unwrap().iter().fold(HashMap::new(), |mut m, p| {
+        m.entry(p[0].as_str().unwrap().to_string()).or_default().push(p[1].as_str().unwrap().to_string());
+        m
+    });
+    assert_eq!(h["x-deltos-profile"], vec!["p-ana"], "only the box's");
+    assert_eq!(h["x-deltos-name"], vec!["Ana%20L%C3%AD%20p%2Dana"]);
+    assert_eq!(h["x-deltos-permissions"], vec!["notes.read"]);
+    assert_eq!(h["x-deltos-secure"], vec!["0"]);
+    assert_eq!(h["x-forwarded-for"], vec!["127.0.0.1"]);
+    assert_eq!(h["x-forwarded-proto"], vec!["http"]);
+    assert_eq!(h["x-forwarded-host"], vec!["notes.deltos.lan"]);
+    assert_eq!(h["cookie"], vec!["own=7"]);
+    // the add-on's own cookie comes back; one posing as the door does not
+    let set: Vec<&str> = f.headers.iter().filter(|(k, _)| k == "set-cookie").map(|(_, v)| v.as_str()).collect();
+    assert_eq!(set, vec!["own=1; Path=/"]);
+
+    // /.deltos/ is the box's, never forwarded
+    assert_eq!(send(r.port, "GET", "notes.deltos.lan", "/.deltos/other", &[("cookie", &door)], b"").await.status, 404);
+
+    // a permission taken away closes the door at once (no add-on page)
+    r.people.put("ana", "p-ana", &["library.read"], false);
+    assert_eq!(send(r.port, "GET", "notes.deltos.lan", "/", &[("cookie", &door)], b"").await.status, 403);
+    r.people.put("ana", "p-ana", &["notes.read"], false);
+    assert_eq!(send(r.port, "GET", "notes.deltos.lan", "/", &[("cookie", &door)], b"").await.status, 200);
+    // signing out closes it for good
+    r.people.drop_token("ana");
+    let gone = send(r.port, "GET", "notes.deltos.lan", "/", &[("cookie", &door)], b"").await;
+    assert!(gone.status == 403 && gone.text().contains("signed out"), "{}", gone.text());
+    r.people.put("ana", "p-ana", &["notes.read"], false);
+    assert_eq!(send(r.port, "GET", "notes.deltos.lan", "/", &[("cookie", &door)], b"").await.status, 403, "the same door stays shut");
+
+    // switched off by the admin: the box says so, and no code is given
+    let door = r.enter("ana", "notes").await;
+    routes(&r.routes, r.up, false);
+    tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
+    let off = send(r.port, "GET", "notes.deltos.lan", "/", &[("cookie", &door)], b"").await;
+    assert!(off.status == 503 && off.text().contains("switched off"), "{}", off.text());
+    assert_eq!(r.open("ana", "notes").await.status, 409);
+    assert_eq!(send(r.port, "GET", WEBOS, "/api/v1/launcher", &[("cookie", "delt_session=ana")], b"").await.json()["apps"], json!([]));
+    // and a host no add-on answers on is refused as before
+    assert_eq!(send(r.port, "GET", "other.deltos.lan", "/", &[], b"").await.status, 404);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_websocket_passes_through_and_a_silent_add_on_is_named() {
+    let r = rig().await;
+    let door = r.enter("ana", "notes").await;
+    let mut s = TcpStream::connect(("127.0.0.1", r.port)).await.unwrap();
+    let req = format!(
+        "GET /live HTTP/1.1\r\nHost: notes.deltos.lan\r\nCookie: {door}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+    );
+    s.write_all(req.as_bytes()).await.unwrap();
+    let (head, _) = read_head(&mut s).await;
+    assert!(head.starts_with("HTTP/1.1 101"), "{head}");
+    assert!(head.to_ascii_lowercase().contains("upgrade: websocket"), "{head}");
+    s.write_all(b"hello through the box").await.unwrap();
+    let mut b = [0u8; 21];
+    tokio::time::timeout(std::time::Duration::from_secs(5), s.read_exact(&mut b)).await.unwrap().unwrap();
+    assert_eq!(&b, b"hello through the box");
+
+    // an add-on whose port nobody answers on
+    let free = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
+    routes(&r.routes, free, true);
+    tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
+    let a = send(r.port, "GET", "notes.deltos.lan", "/", &[("cookie", &door)], b"").await;
+    assert!(a.status == 502 && a.text().contains("not answering"), "{}", a.text());
+}

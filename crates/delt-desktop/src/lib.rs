@@ -249,6 +249,7 @@ impl Desktop {
             damaged: Default::default(),
             health: None,
             backup_stamp: None,
+            addons: Arc::default(),
         };
         let mut h = HeaderMap::new();
         if let Ok(v) = HeaderValue::from_str(&format!("__Host-delt_session={}", self.ident.token())) {

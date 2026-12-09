@@ -505,7 +505,7 @@ fn an_older_register_is_upgraded_in_place() {
     // as a schema-1 register was: no progress table, and a teacher bundle without lists.assign
     c.execute_batch(
         "DROP TABLE progress_events; DELETE FROM role_permissions WHERE permission = 'lists.assign';
-         DROP TABLE classes; UPDATE profiles SET class_or_group = 'Staff room';
+         DROP TABLE classes; DROP TABLE app_permissions; UPDATE profiles SET class_or_group = 'Staff room';
          UPDATE meta SET value = '1' WHERE key = 'schema_version';",
     )
     .unwrap();
@@ -515,7 +515,9 @@ fn an_older_register_is_upgraded_in_place() {
     drop(reg);
     let c = rusqlite::Connection::open(dir.path().join("identity.sqlite")).unwrap();
     let v: String = c.query_row("SELECT value FROM meta WHERE key='schema_version'", [], |r| r.get(0)).unwrap();
-    assert_eq!(v, "4", "every step ran");
+    assert_eq!(v, "5", "every step ran");
+    let ap: i64 = c.query_row("SELECT count(*) FROM app_permissions", [], |r| r.get(0)).unwrap();
+    assert_eq!(ap, 0, "add-ons' permissions start empty (schema 5)");
     let k: String = c.query_row("SELECT name FROM classes", [], |r| r.get(0)).unwrap();
     assert_eq!(k, "Staff room", "classes already named on people become records (schema 4)");
     let t: i64 = c
@@ -816,4 +818,38 @@ fn a_damaged_register_is_refused_as_damaged_not_retried() {
     // not a database at all
     std::fs::write(&db, vec![0x42u8; 8192]).unwrap();
     assert!(matches!(Register::open(d.path(), "home.deltos.lan"), Err(Error::Damaged(_))));
+}
+
+#[test]
+fn add_ons_permissions_join_the_catalogue_seed_their_bundles_once_and_leave_with_them() {
+    let b = Box_::new();
+    let a = b.admin();
+    let perm = |name: &str, seed: &[&str], secure: bool| deltos_identity::register::AppPermission {
+        permission: name.into(),
+        app: "media-hub".into(),
+        summary: "Watch".into(),
+        secure_only: secure,
+        seed_bundles: seed.iter().map(|s| s.to_string()).collect(),
+    };
+    let teacher_holds = |p: &str| b.reg.list_roles(&https(), &a).unwrap().into_iter().find(|r| r.name == "teacher").unwrap().permissions.contains(&p.to_string());
+    let guest_holds = |p: &str| b.reg.list_roles(&https(), &a).unwrap().into_iter().find(|r| r.name == "guest").unwrap().permissions.contains(&p.to_string());
+    b.reg.set_app_permissions(&[perm("media.watch", &["teacher", "student"], false), perm("media.curate", &["teacher", "guest"], true)]).unwrap();
+    let cat = b.reg.catalogue(&https(), &a).unwrap();
+    assert!(cat.contains(&"media.watch".to_string()) && cat.contains(&"media.curate".to_string()));
+    assert!(teacher_holds("media.watch") && teacher_holds("media.curate"));
+    assert!(!guest_holds("media.curate"), "Guest never gets a secure-only permission");
+    // the admin takes one out of the teacher bundle; sending the list again keeps that
+    let keep: Vec<String> = b.reg.list_roles(&https(), &a).unwrap().into_iter().find(|r| r.name == "teacher").unwrap().permissions.into_iter().filter(|p| p != "media.curate").collect();
+    b.reg.put_role(&https(), &a, "teacher", &keep).unwrap();
+    b.reg.set_app_permissions(&[perm("media.watch", &["teacher", "student"], false), perm("media.curate", &["teacher"], true)]).unwrap();
+    assert!(!teacher_holds("media.curate"), "seeded once only");
+    // Guest cannot be given an add-on's secure-only permission by hand either
+    assert!(b.reg.put_role(&https(), &a, "guest", &["media.curate".to_string()]).is_err());
+    // removed with the add-on: out of the catalogue and every bundle
+    b.reg.set_app_permissions(&[]).unwrap();
+    assert!(!b.reg.catalogue(&https(), &a).unwrap().contains(&"media.watch".to_string()));
+    assert!(!teacher_holds("media.watch"));
+    // base DeltOS's names are not an add-on's to define
+    assert!(b.reg.set_app_permissions(&[perm("admin.console", &[], false)]).is_err());
+    assert!(b.reg.set_app_permissions(&[perm("Bad Name", &[], false)]).is_err());
 }

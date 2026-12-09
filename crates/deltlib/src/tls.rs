@@ -119,5 +119,6 @@ where
         .timer(TokioTimer::new())
         .header_read_timeout(HEADERS)
         .serve_connection(io, svc)
+        .with_upgrades()
         .await;
 }
