@@ -1,3 +1,4 @@
+#![cfg(target_os = "linux")]
 //! The capability record (contract §9): measured from a made-up `/proc` and
 //! `/sys`, written once with a chosen profile, measured again at boot.
 
