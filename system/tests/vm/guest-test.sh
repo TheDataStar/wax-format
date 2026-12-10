@@ -467,6 +467,8 @@ import json; v={r['name']:r['permissions'] for r in json.load(open('$J/admin.out
 assert 'media.curate' in v['teacher'] and 'media.watch' in v['teacher'] and 'media.watch' in v['student'] and 'media.curate' not in v['student'], v\""
   # a student, signed in with a card over plain HTTP
   code=$(W $J/admin https POST "/classes/5a/members/$STUDENT/sign-in-card" ''); MCARD=$(jf $J/admin.out "['code']")
+  # a new card replaces the student's card, so the phone's checks below use this one
+  CARD=$MCARD
   rm -f $J/mstu $J/mstu.csrf; code=$(W $J/mstu http POST /session "{\"sign_in_code\":\"$MCARD\"}")
   code=$(W $J/mstu http POST /apps/media-hub/open); SURL=$(jf $J/mstu.out "['url']"); echo "# student open: $code $SURL" >> "$OUT"
   check "a student opens Video and music from DeltOS over plain HTTP" bash -c "[ $code = 200 ] && case '$SURL' in http://media.deltos.lan/.deltos/enter?code=*) true;; *) false;; esac"
