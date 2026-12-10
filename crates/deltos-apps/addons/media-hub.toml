@@ -23,9 +23,9 @@ entry = "compose.yaml"
 # the door's port (docs/media-hub.md §3); Jellyfin itself listens only on
 # the add-on's own network
 listens = [{ port = 8096, proto = "tcp", bind = "loopback" }]
-# no devices yet: the GPU for transcoding and library folders from drives
-# come with later stages (docs/media-hub.md §6), and the platform does not
-# hand a container any device until then
+# folders from drives the admin chooses, read-only (docs/media-hub.md §4a);
+# the GPU for transcoding waits until the platform can hand one over
+devices = ["removable_storage"]
 
 [launcher]
 group = "watch_and_listen"

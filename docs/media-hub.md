@@ -129,6 +129,36 @@ the calls the door makes with Jellyfin 10.11's shapes
 - Jellyfin's "search" participation stays declared but unbuilt (DeltOS search
   does not yet ask add-ons).
 
+### 4a. Library folders as built (stage 41, 2026-12-10)
+
+Answers `addon-platform.md` §13's "devices" row for one device,
+`removable_storage`, read-only. Decided under delegation:
+
+- **The `drives` volume.** A Compose file may mount one volume the box
+  fills itself, `drives` (`deltos_apps::compose::DRIVES_VOLUME`), and only if
+  its manifest asks for `removable_storage` (shelld refuses the install
+  otherwise). Its unit mounts `/var/lib/deltos/apps/<id>/drives` read-only
+  whatever the file says, never chowned (they are the admin's files), with
+  `rslave` propagation, so a folder bound after the container started
+  appears inside it and one unbound goes, without a restart.
+- **A folder is a top-level folder of a drive**, picked from a list in Box
+  settings → Add-ons (never a typed path), as **Video** or **Music**.
+  shelld's `set_addon_folder` (`apps.manage`, secure) binds it read-only
+  (`bind,ro,nosuid,nodev,noexec`, through `systemd-mount` like the drive
+  itself) at `drives/<video|music>/<folder>`; the `addon_folders` listing
+  gives the folders given and each open drive's folders to choose from.
+- **Remembered by the drive's filesystem UUID** (its label if it has none),
+  in `/var/lib/deltos/apps/<id>/folders.json`: opening the same stick again
+  binds its folders by itself, another stick in the same port gets nothing.
+  Ejecting a drive unbinds its folders first, so nothing keeps it in use;
+  removing the add-on unbinds all of them.
+- **The door keeps two libraries**, `Videos` (Jellyfin's home videos kind,
+  which plays any video file) at `/media/video` and `Music` at
+  `/media/music`, made once at setup (a library already at either path
+  counts, so a curator's renames stay), and **watches the folders** every
+  30 seconds, asking Jellyfin to look again (`/Library/Refresh`) when one is
+  given, taken back, filled or its drive comes and goes.
+
 ## 5. Measured, not guessed
 
 The floor (`min_ram_bytes`, `min_storage_bytes`) and the load (`peak_ram_bytes`

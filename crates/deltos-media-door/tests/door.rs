@@ -22,6 +22,9 @@ struct Fake {
     /// token -> user name
     tokens: HashMap<String, String>,
     next: u32,
+    /// libraries: (name, kind, path)
+    libraries: Vec<(String, String, String)>,
+    refreshes: u32,
     /// every request the stand-in saw: (method, path and query, auth header)
     seen: Vec<(String, String, String)>,
 }
@@ -110,10 +113,32 @@ async fn fake(state: Shared, req: Request<Incoming>) -> Result<Response<Full<Byt
                 ok(json!({ "Id": id }))
             }
         }
+        (Method::GET, "/Library/VirtualFolders") if user.is_some() && user == s.admin => {
+            ok(Value::Array(s.libraries.iter().map(|(n, k, p)| json!({ "Name": n, "CollectionType": k, "Locations": [p] })).collect()))
+        }
+        (Method::POST, "/Library/VirtualFolders") if user.is_some() && user == s.admin => {
+            let q: HashMap<String, String> = req_query(&pq);
+            s.libraries.push((q["name"].clone(), q["collectionType"].clone(), q["paths"].clone()));
+            status(204)
+        }
+        (Method::POST, "/Library/Refresh") if user.is_some() && user == s.admin => {
+            s.refreshes += 1;
+            status(204)
+        }
         (Method::GET, "/Echo") => ok(json!({ "user": user, "query": pq })),
         _ => status(404),
     };
     Ok(r)
+}
+
+fn req_query(pq: &str) -> HashMap<String, String> {
+    pq.split_once('?')
+        .map(|(_, q)| q)
+        .unwrap_or("")
+        .split('&')
+        .filter_map(|kv| kv.split_once('='))
+        .map(|(k, v)| (k.to_string(), v.replace("%2F", "/")))
+        .collect()
 }
 
 async fn start_fake(state: Shared) -> SocketAddr {
@@ -190,6 +215,9 @@ async fn sets_up_a_fresh_jellyfin_and_signs_each_person_in_as_the_right_account(
         // passwords long and random, and different
         let (c, v) = (&s.users[CURATOR_NAME].1, &s.users[VIEWER_NAME].1);
         assert!(c.len() >= 40 && v.len() >= 40 && c != v);
+        // the two libraries over the drive folders, made once
+        let libs: Vec<_> = s.libraries.iter().map(|(n, k, p)| (n.as_str(), k.as_str(), p.as_str())).collect();
+        assert_eq!(libs, vec![("Videos", "homevideos", "/media/video"), ("Music", "music", "/media/music")]);
     }
     #[cfg(unix)]
     {
@@ -235,6 +263,7 @@ async fn a_restart_reuses_its_accounts_and_makes_no_new_ones() {
     {
         let s = st.lock().unwrap();
         assert_eq!(s.users, before, "no account made or changed");
+        assert_eq!(s.libraries.len(), 2, "no library made twice");
         assert!(!s.seen.iter().any(|(_, p, _)| p.starts_with("/Startup/") || p == "/Users/New"), "{:?}", s.seen);
     }
 
@@ -342,4 +371,29 @@ async fn health_and_websocket_pass_through() {
     assert!(!deltos_media_door::check(&a.to_string()).await);
     let (code, _) = ask(a, "GET", "/", &[]).await;
     assert_eq!(code, 503);
+}
+
+#[tokio::test]
+async fn jellyfin_looks_again_when_the_drive_folders_change() {
+    let tmp = tempfile::tempdir().unwrap();
+    let media = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(media.path().join("video")).unwrap();
+    std::fs::create_dir_all(media.path().join("music")).unwrap();
+    let st: Shared = Default::default();
+    let jf = start_fake(st.clone()).await;
+    let door = Door::with_media(Jellyfin { addr: jf.to_string() }, tmp.path().to_path_buf(), media.path().to_path_buf());
+    door.ready().await;
+    let d = door.clone();
+    tokio::spawn(async move { d.watch(std::time::Duration::from_millis(50)).await });
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert_eq!(st.lock().unwrap().refreshes, 0, "nothing changed, nothing asked");
+    // the admin gives a folder: it appears under video/
+    std::fs::create_dir_all(media.path().join("video/Lessons")).unwrap();
+    std::fs::write(media.path().join("video/Lessons/a.webm"), b"x").unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(st.lock().unwrap().refreshes, 1);
+    // and takes it back
+    std::fs::remove_dir_all(media.path().join("video/Lessons")).unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(st.lock().unwrap().refreshes, 2);
 }

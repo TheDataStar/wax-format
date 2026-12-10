@@ -228,10 +228,54 @@ impl Jellyfin {
                 self.sign_in("viewer", VIEWER_NAME, &secrets.viewer).await?.ok_or("the new viewer account does not sign in")?
             }
         };
+        self.ensure_libraries(&curator.token).await?;
         let server_id = info.json["Id"].as_str().unwrap_or_default().to_string();
         let server_name = info.json["ServerName"].as_str().unwrap_or("Video and music").to_string();
         Ok(Accounts { server_id, server_name, curator, viewer })
     }
+}
+
+/// The two libraries the door keeps, over the folders the admin gives the
+/// add-on from drives (`docs/media-hub.md` §4): name, Jellyfin's kind, path.
+pub const LIBRARIES: [(&str, &str, &str); 2] = [("Videos", "homevideos", "/media/video"), ("Music", "music", "/media/music")];
+
+impl Jellyfin {
+    /// Make the two libraries if Jellyfin does not have them (the curator
+    /// may rename or add more; a library at one of these paths counts).
+    pub async fn ensure_libraries(&self, curator: &str) -> Result<(), String> {
+        let a = self.call(Method::GET, "/Library/VirtualFolders", "curator", Some(curator), None).await?;
+        if !a.status.is_success() {
+            return Err(format!("reading the libraries: {}", a.status));
+        }
+        let have: Vec<String> = a.json.as_array().into_iter().flatten().flat_map(|l| l["Locations"].as_array().cloned().unwrap_or_default()).filter_map(|p| p.as_str().map(str::to_string)).collect();
+        for (name, kind, path) in LIBRARIES {
+            if have.iter().any(|h| h == path) {
+                continue;
+            }
+            let q = format!("/Library/VirtualFolders?name={name}&collectionType={kind}&paths={}&refreshLibrary=false", path.replace('/', "%2F"));
+            let r = self.call(Method::POST, &q, "curator", Some(curator), Some(json!({ "LibraryOptions": {} }))).await?;
+            if !r.status.is_success() {
+                return Err(format!("making the {name} library: {}", r.status));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// What is in the library folders now: each folder's name under each kind,
+/// and its own top entries, so a folder given, taken back or filled changes it.
+pub fn snapshot(media: &Path) -> Vec<String> {
+    let mut v = Vec::new();
+    for (_, _, path) in LIBRARIES {
+        let kind = media.join(path.trim_start_matches("/media/"));
+        for e in std::fs::read_dir(&kind).into_iter().flatten().flatten() {
+            let n = e.file_name().to_string_lossy().into_owned();
+            let inner: Vec<String> = std::fs::read_dir(e.path()).into_iter().flatten().flatten().map(|x| x.file_name().to_string_lossy().into_owned()).collect();
+            v.push(format!("{}/{n}:{}", kind.display(), inner.len()));
+        }
+    }
+    v.sort();
+    v
 }
 
 /// The door itself.
@@ -239,6 +283,9 @@ pub struct Door {
     pub jellyfin: Jellyfin,
     pub state_dir: PathBuf,
     pub accounts: RwLock<Option<Accounts>>,
+    /// Where the add-on's drive folders appear in the door's own container
+    /// (`/media`), watched so Jellyfin looks again when they change.
+    pub media: Option<PathBuf>,
 }
 
 /// Whether `deltd` says this person may curate: the permission named, over a
@@ -324,7 +371,34 @@ fn page(status: StatusCode, text: &str) -> Response<Body> {
 
 impl Door {
     pub fn new(jellyfin: Jellyfin, state_dir: PathBuf) -> Arc<Door> {
-        Arc::new(Door { jellyfin, state_dir, accounts: RwLock::new(None) })
+        Arc::new(Door { jellyfin, state_dir, accounts: RwLock::new(None), media: None })
+    }
+
+    pub fn with_media(jellyfin: Jellyfin, state_dir: PathBuf, media: PathBuf) -> Arc<Door> {
+        Arc::new(Door { jellyfin, state_dir, accounts: RwLock::new(None), media: Some(media) })
+    }
+
+    /// Ask Jellyfin to look at its libraries again whenever the folders
+    /// change (a folder given or taken back, a drive opened or ejected).
+    pub async fn watch(&self, every: Duration) {
+        let Some(media) = self.media.clone() else { return };
+        let mut last = snapshot(&media);
+        loop {
+            tokio::time::sleep(every).await;
+            let now = snapshot(&media);
+            if now == last {
+                continue;
+            }
+            let Some(acc) = self.accounts.read().await.clone() else { continue };
+            match self.jellyfin.call(Method::POST, "/Library/Refresh", "curator", Some(&acc.curator.token), None).await {
+                Ok(a) if a.status.is_success() => {
+                    eprintln!("deltos-media-door: the library folders changed; Jellyfin looks again");
+                    last = now;
+                }
+                Ok(a) => eprintln!("deltos-media-door: asking Jellyfin to look again: {}", a.status),
+                Err(e) => eprintln!("deltos-media-door: asking Jellyfin to look again: {e}"),
+            }
+        }
     }
 
     /// Set Jellyfin up, trying again until it answers.
@@ -440,6 +514,7 @@ pub async fn serve(door: Arc<Door>, listen: SocketAddr) -> std::io::Result<()> {
     let d = door.clone();
     tokio::spawn(async move {
         d.ready().await;
+        d.watch(Duration::from_secs(30)).await;
     });
     loop {
         let (s, _) = l.accept().await?;

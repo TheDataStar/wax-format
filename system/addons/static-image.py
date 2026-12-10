@@ -7,7 +7,10 @@ binary, for an add-on bundle (docs/addon-platform.md §5).
 The image holds the program and the empty folders and files a container
 needs to start on a read-only root (/etc/hosts and /etc/resolv.conf, which
 Podman mounts over, /tmp, /run, /proc, /sys, /dev). Nothing else: no shell.
-Byte for byte the same for the same binary.
+Byte for byte the same for the same binary. The program is the image's
+`Cmd`, not its `Entrypoint`, so a Compose `command` that names the program
+replaces it rather than being handed to it as arguments (found on the
+emulated box, 2026-12-10: the door was started as `door door --listen ...`).
 """
 import hashlib, io, json, sys, tarfile
 
@@ -47,7 +50,7 @@ def main():
     layer = tar_bytes(entries)
     ld = hashlib.sha256(layer).hexdigest()
     config = json.dumps({"architecture": arch, "os": "linux",
-                         "config": {"Entrypoint": ["/" + path], "WorkingDir": "/"},
+                         "config": {"Cmd": ["/" + path], "WorkingDir": "/"},
                          "rootfs": {"type": "layers", "diff_ids": ["sha256:" + ld]}}, separators=(",", ":")).encode()
     cd = hashlib.sha256(config).hexdigest()
     manifest = json.dumps({"schemaVersion": 2, "mediaType": "application/vnd.oci.image.manifest.v1+json",

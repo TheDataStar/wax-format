@@ -500,6 +500,32 @@ PY
   check "the curator may do what Jellyfin's administrator does (200)" bash -c "[ \"\$($P curl -s --max-time 30 --cacert $CA -o /dev/null -w %{http_code} -b $J/mdoor2 -H \"X-Emby-Authorization: \$(JA $CTOK)\" https://media.deltos.lan/System/Logs)\" = 200 ]"
   check "the curator's token is worth nothing to the student: the door makes it the viewer's" bash -c "$P curl -s --max-time 30 -b $J/mdoor -H \"X-Emby-Authorization: \$(JA $CTOK)\" http://media.deltos.lan/Users/Me | grep -q '\"Name\":\"DeltOS\"'"
   check "nobody signs the shared accounts out, and the viewer still works after" bash -c "[ \"\$($P curl -s --max-time 30 -o /dev/null -w %{http_code} -b $J/mdoor -X POST -H \"X-Emby-Authorization: \$(JA $STOK)\" http://media.deltos.lan/Sessions/Logout)\" = 204 ] && $P curl -s --max-time 30 -b $J/mdoor -H \"X-Emby-Authorization: \$(JA $STOK)\" http://media.deltos.lan/Users/Me | grep -q '\"Name\":\"DeltOS\"'"
+  # Library folders from drives (docs/media-hub.md §4, stage 41): a lesson
+  # video on the USB stick, given to Video and music read-only, found by
+  # Jellyfin and played by byte range through deltd; ejecting takes it away.
+  if [ -f $S/media-hub/lesson.webm ] && [ -b "${STICK:-none}" ]; then
+    r=$(ACT mount_removable "{\"drive\":\"$SID\",\"for_backup\":true}" "$ADMIN_COOKIE" true); echo "# $r" >> "$OUT"
+    mkdir -p /run/deltos/drives/$SID/Lessons && cp $S/media-hub/lesson.webm /run/deltos/drives/$SID/Lessons/ && sync
+    r=$(ACT eject_removable "{\"drive\":\"$SID\"}" "$ADMIN_COOKIE" true); echo "# $r" >> "$OUT"
+    r=$(ACT mount_removable "{\"drive\":\"$SID\"}" "$ADMIN_COOKIE" true); echo "# $r" >> "$OUT"
+    r=$(SA "{\"call\":\"list\",\"listing\":\"addon_folders\",\"name\":\"media-hub\",\"session\":\"$ADMIN_COOKIE\",\"over_https\":true}"); echo "# $r" >> "$OUT"
+    check "Box settings offers the stick's top-level folders to Video and music" bash -c "echo '$r' | grep -q '\"folders\":\[\"Lessons\"\]'"
+    r=$(ACT set_addon_folder "{\"id\":\"media-hub\",\"drive\":\"$SID\",\"folder\":\"Lessons\",\"kind\":\"video\",\"on\":true}" "$ADMIN_COOKIE" true); echo "# $r" >> "$OUT"
+    check "the admin gives it the Lessons folder: Jellyfin sees it, read-only, while running" bash -c "echo '$r' | grep -q '\"ok\"' && podman exec deltos-media-hub-jellyfin ls /media/video/Lessons/lesson.webm && ! podman exec deltos-media-hub-jellyfin touch /media/video/Lessons/x"
+    t0=$(date +%s); VID=""
+    for i in $(seq 1 60); do
+      VID=$($P curl -s --max-time 30 -b $J/mdoor -H "X-Emby-Authorization: $(JA $STOK)" 'http://media.deltos.lan/Items?Recursive=true&IncludeItemTypes=Video' | python3 -c 'import json,sys; i=json.load(sys.stdin)["Items"]; print(i[0]["Id"] if i else "")' 2>/dev/null)
+      [ -n "$VID" ] && break; sleep 10
+    done
+    info "Jellyfin found the lesson $(( $(date +%s) - t0 )) s after the folder was given"
+    check "the door asked Jellyfin to look again, and the student's library has the lesson" test -n "$VID"
+    check "the student plays it by byte range through deltd (206)" bash -c "$P curl -s --max-time 60 -b $J/mdoor -o /dev/null -D /tmp/m-range.txt -H 'Range: bytes=0-1023' 'http://media.deltos.lan/Videos/$VID/stream?static=true&api_key=$STOK' && grep -q '^HTTP/1.1 206' /tmp/m-range.txt && grep -qi '^content-range: bytes 0-1023/' /tmp/m-range.txt"
+    r=$(ACT eject_removable "{\"drive\":\"$SID\"}" "$ADMIN_COOKIE" true); echo "# $r" >> "$OUT"
+    check "ejecting the stick lets go of the folder first, and it goes from Jellyfin's view" bash -c "echo '$r' | grep -q ejected && ! findmnt /run/deltos/drives/$SID >/dev/null && ! podman exec deltos-media-hub-jellyfin ls /media/video/Lessons/lesson.webm"
+    r=$(ACT mount_removable "{\"drive\":\"$SID\"}" "$ADMIN_COOKIE" true); echo "# $r" >> "$OUT"
+    check "opening the stick again gives the folder back by itself" bash -c "podman exec deltos-media-hub-jellyfin ls /media/video/Lessons/lesson.webm"
+    r=$(ACT eject_removable "{\"drive\":\"$SID\"}" "$ADMIN_COOKIE" true); echo "# $r" >> "$OUT"
+  fi
   # what it costs (docs/media-hub.md §5)
   JPID=$(podman inspect -f '{{.State.Pid}}' deltos-media-hub-jellyfin 2>/dev/null); DPID=$(podman inspect -f '{{.State.Pid}}' deltos-media-hub-door 2>/dev/null)
   { echo "media_jellyfin_rss_kib=$(ps -o rss= --ppid $JPID | awk '{s+=$1} END {print s+0}')"

@@ -17,6 +17,9 @@ fn the_media_hub_bundle_is_one_a_box_accepts() {
     assert_eq!(door.port, Some(m.run.listens[0].port));
     assert_eq!(jf.port, None);
     assert_eq!(door.depends_on, vec!["jellyfin".to_string()]);
+    // both see the drive folders, which the manifest asks for
+    assert!(plan.uses_drives());
+    assert!(m.run.devices.contains(&deltos_apps::manifest::Device::RemovableStorage));
     // the manifest's health target is the door
     assert!(MANIFEST.contains("target = \"door\""));
     // every volume is backed up but the cache

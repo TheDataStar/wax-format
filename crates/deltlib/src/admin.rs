@@ -161,6 +161,10 @@ fn route(method: &Method, segs: &[&str]) -> Option<Result<Route, &'static str>> 
         (["apps", _, "update" | "rollback"], _) => return Some(Err("POST")),
         (["apps", id, "running"], "PUT") => Act("set_addon_running", vec![("id", s(id))]),
         (["apps", _, "running"], _) => return Some(Err("PUT")),
+        // drive folders given to an add-on (docs/media-hub.md §4)
+        (["apps", id, "folders"], "GET") => ListNamed("addon_folders", "apps.manage", s(id).as_str().unwrap_or("").to_string()),
+        (["apps", id, "folders"], "PUT") => Act("set_addon_folder", vec![("id", s(id))]),
+        (["apps", _, "folders"], _) => return Some(Err("GET, PUT")),
         // health and services (docs/base-addons-admin.md §8)
         (["services"], "GET") => List("services", "admin.console"),
         (["services"], _) => return Some(Err("GET")),
@@ -427,7 +431,7 @@ mod tests {
         let built = [
             "install_pack", "remove_pack", "roll_back_pack", "trust_pack_key", "start_backup", "review_backup", "restore_backup",
             "configure_ap", "approve_name", "remove_name", "set_address_reservation", "remove_address_reservation",
-            "set_uplink_sharing", "join_network", "leave_network", "install_addon", "update_addon", "roll_back_addon", "remove_addon", "set_addon_running",
+            "set_uplink_sharing", "join_network", "leave_network", "install_addon", "update_addon", "roll_back_addon", "remove_addon", "set_addon_running", "set_addon_folder",
         ];
         let paths: &[(&str, &[&str])] = &[
             ("POST", &["installs"]),
@@ -450,6 +454,7 @@ mod tests {
             ("POST", &["apps", "x", "rollback"]),
             ("DELETE", &["apps", "x"]),
             ("PUT", &["apps", "x", "running"]),
+            ("PUT", &["apps", "x", "folders"]),
         ];
         let mut seen: Vec<&str> = paths
             .iter()

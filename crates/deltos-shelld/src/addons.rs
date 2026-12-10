@@ -290,6 +290,16 @@ pub fn authorize(action: Action, caller: &Caller, id: &dyn IdentityCheck) -> std
 
 /// Test-only: an [`Authorized`] without the checks.
 #[doc(hidden)]
+impl Authorized {
+    /// The add-on this removes, if it is a removal.
+    pub fn removing(&self) -> Option<String> {
+        match &self.action {
+            Action::RemoveAddon { id, .. } => Some(id.clone()),
+            _ => None,
+        }
+    }
+}
+
 pub fn authorize_unchecked_for_tests(action: Action) -> Authorized {
     Authorized { action, by: "test".into() }
 }
@@ -956,6 +966,12 @@ pub fn plan_of(dir: &Path, m: &AppManifest) -> Result<Option<Plan>> {
         }
     }
     let plan = compose::check(&yaml, &images).map_err(|e| Error::Invalid(format!("{} {}: {e}", m.id, m.run.entry)))?;
+    if plan.uses_drives() && !m.run.devices.contains(&deltos_apps::manifest::Device::RemovableStorage) {
+        return Err(Error::Invalid(format!(
+            "{} {}: it mounts the drives volume, but its manifest does not ask for removable_storage",
+            m.id, m.run.entry
+        )));
+    }
     // a reachable add-on: one of its services publishes the port the
     // manifest says the proxy forwards to (§8)
     if m.reach.as_ref().is_some_and(|r| r.host.is_some()) {
@@ -1022,6 +1038,17 @@ fn activate(layout: &Layout, rt: &dyn Runtime, reg: &mut Register, id: &str, m: 
     let data = layout.data.join(id);
     for s in &plan.services {
         for (vol, _, _) in &s.volumes {
+            if vol == compose::DRIVES_VOLUME {
+                // where the admin's drive folders are bound (crate::folders),
+                // one folder per kind, so the add-on sees both even empty
+                for k in crate::folders::KINDS {
+                    let v = data.join(crate::folders::BIND_DIR).join(k);
+                    fs::create_dir_all(&v)?;
+                    set_mode(&v, 0o755)?;
+                }
+                set_mode(&data.join(crate::folders::BIND_DIR), 0o755)?;
+                continue;
+            }
             let v = data.join("data").join(vol);
             if !v.exists() {
                 fs::create_dir_all(&v)?;

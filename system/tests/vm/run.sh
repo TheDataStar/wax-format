@@ -22,7 +22,9 @@
 # --media-hub  optional: an unsigned arm64 Video and music bundle
 #          (system/addons/media-hub/build.sh arm64 DIR); the guest signs it
 #          with its throwaway add-on key, installs it, opens it as a student
-#          and as the admin, and measures it (docs/media-hub.md)
+#          and as the admin, gives it a folder from the USB stick holding
+#          lesson.webm (when one is beside the bundle), and measures it
+#          (docs/media-hub.md)
 #
 # Needs qemu-system-aarch64, AAVMF/QEMU_EFI firmware, qemu-img,
 # cloud-localds and mkfs.ext4/debugfs. Without KVM it runs under TCG
@@ -80,7 +82,12 @@ done
 cp "$PACK" "$SH/science.wax"
 mkdir -p "$SH/packs"; cp "$MORE/moby.wax" "$MORE/kusamakura.wax" "$SH/packs/"
 # the Video and music bundle, on a drive of its own in the guest
-if [ -n "$MEDIA" ]; then mkdir -p "$SH/media-hub"; cp "$MEDIA" "$SH/media-hub/"; fi
+# (and lesson.webm beside it, if there is one: a short video the guest puts
+# on the USB stick and gives the add-on as a library folder)
+if [ -n "$MEDIA" ]; then
+    mkdir -p "$SH/media-hub"; cp "$MEDIA" "$SH/media-hub/"
+    [ -f "$(dirname "$MEDIA")/lesson.webm" ] && cp "$(dirname "$MEDIA")/lesson.webm" "$SH/media-hub/"
+fi
 # a blank USB stick (the guest formats it FAT, as a teacher's would come)
 rm -f "$WORK/usb.img"; truncate -s 128M "$WORK/usb.img"
 rm -f "$WORK/share.img"
