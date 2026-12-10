@@ -442,6 +442,83 @@ j=$(echo "$r" | grep -q '"job"' && JOBL "$r" || echo "$r"); echo "# $j" >> "$OUT
 check "removing the add-on stops it and takes its unit, images, network and firewall rule" bash -c "! systemctl is-active --quiet $AU && [ ! -e /etc/systemd/system/$AU ] && ! podman image exists localhost/deltos/vmweb/web:0.1.0 && ! podman image exists localhost/deltos/vmweb/web:0.2.0 && ! podman network exists deltos-vmweb && ! nft list table inet deltos_addons | grep -q drop && [ ! -e /usr/lib/deltos/apps/vmweb ]"
 check "the admin chose to keep its data, and it is kept" bash -c "[ \"\$(cat /var/lib/deltos/apps/vmweb/marker)\" = kept ]"
 rm -rf /var/lib/deltos/apps/vmweb
+# Video and music (docs/media-hub.md, stage 40): the real Jellyfin image
+# behind DeltOS's own door, from a bundle built by
+# system/addons/media-hub/build.sh, signed here with the throwaway key. Only
+# when run.sh was given --media-hub.
+MB=$(ls $S/media-hub/media-hub-*.deltos-addon 2>/dev/null | head -1)
+if [ -n "$MB" ]; then
+  MV=$(basename "$MB" .deltos-addon); MV=${MV#media-hub-}
+  t0=$(date +%s); $S/bin/vm_test_addon /root/vm-addon-2 /bin/busybox arm64 --sign "$MB"
+  info "signing the $(( $(stat -c %s "$MB") / 1048576 )) MiB bundle took $(( $(date +%s) - t0 )) s"
+  install -m 0644 /root/vm-addon-2/addon.pub /etc/deltos-vm-test/addon.pub
+  systemctl restart deltos-shelld; until_t 20 test -S /run/deltos/shelld/shelld.sock >/dev/null || true; sleep 1
+  mkdir -p /run/deltos/drives/usb2 && mount --bind -o ro $S/media-hub /run/deltos/drives/usb2
+  JOBW() { local id i=0 j; id=$(echo "$1" | python3 -c 'import json,sys; print(json.load(sys.stdin)["ok"]["job"])') || return 1
+    while [ $i -lt "$2" ]; do j=$(SA "{\"call\":\"job\",\"job\":\"$id\",\"session\":\"$ADMIN_COOKIE\",\"over_https\":true}")
+      echo "$j" | grep -q finished_at && { echo "$j"; return 0; }; i=$((i+5)); sleep 5; done; return 1; }
+  MU_J=deltos-addon-media-hub-jellyfin.service; MU_D=deltos-addon-media-hub-door.service
+  free_before=$(awk '/MemAvailable/{print $2}' /proc/meminfo)
+  t0=$(date +%s)
+  j=$(JOBW "$(ACTC install_addon "{\"source\":\"drive-usb2/media-hub-$MV.deltos-addon\",\"id\":\"media-hub\",\"version\":\"$MV\",\"accept_unmeasured\":true}")" 3600); echo "# $j" >> "$OUT"
+  info "install_addon of Video and music (Jellyfin image loaded, first start, door set up) took $(( $(date +%s) - t0 )) s"
+  check "Video and music installs from its signed bundle: both images loaded, Jellyfin and the door running" bash -c "echo '$j' | grep -q '\"state\":\"done\"' && podman image exists localhost/deltos/media-hub/jellyfin:$MV && podman image exists localhost/deltos/media-hub/door:$MV && systemctl is-active --quiet $MU_J && systemctl is-active --quiet $MU_D"
+  [ "$(echo "$j" | grep -c '"state":"done"')" = 1 ] || { journalctl -u $MU_J -u $MU_D --no-pager | tail -60 >> "$OUT"; }
+  MPORT=$(python3 -c "import json; print([a for a in json.load(open('/etc/deltos/addon-routes.json'))['apps'] if a['id']=='media-hub'][0]['port'])" 2>/dev/null)
+  check "the door finished Jellyfin's setup itself: the wizard is done" bash -c "curl -s --max-time 10 http://127.0.0.1:$MPORT/System/Info/Public | grep -q '\"StartupWizardCompleted\":true'"
+  check "Jellyfin is not published on the box: only the door's port is" bash -c "! ss -ltn | grep -q ':8096 ' && [ \"\$(podman port deltos-media-hub-jellyfin 2>/dev/null)\" = '' ]"
+  check "the door's passwords are kept in the add-on's data, not readable by others" bash -c "[ -f /var/lib/deltos/apps/media-hub/data/door/accounts.json ] && [ \"\$(stat -c %a /var/lib/deltos/apps/media-hub/data/door/accounts.json)\" = 600 ]"
+  check "the curator permission joins the roles: teacher has media.curate and media.watch, student media.watch" bash -c "[ \"\$(G $J/admin https /roles)\" = 200 ] && python3 -c \"
+import json; v={r['name']:r['permissions'] for r in json.load(open('$J/admin.out'))['items']}
+assert 'media.curate' in v['teacher'] and 'media.watch' in v['teacher'] and 'media.watch' in v['student'] and 'media.curate' not in v['student'], v\""
+  # Jellyfin's own API, with the token the start page stored
+  cat > /tmp/mtok.py <<'PY'
+import json, re, sys
+p = open(sys.argv[1]).read()
+m = re.search(r'"jellyfin_credentials",("(?:[^"\\]|\\.)*")', p)
+print(json.loads(json.loads(m.group(1).replace("<\\/", "</")))["Servers"][0]["AccessToken"])
+PY
+  MTOK() { python3 /tmp/mtok.py "$1" 2>/dev/null; }
+  JA() { echo "MediaBrowser Client=\"vm\", Device=\"vm\", DeviceId=\"vm\", Version=\"1\", Token=\"$1\""; }
+  export -f MTOK JA
+  # a student, signed in with a card over plain HTTP
+  code=$(W $J/admin https POST "/classes/5a/members/$STUDENT/sign-in-card" ''); MCARD=$(jf $J/admin.out "['code']")
+  rm -f $J/mstu $J/mstu.csrf; code=$(W $J/mstu http POST /session "{\"sign_in_code\":\"$MCARD\"}")
+  code=$(W $J/mstu http POST /apps/media-hub/open); SURL=$(jf $J/mstu.out "['url']"); echo "# student open: $code $SURL" >> "$OUT"
+  check "a student opens Video and music from DeltOS over plain HTTP" bash -c "[ $code = 200 ] && case '$SURL' in http://media.deltos.lan/.deltos/enter?code=*) true;; *) false;; esac"
+  rm -f $J/mdoor; $P curl -s --max-time 60 -c $J/mdoor -b $J/mdoor -L "$SURL" -o /tmp/m-stu.html
+  STOK=$(MTOK /tmp/m-stu.html)
+  check "the student lands on the door's start page, signed in to Jellyfin for them" bash -c "[ -n '$STOK' ] && grep -q 'location.replace(\"/web/\")' /tmp/m-stu.html"
+  check "Jellyfin's web player comes through deltd" bash -c "$P curl -s --max-time 60 -b $J/mdoor http://media.deltos.lan/web/ | grep -qi jellyfin"
+  check "the student is Jellyfin's shared viewer" bash -c "$P curl -s --max-time 30 -b $J/mdoor -H \"X-Emby-Authorization: \$(JA $STOK)\" http://media.deltos.lan/Users/Me | grep -q '\"Name\":\"DeltOS\"'"
+  check "and cannot do what only Jellyfin's administrator can (403)" bash -c "[ \"\$($P curl -s --max-time 30 -o /dev/null -w %{http_code} -b $J/mdoor -H \"X-Emby-Authorization: \$(JA $STOK)\" http://media.deltos.lan/System/Logs)\" = 403 ]"
+  # the admin (who holds everything) over HTTPS: the curator
+  code=$(W $J/admin https POST /apps/media-hub/open); AURL2=$(jf $J/admin.out "['url']")
+  rm -f $J/mdoor2; $P curl -s --max-time 60 --cacert $CA -c $J/mdoor2 -b $J/mdoor2 -L "$AURL2" -o /tmp/m-adm.html
+  CTOK=$(MTOK /tmp/m-adm.html)
+  check "the admin over HTTPS is signed in as the library's curator" bash -c "[ -n '$CTOK' ] && [ '$CTOK' != '$STOK' ] && $P curl -s --max-time 30 --cacert $CA -b $J/mdoor2 -H \"X-Emby-Authorization: \$(JA $CTOK)\" https://media.deltos.lan/Users/Me | grep -q '\"Name\":\"DeltOS curator\"'"
+  check "the curator may do what Jellyfin's administrator does (200)" bash -c "[ \"\$($P curl -s --max-time 30 --cacert $CA -o /dev/null -w %{http_code} -b $J/mdoor2 -H \"X-Emby-Authorization: \$(JA $CTOK)\" https://media.deltos.lan/System/Logs)\" = 200 ]"
+  check "the curator's token is worth nothing to the student: the door makes it the viewer's" bash -c "$P curl -s --max-time 30 -b $J/mdoor -H \"X-Emby-Authorization: \$(JA $CTOK)\" http://media.deltos.lan/Users/Me | grep -q '\"Name\":\"DeltOS\"'"
+  check "nobody signs the shared accounts out, and the viewer still works after" bash -c "[ \"\$($P curl -s --max-time 30 -o /dev/null -w %{http_code} -b $J/mdoor -X POST -H \"X-Emby-Authorization: \$(JA $STOK)\" http://media.deltos.lan/Sessions/Logout)\" = 204 ] && $P curl -s --max-time 30 -b $J/mdoor -H \"X-Emby-Authorization: \$(JA $STOK)\" http://media.deltos.lan/Users/Me | grep -q '\"Name\":\"DeltOS\"'"
+  # what it costs (docs/media-hub.md §5)
+  JPID=$(podman inspect -f '{{.State.Pid}}' deltos-media-hub-jellyfin 2>/dev/null); DPID=$(podman inspect -f '{{.State.Pid}}' deltos-media-hub-door 2>/dev/null)
+  { echo "media_jellyfin_rss_kib=$(ps -o rss= --ppid $JPID | awk '{s+=$1} END {print s+0}')"
+    echo "media_door_rss_kib=$(ps -o rss= --ppid $DPID | awk '{s+=$1} END {print s+0}')"
+    echo "media_unit_memory_bytes=$(( $(systemctl show -p MemoryCurrent --value $MU_J) + $(systemctl show -p MemoryCurrent --value $MU_D) ))"
+    echo "media_mem_available_drop_kib=$(( free_before - $(awk '/MemAvailable/{print $2}' /proc/meminfo) ))"
+    echo "media_container_storage_kib=$(du -sk /var/lib/containers/storage 2>/dev/null | cut -f1)"
+    echo "media_data_kib=$(du -sk /var/lib/deltos/apps/media-hub/data 2>/dev/null | cut -f1)"
+    echo "media_programs_kib=$(du -sk /usr/lib/deltos/apps/media-hub 2>/dev/null | cut -f1)"
+    echo "media_bundle_bytes=$(stat -c %s "$MB")"; } >> $M
+  grep '^media_' $M | sed 's/^/# /' >> "$OUT"
+  check "Jellyfin runs as an unprivileged user from the containers' range, with no capabilities" bash -c "[ \"\$(stat -c %u /proc/$JPID)\" -ge 2147483647 ] && grep -q '^CapEff:[[:space:]]*0000000000000000' /proc/$JPID/status"
+  # restarting the door keeps the same accounts
+  systemctl restart $MU_D; until_t 300 systemctl is-active --quiet $MU_D
+  check "after the door restarts, the student's stored session still works and Jellyfin has its two accounts only" bash -c "$P curl -s --max-time 30 -b $J/mdoor -H \"X-Emby-Authorization: \$(JA $STOK)\" http://media.deltos.lan/Users/Me | grep -q '\"Name\":\"DeltOS\"' && [ \"\$($P curl -s --max-time 30 --cacert $CA -b $J/mdoor2 -H \"X-Emby-Authorization: \$(JA $CTOK)\" https://media.deltos.lan/Users | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')\" = 2 ]"
+  r=$(ACTC remove_addon '{"id":"media-hub","keep_data":false}'); j=$(echo "$r" | grep -q '"job"' && JOBW "$r" 900 || echo "$r"); echo "# $j" >> "$OUT"
+  check "removing Video and music takes its units, both images and its data" bash -c "! systemctl is-active --quiet $MU_J && ! podman image exists localhost/deltos/media-hub/jellyfin:$MV && ! podman image exists localhost/deltos/media-hub/door:$MV && [ ! -e /usr/lib/deltos/apps/media-hub ] && [ ! -e /var/lib/deltos/apps/media-hub ]"
+  umount /run/deltos/drives/usb2 2>/dev/null; rmdir /run/deltos/drives/usb2 2>/dev/null
+fi
 r=$(ACTC remove_addon '{"id":"platform","keep_data":false}'); j=$(echo "$r" | grep -q '"job"' && JOBL "$r" || echo "$r"); echo "# $j" >> "$OUT"
 check "its permission leaves the role editor's list and every role with it" bash -c "[ \"\$(G $J/admin https /roles)\" = 200 ] && ! grep -q vmweb.use $J/admin.out"
 check "and then the platform add-on" bash -c "[ ! -e /usr/lib/deltos/apps/platform ]"

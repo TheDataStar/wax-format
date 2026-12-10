@@ -20,8 +20,12 @@ evidence = "open"
 [run]
 form = "compose"
 entry = "compose.yaml"
+# the door's port (docs/media-hub.md §3); Jellyfin itself listens only on
+# the add-on's own network
 listens = [{ port = 8096, proto = "tcp", bind = "loopback" }]
-devices = ["gpu", "removable_storage"]
+# no devices yet: the GPU for transcoding and library folders from drives
+# come with later stages (docs/media-hub.md §6), and the platform does not
+# hand a container any device until then
 
 [launcher]
 group = "watch_and_listen"
@@ -47,12 +51,13 @@ method = "adapter_api"
 
 [health]
 probe = "compose"
-target = "jellyfin"
+# the door is healthy only once Jellyfin answers and is set up
+target = "door"
 
 [backup]
-paths = ["/var/lib/deltos/apps/media-hub/config/"]
-listed = ["/var/lib/deltos/apps/media-hub/media/"]
-exclude = ["/var/lib/deltos/apps/media-hub/cache/", "/var/lib/deltos/apps/media-hub/transcodes/"]
+# the Compose file's named volumes live under data/ (docs/addon-platform.md §14)
+paths = ["/var/lib/deltos/apps/media-hub/data/config/", "/var/lib/deltos/apps/media-hub/data/door/"]
+exclude = ["/var/lib/deltos/apps/media-hub/data/cache/"]
 
 [participates]
 search = true

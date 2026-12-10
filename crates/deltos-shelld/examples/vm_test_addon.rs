@@ -18,6 +18,11 @@
 //!                                               stands on, from its draft manifest
 //!
 //! ARCH is the OCI architecture of BUSYBOX (arm64 on the emulated box).
+//!
+//!   vm_test_addon OUTDIR BUSYBOX ARCH --sign BUNDLE...
+//!     also signs each BUNDLE made elsewhere (the Video and music bundle,
+//!     `system/addons/media-hub/build.sh`) with the same throwaway key,
+//!     writing BUNDLE.minisig beside it
 
 use std::path::PathBuf;
 
@@ -164,6 +169,11 @@ fn main() {
     let out = PathBuf::from(a.next().expect("OUTDIR"));
     let busybox = std::fs::read(a.next().expect("BUSYBOX")).expect("busybox");
     let arch = a.next().expect("ARCH");
+    let sign_too: Vec<PathBuf> = match a.next().as_deref() {
+        Some("--sign") => a.map(PathBuf::from).collect(),
+        Some(x) => panic!("unknown argument {x}"),
+        None => vec![],
+    };
     std::fs::create_dir_all(&out).unwrap();
     let key = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
     std::fs::write(out.join("addon.pub"), key.pk.to_box().unwrap().into_string()).unwrap();
@@ -191,6 +201,11 @@ fn main() {
         let file = out.join(name);
         std::fs::write(&file, &bytes).unwrap();
         let sig = minisign::sign(Some(&key.pk), &key.sk, std::io::Cursor::new(&bytes), None, None).unwrap();
+        std::fs::write(format!("{}.minisig", file.display()), sig.into_string()).unwrap();
+    }
+    for file in sign_too {
+        let f = std::fs::File::open(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+        let sig = minisign::sign(Some(&key.pk), &key.sk, std::io::BufReader::new(f), None, None).unwrap();
         std::fs::write(format!("{}.minisig", file.display()), sig.into_string()).unwrap();
     }
 }

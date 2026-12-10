@@ -1,0 +1,5 @@
+# Video and music: the images the bundle carries, pinned by digest
+# (docs/media-hub.md §2). The index digest is the pin; build.sh takes the
+# manifest for the bundle's architecture from it. Change only on purpose,
+# with the add-on's version.
+jellyfin jellyfin/jellyfin@sha256:bc9fa8e1462fffe3d8d4255fc62af478602641f4c0e5f4875fea8563d1189837 10.11.9

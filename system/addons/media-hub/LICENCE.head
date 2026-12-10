@@ -1,0 +1,18 @@
+Video and music, a DeltOS add-on (docs/media-hub.md)
+
+This bundle carries two images.
+
+1. Jellyfin 10.11.9 (images/jellyfin.oci.tar), the official jellyfin/jellyfin
+   image, unchanged, pinned by digest:
+   - Jellyfin server and web player: GPL-2.0-only.
+     Source: https://github.com/jellyfin/jellyfin and
+     https://github.com/jellyfin/jellyfin-web, tag v10.11.9.
+   - jellyfin-ffmpeg, Jellyfin's own build of FFmpeg: GPL-3.0-or-later.
+     Source: https://github.com/jellyfin/jellyfin-ffmpeg.
+   - The Debian packages the image is built on: each package's licence and
+     copyright are inside the image at /usr/share/doc/<package>/copyright.
+   - How the image is made: https://github.com/jellyfin/jellyfin-packaging.
+
+2. The door (images/door.oci.tar), DeltOS's own deltos-media-door, which
+   finishes Jellyfin's setup and signs people in from DeltOS: Apache-2.0.
+   Source: crates/deltos-media-door in the DeltOS repository.

@@ -4,7 +4,7 @@
 # virtual phone that everything came up on its own. No real Pi, no real
 # radio (Commander's hold on hardware testing, 2026-11-20).
 #
-#   system/tests/vm/run.sh --image IMG --debs DIR --bin-dir DIR --pack FILE --more-packs DIR [--work DIR]
+#   system/tests/vm/run.sh --image IMG --debs DIR --bin-dir DIR --pack FILE --more-packs DIR [--media-hub FILE] [--work DIR]
 #
 # IMG      Ubuntu 24.04 arm64 cloud image (ubuntu-24.04-server-cloudimg-arm64.img)
 # --debs   arm64 .debs the image lacks: linux-modules-extra-<its kernel>
@@ -19,6 +19,10 @@
 # --more-packs  a folder with moby.wax (an English book with "Ishmael") and
 #          kusamakura.wax (a Japanese book titled 草枕), both made from real
 #          sources by wss (docs/e2e-check-2026-11-29.md says how)
+# --media-hub  optional: an unsigned arm64 Video and music bundle
+#          (system/addons/media-hub/build.sh arm64 DIR); the guest signs it
+#          with its throwaway add-on key, installs it, opens it as a student
+#          and as the admin, and measures it (docs/media-hub.md)
 #
 # Needs qemu-system-aarch64, AAVMF/QEMU_EFI firmware, qemu-img,
 # cloud-localds and mkfs.ext4/debugfs. Without KVM it runs under TCG
@@ -26,7 +30,7 @@
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 SYSTEM=$(cd "$HERE/../.." && pwd)
-IMG=""; DEBS=""; BIN=""; PACK=""; MORE=""; WORK=""
+IMG=""; DEBS=""; BIN=""; PACK=""; MORE=""; WORK=""; MEDIA=""
 while [ $# -gt 0 ]; do
     case "$1" in
     --image) IMG=$2; shift 2 ;;
@@ -34,11 +38,12 @@ while [ $# -gt 0 ]; do
     --bin-dir) BIN=$2; shift 2 ;;
     --pack) PACK=$2; shift 2 ;;
     --more-packs) MORE=$2; shift 2 ;;
+    --media-hub) MEDIA=$2; shift 2 ;;
     --work) WORK=$2; shift 2 ;;
     *) echo "run.sh: unknown argument $1" >&2; exit 2 ;;
     esac
 done
-[ -n "$IMG" ] && [ -n "$DEBS" ] && [ -n "$BIN" ] && [ -n "$PACK" ] && [ -n "$MORE" ] || { sed -n '2,23p' "$0"; exit 2; }
+[ -n "$IMG" ] && [ -n "$DEBS" ] && [ -n "$BIN" ] && [ -n "$PACK" ] && [ -n "$MORE" ] || { sed -n '2,27p' "$0"; exit 2; }
 WORK=${WORK:-$(mktemp -d)}
 mkdir -p "$WORK"
 echo "work dir: $WORK"
@@ -74,10 +79,15 @@ for d in "$DEBS"/*.deb; do
 done
 cp "$PACK" "$SH/science.wax"
 mkdir -p "$SH/packs"; cp "$MORE/moby.wax" "$MORE/kusamakura.wax" "$SH/packs/"
+# the Video and music bundle, on a drive of its own in the guest
+if [ -n "$MEDIA" ]; then mkdir -p "$SH/media-hub"; cp "$MEDIA" "$SH/media-hub/"; fi
 # a blank USB stick (the guest formats it FAT, as a teacher's would come)
 rm -f "$WORK/usb.img"; truncate -s 128M "$WORK/usb.img"
 rm -f "$WORK/share.img"
-mkfs.ext4 -q -L DELTSHARE -d "$SH" "$WORK/share.img" 1G
+# 1 GB, and room for the Video and music bundle when it comes along
+SHARE_MB=1024
+[ -d "$SH/media-hub" ] && SHARE_MB=$(( SHARE_MB + $(du -sm "$SH/media-hub" | cut -f1) ))
+mkfs.ext4 -q -L DELTSHARE -d "$SH" "$WORK/share.img" ${SHARE_MB}M
 
 cat > "$WORK/user-data" <<'UD'
 #cloud-config
@@ -100,7 +110,7 @@ ACCEL="-accel tcg,thread=multi -cpu max"
 [ -w /dev/kvm ] && [ "$(uname -m)" = aarch64 ] && ACCEL="-accel kvm -cpu host"
 
 # Runs both boots; the guest powers itself off after the checks.
-timeout 120m qemu-system-aarch64 -M virt $ACCEL -smp 4 -m 2048 \
+timeout 180m qemu-system-aarch64 -M virt $ACCEL -smp 4 -m 2048 \
     -drive if=pflash,format=raw,readonly=on,file="$FW" \
     -drive if=pflash,format=raw,file="$WORK/vars.fd" \
     -drive if=virtio,format=qcow2,file="$WORK/disk.qcow2" \
