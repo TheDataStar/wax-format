@@ -9,5 +9,5 @@ signed (§7).
 | File | What | Source of its numbers |
 |---|---|---|
 | `platform.toml` | G1 orchestrator + G2 reverse proxy, which every compose add-on stands on | contract §6 row "G1 + G2" (provisional) |
-| `media-hub.toml` | H2 Video and music (Jellyfin) | open (Track H §4, contract §13.2) |
+| `media-hub.toml` | H2 Video and music (DeltOS's own app, `crates/deltos-media`): **the first real add-on's manifest**, carried by `system/addons/media-hub/build.sh` | measured on the emulated box, provisional (`docs/media-hub.md` §5) |
 | `mail.toml` | H9 Email (Maddy + Roundcube) | open (Track H §12, contract §13.2) |

@@ -4,15 +4,14 @@ name = "Video and music"
 version = "0.1.0"
 kind = "addon"
 summary = "Watch the box's films and lessons and listen to its music and podcasts, from any device."
-licence = "GPL-2.0-only"
-upstream = "Jellyfin"
+licence = "Apache-2.0"
 min_profile = "classroom"
 depends = ["platform"]
 
 [resources]
 evidence = "open"
 arch = "any"
-gpu = "preferred"   # transcoding uses a GPU where the box measured one (contract §2.3)
+# nothing is converted on the box: the browser plays the files as they are
 
 [load]
 evidence = "open"
@@ -21,7 +20,8 @@ evidence = "open"
 form = "compose"
 entry = "compose.yaml"
 listens = [{ port = 8096, proto = "tcp", bind = "loopback" }]
-devices = ["gpu", "removable_storage"]
+# folders from drives the admin chooses, read-only (docs/media-hub.md §4)
+devices = ["removable_storage"]
 
 [launcher]
 group = "watch_and_listen"
@@ -38,23 +38,24 @@ seed_bundles = ["teacher", "student"]
 
 [[defines]]
 name = "media.curate"
-summary = "Add, remove and arrange the box's video and music"
+summary = "Hide and show the box's video and music for everyone"
 secure_only = true
 seed_bundles = ["teacher"]
 
 [sign_in]
-method = "adapter_api"
+# who is asking comes from deltd's checked X-DeltOS-* headers only
+method = "forward_auth"
 
 [health]
 probe = "compose"
-target = "jellyfin"
+target = "media"
 
 [backup]
-paths = ["/var/lib/deltos/apps/media-hub/config/"]
-listed = ["/var/lib/deltos/apps/media-hub/media/"]
-exclude = ["/var/lib/deltos/apps/media-hub/cache/", "/var/lib/deltos/apps/media-hub/transcodes/"]
+# the Compose file's named volumes live under data/ (docs/addon-platform.md §14)
+# each person's place and what the curator hid; the files stay on the drives
+paths = ["/var/lib/deltos/apps/media-hub/data/data/"]
 
 [participates]
-search = true
+search = false
 notifications = false
 progress = false

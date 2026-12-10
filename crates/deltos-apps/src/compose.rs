@@ -101,6 +101,19 @@ fn name_ok(s: &str, max: usize) -> bool {
         && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
 }
 
+/// The one volume the box fills itself: the drive folders the admin gave the
+/// add-on, read-only, appearing and going as drives come and go
+/// (`docs/media-hub.md` §4). Only an add-on whose manifest asks for
+/// `removable_storage` may name it.
+pub const DRIVES_VOLUME: &str = "drives";
+
+impl Plan {
+    /// Whether any service mounts the drive folders.
+    pub fn uses_drives(&self) -> bool {
+        self.services.iter().any(|s| s.volumes.iter().any(|(v, _, _)| v == DRIVES_VOLUME))
+    }
+}
+
 fn volume_name_ok(s: &str) -> bool {
     let b = s.as_bytes();
     !b.is_empty() && b.len() <= 64 && b[0].is_ascii_alphanumeric() && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-' || *c == b'_')
@@ -490,6 +503,13 @@ pub fn unit(s: &Service, cx: &UnitContext) -> String {
         a.push(format!("--publish=127.0.0.1:{hp}:{cp}/tcp"));
     }
     for (vol, path, ro) in &s.volumes {
+        if vol == DRIVES_VOLUME {
+            // read-only whatever the file says, never chowned (they are the
+            // admin's files), and rslave so a folder bound in after the
+            // container started appears in it, and goes when ejected
+            a.push(format!("--volume={}/{DRIVES_VOLUME}:{path}:ro,rslave", cx.data_dir));
+            continue;
+        }
         // U: owned by the container's own user range, which --userns=auto
         // picks, so the add-on can write its own files and nobody else's
         a.push(format!("--volume={}/data/{vol}:{path}:{}U", cx.data_dir, if *ro { "ro," } else { "" }));
@@ -724,6 +744,26 @@ services:
         assert!(w.contains("After=network-online.target deltos-addons-firewall.service deltos-addon-notes-web.service"), "{w}");
         assert!(!w.contains("--publish"), "{w}");
         assert!(w.contains("\"--health-cmd=true\""), "{w}");
+    }
+
+    #[test]
+    fn the_drive_folders_are_read_only_never_chowned_and_follow_mounts() {
+        let y = GOOD.replace("volumes:\n", "volumes:\n  drives:\n");
+        let y = y.replacen("notes-data:/www", "notes-data:/www\", \"drives:/media", 1);
+        let p = check(&y, &imgs()).unwrap();
+        assert!(p.uses_drives());
+        assert!(!check(GOOD, &imgs()).unwrap().uses_drives());
+        let cx = UnitContext {
+            id: "notes",
+            version: "0.1.0",
+            podman: "/usr/bin/podman",
+            data_dir: "/var/lib/deltos/apps/notes",
+            host_port: None,
+            memory_bytes: None,
+            host: None,
+        };
+        let u = unit(&p.services[0], &cx);
+        assert!(u.contains("\"--volume=/var/lib/deltos/apps/notes/drives:/media:ro,rslave\""), "{u}");
     }
 
     #[test]

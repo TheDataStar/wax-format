@@ -853,6 +853,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "deltos-media"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "percent-encoding",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "deltos-net"
 version = "0.1.0"
 dependencies = [

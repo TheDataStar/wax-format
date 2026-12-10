@@ -442,6 +442,90 @@ j=$(echo "$r" | grep -q '"job"' && JOBL "$r" || echo "$r"); echo "# $j" >> "$OUT
 check "removing the add-on stops it and takes its unit, images, network and firewall rule" bash -c "! systemctl is-active --quiet $AU && [ ! -e /etc/systemd/system/$AU ] && ! podman image exists localhost/deltos/vmweb/web:0.1.0 && ! podman image exists localhost/deltos/vmweb/web:0.2.0 && ! podman network exists deltos-vmweb && ! nft list table inet deltos_addons | grep -q drop && [ ! -e /usr/lib/deltos/apps/vmweb ]"
 check "the admin chose to keep its data, and it is kept" bash -c "[ \"\$(cat /var/lib/deltos/apps/vmweb/marker)\" = kept ]"
 rm -rf /var/lib/deltos/apps/vmweb
+# Video and music (docs/media-hub.md): DeltOS's own app, one static program,
+# from a bundle built by system/addons/media-hub/build.sh, signed here with
+# the throwaway key. Only when run.sh was given --media-hub.
+MB=$(ls $S/media-hub/media-hub-*.deltos-addon 2>/dev/null | head -1)
+if [ -n "$MB" ]; then
+  MV=$(basename "$MB" .deltos-addon); MV=${MV#media-hub-}
+  $S/bin/vm_test_addon /root/vm-addon-2 /bin/busybox arm64 --sign "$MB"
+  install -m 0644 /root/vm-addon-2/addon.pub /etc/deltos-vm-test/addon.pub
+  systemctl restart deltos-shelld; until_t 20 test -S /run/deltos/shelld/shelld.sock >/dev/null || true; sleep 1
+  mkdir -p /run/deltos/drives/usb2 && mount --bind -o ro $S/media-hub /run/deltos/drives/usb2
+  JOBW() { local id i=0 j; id=$(echo "$1" | python3 -c 'import json,sys; print(json.load(sys.stdin)["ok"]["job"])') || return 1
+    while [ $i -lt "$2" ]; do j=$(SA "{\"call\":\"job\",\"job\":\"$id\",\"session\":\"$ADMIN_COOKIE\",\"over_https\":true}")
+      echo "$j" | grep -q finished_at && { echo "$j"; return 0; }; i=$((i+5)); sleep 5; done; return 1; }
+  MU=deltos-addon-media-hub-media.service
+  free_before=$(awk '/MemAvailable/{print $2}' /proc/meminfo)
+  t0=$(date +%s)
+  j=$(JOBW "$(ACTC install_addon "{\"source\":\"drive-usb2/media-hub-$MV.deltos-addon\",\"id\":\"media-hub\",\"version\":\"$MV\",\"accept_unmeasured\":true}")" 1800); echo "# $j" >> "$OUT"
+  info "install_addon of Video and music took $(( $(date +%s) - t0 )) s"
+  check "Video and music installs from its signed bundle and runs" bash -c "echo '$j' | grep -q '\"state\":\"done\"' && podman image exists localhost/deltos/media-hub/media:$MV && systemctl is-active --quiet $MU"
+  [ "$(echo "$j" | grep -c '"state":"done"')" = 1 ] || { journalctl -u $MU --no-pager | tail -60 >> "$OUT"; }
+  check "the curator permission joins the roles: teacher has media.curate and media.watch, student media.watch" bash -c "[ \"\$(G $J/admin https /roles)\" = 200 ] && python3 -c \"
+import json; v={r['name']:r['permissions'] for r in json.load(open('$J/admin.out'))['items']}
+assert 'media.curate' in v['teacher'] and 'media.watch' in v['teacher'] and 'media.watch' in v['student'] and 'media.curate' not in v['student'], v\""
+  # a student, signed in with a card over plain HTTP
+  code=$(W $J/admin https POST "/classes/5a/members/$STUDENT/sign-in-card" ''); MCARD=$(jf $J/admin.out "['code']")
+  rm -f $J/mstu $J/mstu.csrf; code=$(W $J/mstu http POST /session "{\"sign_in_code\":\"$MCARD\"}")
+  code=$(W $J/mstu http POST /apps/media-hub/open); SURL=$(jf $J/mstu.out "['url']"); echo "# student open: $code $SURL" >> "$OUT"
+  check "a student opens Video and music from DeltOS over plain HTTP" bash -c "[ $code = 200 ] && case '$SURL' in http://media.deltos.lan/.deltos/enter?code=*) true;; *) false;; esac"
+  rm -f $J/mdoor; $P curl -s --max-time 60 -c $J/mdoor -b $J/mdoor -L "$SURL" -D /tmp/m-stu.head -o /tmp/m-stu.html
+  check "the student lands on the app's page, through deltd, with no inline script allowed" bash -c "grep -q '<title>Video and music</title>' /tmp/m-stu.html && grep -qi \"^content-security-policy: default-src 'none'; script-src 'self'\" /tmp/m-stu.head"
+  MS() { $P curl -s --max-time 60 -b $J/mdoor "$@"; }
+  MA() { $P curl -s --max-time 60 --cacert $CA -b $J/mdoor2 "$@"; }
+  export -f MS MA
+  check "the app knows the student by deltd's headers, not as the curator, and says no folders are given yet" bash -c "MS http://media.deltos.lan/api/library | python3 -c \"import json,sys; v=json.load(sys.stdin); assert v['you']['curate'] is False and v['folders_given'] is False and v['items']==[], v\""
+  # the admin (who holds everything) over HTTPS: the curator
+  code=$(W $J/admin https POST /apps/media-hub/open); AURL2=$(jf $J/admin.out "['url']")
+  rm -f $J/mdoor2; $P curl -s --max-time 60 --cacert $CA -c $J/mdoor2 -b $J/mdoor2 -L "$AURL2" -o /dev/null
+  check "the admin over HTTPS is the library's curator" bash -c "MA https://media.deltos.lan/api/library | python3 -c \"import json,sys; v=json.load(sys.stdin); assert v['you']['curate'] is True, v\""
+  check "a page on another site cannot change anything (403)" bash -c "[ \"\$(MS -o /dev/null -w %{http_code} -X PUT -H 'Origin: http://evil.example' -H 'Content-Type: application/json' -d '{\"id\":\"video/a.mp4\",\"seconds\":50}' http://media.deltos.lan/api/place)\" = 403 ]"
+  # Folders from drives (docs/media-hub.md §4, stage 41): a lesson video on
+  # the USB stick, given to Video and music read-only, listed and played by
+  # byte range through deltd; ejecting takes it away.
+  if [ -f $S/media-hub/lesson.webm ] && [ -b "${STICK:-none}" ]; then
+    r=$(ACT mount_removable "{\"drive\":\"$SID\",\"for_backup\":true}" "$ADMIN_COOKIE" true); echo "# $r" >> "$OUT"
+    mkdir -p /run/deltos/drives/$SID/Lessons && cp $S/media-hub/lesson.webm /run/deltos/drives/$SID/Lessons/ && printf 'WEBVTT\n\n00:00.000 --> 00:02.000\nA lesson\n' > /run/deltos/drives/$SID/Lessons/lesson.vtt && sync
+    r=$(ACT eject_removable "{\"drive\":\"$SID\"}" "$ADMIN_COOKIE" true); echo "# $r" >> "$OUT"
+    r=$(ACT mount_removable "{\"drive\":\"$SID\"}" "$ADMIN_COOKIE" true); echo "# $r" >> "$OUT"
+    r=$(SA "{\"call\":\"list\",\"listing\":\"addon_folders\",\"name\":\"media-hub\",\"session\":\"$ADMIN_COOKIE\",\"over_https\":true}"); echo "# $r" >> "$OUT"
+    check "Box settings offers the stick's top-level folders to Video and music" bash -c "echo '$r' | grep -q '\"folders\":\[\"Lessons\"\]'"
+    r=$(ACT set_addon_folder "{\"id\":\"media-hub\",\"drive\":\"$SID\",\"folder\":\"Lessons\",\"kind\":\"video\",\"on\":true}" "$ADMIN_COOKIE" true); echo "# $r" >> "$OUT"
+    check "the admin gives it the Lessons folder, bound read-only while it runs" bash -c "echo '$r' | grep -q '\"ok\"' && findmnt -rn -o TARGET,OPTIONS | grep '/var/lib/deltos/apps/media-hub/drives/video/' | grep -q '[ ,]ro[,]'"
+    sleep 11
+    check "the student's library lists the lesson, with its captions" bash -c "MS http://media.deltos.lan/api/library | python3 -c \"import json,sys; v=json.load(sys.stdin); i=[x for x in v['items'] if x['id']=='video/Lessons/lesson.webm']; assert i and i[0]['mime']=='video/webm' and i[0]['captions'] is True and v['folders_given'] is True, v\""
+    check "the student plays it by byte range through deltd (206)" bash -c "MS -o /dev/null -D /tmp/m-range.txt -H 'Range: bytes=0-1023' http://media.deltos.lan/file/video/Lessons/lesson.webm && grep -q '^HTTP/1.1 206' /tmp/m-range.txt && grep -qi '^content-range: bytes 0-1023/' /tmp/m-range.txt && grep -qi '^content-type: video/webm' /tmp/m-range.txt"
+    check "the whole file comes through unchanged" bash -c "[ \"\$(MS http://media.deltos.lan/file/video/Lessons/lesson.webm | sha256sum | cut -c1-64)\" = \"\$(sha256sum < $S/media-hub/lesson.webm | cut -c1-64)\" ]"
+    check "the student's place is kept for the student only" bash -c "[ \"\$(MS -o /dev/null -w %{http_code} -X PUT -H 'Origin: http://media.deltos.lan' -H 'Content-Type: application/json' -d '{\"id\":\"video/Lessons/lesson.webm\",\"seconds\":12.5}' http://media.deltos.lan/api/place)\" = 200 ] && MS http://media.deltos.lan/api/library | grep -q '\"place\":12.5' && ! MA https://media.deltos.lan/api/library | grep -q '\"place\":12.5'"
+    check "the curator hides it over HTTPS and the student can no longer list or play it" bash -c "[ \"\$(MA -o /dev/null -w %{http_code} -X PUT -H 'Origin: https://media.deltos.lan' -H 'Content-Type: application/json' -d '{\"id\":\"video/Lessons/lesson.webm\",\"hidden\":true}' https://media.deltos.lan/api/hidden)\" = 200 ] && ! MS http://media.deltos.lan/api/library | grep -q lesson.webm && [ \"\$(MS -o /dev/null -w %{http_code} http://media.deltos.lan/file/video/Lessons/lesson.webm)\" = 404 ]"
+    check "a student cannot hide or show anything (403)" bash -c "[ \"\$(MS -o /dev/null -w %{http_code} -X PUT -H 'Origin: http://media.deltos.lan' -H 'Content-Type: application/json' -d '{\"id\":\"video/Lessons/lesson.webm\",\"hidden\":false}' http://media.deltos.lan/api/hidden)\" = 403 ]"
+    MA -o /dev/null -X PUT -H 'Origin: https://media.deltos.lan' -H 'Content-Type: application/json' -d '{"id":"video/Lessons/lesson.webm","hidden":false}' https://media.deltos.lan/api/hidden
+    r=$(ACT eject_removable "{\"drive\":\"$SID\"}" "$ADMIN_COOKIE" true); echo "# $r" >> "$OUT"
+    sleep 11
+    check "ejecting the stick lets go of the folder first, and the lesson leaves the list" bash -c "echo '$r' | grep -q ejected && ! findmnt /run/deltos/drives/$SID >/dev/null && ! MS http://media.deltos.lan/api/library | grep -q lesson.webm"
+    r=$(ACT mount_removable "{\"drive\":\"$SID\"}" "$ADMIN_COOKIE" true); echo "# $r" >> "$OUT"
+    sleep 11
+    check "opening the stick again gives the folder back by itself" bash -c "MS http://media.deltos.lan/api/library | grep -q lesson.webm"
+    # the student's place outlives the app restarting
+    systemctl restart $MU; until_t 120 systemctl is-active --quiet $MU
+    check "after the app restarts, the student's place is still there" bash -c "MS http://media.deltos.lan/api/library | grep -q '\"place\":12.5'"
+    r=$(ACT eject_removable "{\"drive\":\"$SID\"}" "$ADMIN_COOKIE" true); echo "# $r" >> "$OUT"
+  fi
+  # what it costs (docs/media-hub.md §5)
+  MPID=$(podman inspect -f '{{.State.Pid}}' deltos-media-hub-media 2>/dev/null)
+  { echo "media_app_rss_kib=$(ps -o rss= --ppid $MPID | awk '{s+=$1} END {print s+0}')"
+    echo "media_unit_memory_bytes=$(systemctl show -p MemoryCurrent --value $MU)"
+    echo "media_mem_available_drop_kib=$(( free_before - $(awk '/MemAvailable/{print $2}' /proc/meminfo) ))"
+    echo "media_data_kib=$(du -sk /var/lib/deltos/apps/media-hub/data 2>/dev/null | cut -f1)"
+    echo "media_programs_kib=$(du -sk /usr/lib/deltos/apps/media-hub 2>/dev/null | cut -f1)"
+    echo "media_bundle_bytes=$(stat -c %s "$MB")"; } >> $M
+  grep '^media_' $M | sed 's/^/# /' >> "$OUT"
+  check "the app runs as an unprivileged user from the containers' range, with no capabilities" bash -c "[ \"\$(stat -c %u /proc/$MPID)\" -ge 2147483647 ] && grep -q '^CapEff:[[:space:]]*0000000000000000' /proc/$MPID/status"
+  r=$(ACTC remove_addon '{"id":"media-hub","keep_data":false}'); j=$(echo "$r" | grep -q '"job"' && JOBW "$r" 900 || echo "$r"); echo "# $j" >> "$OUT"
+  check "removing Video and music takes its unit, its image and its data" bash -c "! systemctl is-active --quiet $MU && ! podman image exists localhost/deltos/media-hub/media:$MV && [ ! -e /usr/lib/deltos/apps/media-hub ] && [ ! -e /var/lib/deltos/apps/media-hub ]"
+  umount /run/deltos/drives/usb2 2>/dev/null; rmdir /run/deltos/drives/usb2 2>/dev/null
+fi
 r=$(ACTC remove_addon '{"id":"platform","keep_data":false}'); j=$(echo "$r" | grep -q '"job"' && JOBL "$r" || echo "$r"); echo "# $j" >> "$OUT"
 check "its permission leaves the role editor's list and every role with it" bash -c "[ \"\$(G $J/admin https /roles)\" = 200 ] && ! grep -q vmweb.use $J/admin.out"
 check "and then the platform add-on" bash -c "[ ! -e /usr/lib/deltos/apps/platform ]"

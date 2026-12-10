@@ -485,9 +485,40 @@ const PAGES = {
           : newer ? btn(t("admin.addons.update"), "fwd", () => place(`/apps/${enc(b.id)}/update`, { source: b.source, version: b.version }, cur.name || b.id, t("admin.addons.updated", { version: b.version })), ".primary")
           : h("small.muted", cur.version === b.version ? t("admin.installed") : t("admin.addons.older")));
     };
+    // drive folders an add-on reads, read-only (docs/media-hub.md §4): the
+    // ones given, and each open drive's top-level folders to give
+    const readers = apps.filter((a) => a.reads_drives);
+    const lists = await Promise.all(readers.map((a) => get(`/apps/${enc(a.id)}/folders`).catch(() => null)));
+    const setFolder = async (a, body, done) => {
+      try { await change("PUT", `/apps/${enc(a.id)}/folders`, body); toast(done); redraw(); } catch (e) { failed(e); }
+    };
+    const folderCard = (a, l) => {
+      if (!l) return null;
+      const given = l.folders || [];
+      const givenRows = given.map((f) => h("div.row",
+        h("span.lico", icon(f.kind === "music" ? "music" : "film")),
+        h("div.tx", h("b", f.folder), h("small", [t(f.kind === "music" ? "admin.folders.music" : "admin.folders.video"), f.drive_label, f.present ? null : t("admin.folders.away")].filter(Boolean).join(" · "))),
+        h("div.acts", f.present ? btn(t("admin.remove"), "x", () => {
+          const d = (l.drives || []).find((d) => d.drive_key === f.drive_key);
+          if (d) setFolder(a, { drive: d.drive, folder: f.folder, kind: f.kind, on: false }, t("admin.folders.removed", { folder: f.folder }));
+        }) : null)));
+      const offerRows = (l.drives || []).flatMap((d) => (d.folders || [])
+        .filter((name) => !given.some((f) => f.drive_key === d.drive_key && f.folder === name))
+        .map((name) => h("div.row",
+          h("span.lico", icon("folder")),
+          h("div.tx", h("b", name), h("small", d.label || d.drive)),
+          h("div.acts",
+            btn(t("admin.folders.addVideo"), "plus", () => setFolder(a, { drive: d.drive, folder: name, kind: "video", on: true }, t("admin.folders.added", { folder: name }))),
+            btn(t("admin.folders.addMusic"), "plus", () => setFolder(a, { drive: d.drive, folder: name, kind: "music", on: true }, t("admin.folders.added", { folder: name })))))));
+      return card(t("admin.folders", { name: a.name || a.id }),
+        h("p.muted", t("admin.folders.more")),
+        givenRows.length ? h("div.rows", givenRows) : null,
+        offerRows.length ? h("div.rows", offerRows) : h("p.muted", t("admin.folders.noDrive")));
+    };
     return [
       head(t("admin.addons")),
       card(t("admin.addons.installed"), apps.length ? h("div.rows", apps.map(appRow)) : empty("grid", t("admin.addons.none"), t("admin.addons.none.more"))),
+      ...readers.map((a, i) => folderCard(a, lists[i])),
       card(t("admin.addons.offered"), bundles.length ? h("div.rows", bundles.map(bundleRow)) : empty("download", t("admin.addons.noneOffered"), t("admin.addons.noneOffered.more"))),
     ];
   },
@@ -1348,7 +1379,7 @@ function measured(c) {
 
 // shelld's closed action list (privilege boundary §8), in plain words
 const ACTIONS = ["approve_name", "remove_name", "set_address_reservation", "remove_address_reservation", "set_uplink_sharing", "configure_ap", "join_network", "leave_network",
-  "start_backup", "review_backup", "restore_backup", "install_addon", "update_addon", "roll_back_addon", "remove_addon", "set_addon_running",
+  "start_backup", "review_backup", "restore_backup", "install_addon", "update_addon", "roll_back_addon", "remove_addon", "set_addon_running", "set_addon_folder",
   "install_pack", "remove_pack", "roll_back_pack", "restart_service", "mount_removable", "eject_removable",
   "power_box", "set_clock", "apply_update", "roll_back_update", "save_support_file", "export_activity"];
 
