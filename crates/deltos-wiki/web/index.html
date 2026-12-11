@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wiki</title>
+<link rel="stylesheet" href="app.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header class="bar">
+  <a class="home" href="#/p/home"><h1>Wiki</h1></a>
+  <nav class="links">
+    <a href="#/all">All pages</a>
+    <a id="new-link" href="#/new" hidden>New page</a>
+  </nav>
+  <form id="find" class="find" role="search"><label><span class="sr">Find</span><input id="q" type="search" placeholder="Find in the wiki" autocomplete="off"></label></form>
+  <span id="who" class="muted"></span>
+</header>
+<main id="main" tabindex="-1"></main>
+<noscript><p class="note">The wiki needs JavaScript turned on.</p></noscript>
+</body>
+</html>

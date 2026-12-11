@@ -4,7 +4,7 @@
 # virtual phone that everything came up on its own. No real Pi, no real
 # radio (Commander's hold on hardware testing, 2026-11-20).
 #
-#   system/tests/vm/run.sh --image IMG --debs DIR --bin-dir DIR --pack FILE --more-packs DIR [--media-hub FILE] [--work DIR]
+#   system/tests/vm/run.sh --image IMG --debs DIR --bin-dir DIR --pack FILE --more-packs DIR [--media-hub FILE] [--wiki FILE] [--work DIR]
 #
 # IMG      Ubuntu 24.04 arm64 cloud image (ubuntu-24.04-server-cloudimg-arm64.img)
 # --debs   arm64 .debs the image lacks: linux-modules-extra-<its kernel>
@@ -25,6 +25,9 @@
 #          and as the admin, gives it a folder from the USB stick holding
 #          lesson.webm (when one is beside the bundle), and measures it
 #          (docs/media-hub.md)
+# --wiki   optional: an unsigned arm64 Wiki bundle
+#          (system/addons/wiki/build.sh arm64 DIR), installed and checked
+#          the same way (docs/wiki.md)
 #
 # Needs qemu-system-aarch64, AAVMF/QEMU_EFI firmware, qemu-img,
 # cloud-localds and mkfs.ext4/debugfs. Without KVM it runs under TCG
@@ -32,7 +35,7 @@
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 SYSTEM=$(cd "$HERE/../.." && pwd)
-IMG=""; DEBS=""; BIN=""; PACK=""; MORE=""; WORK=""; MEDIA=""
+IMG=""; DEBS=""; BIN=""; PACK=""; MORE=""; WORK=""; MEDIA=""; WIKI=""
 while [ $# -gt 0 ]; do
     case "$1" in
     --image) IMG=$2; shift 2 ;;
@@ -41,6 +44,7 @@ while [ $# -gt 0 ]; do
     --pack) PACK=$2; shift 2 ;;
     --more-packs) MORE=$2; shift 2 ;;
     --media-hub) MEDIA=$2; shift 2 ;;
+    --wiki) WIKI=$2; shift 2 ;;
     --work) WORK=$2; shift 2 ;;
     *) echo "run.sh: unknown argument $1" >&2; exit 2 ;;
     esac
@@ -93,6 +97,7 @@ rm -f "$WORK/usb.img"; truncate -s 128M "$WORK/usb.img"
 rm -f "$WORK/share.img"
 # 1 GB, and room for the Video and music bundle when it comes along
 SHARE_MB=1024
+[ -n "$WIKI" ] && { mkdir -p "$SH/wiki"; cp "$WIKI" "$SH/wiki/"; }
 [ -d "$SH/media-hub" ] && SHARE_MB=$(( SHARE_MB + $(du -sm "$SH/media-hub" | cut -f1) ))
 mkfs.ext4 -q -L DELTSHARE -d "$SH" "$WORK/share.img" ${SHARE_MB}M
 

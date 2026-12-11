@@ -1,0 +1,62 @@
+schema = 1
+id = "wiki"
+name = "Wiki"
+version = "0.1.0"
+kind = "addon"
+summary = "Pages a class writes together, every change kept with who made it."
+licence = "Apache-2.0"
+min_profile = "classroom"
+depends = ["platform"]
+
+[resources]
+evidence = "open"
+arch = "any"
+
+[load]
+evidence = "open"
+
+[run]
+form = "compose"
+entry = "compose.yaml"
+listens = [{ port = 8097, proto = "tcp", bind = "loopback" }]
+
+[launcher]
+group = "create"
+icon = "icon.svg"
+
+[reach]
+host = "wiki"
+requires = ["wiki.read"]
+
+[[defines]]
+name = "wiki.read"
+summary = "Read the wiki's pages and their history"
+seed_bundles = ["teacher", "student"]
+
+[[defines]]
+name = "wiki.edit"
+summary = "Write and change the wiki's pages"
+seed_bundles = ["teacher", "student"]
+
+[[defines]]
+name = "wiki.manage"
+summary = "Lock, remove and bring back the wiki's pages"
+secure_only = true
+seed_bundles = ["teacher"]
+
+[sign_in]
+# who is asking comes from deltd's checked X-DeltOS-* headers only
+method = "forward_auth"
+
+[health]
+probe = "compose"
+target = "wiki"
+
+[backup]
+# every page and every version (docs/wiki.md §4)
+paths = ["/var/lib/deltos/apps/wiki/data/data/"]
+
+[participates]
+search = false
+notifications = false
+progress = false

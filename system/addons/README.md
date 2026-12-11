@@ -10,6 +10,7 @@ never on a box: a box pulls nothing and runs only what the add-on key signed.
 | `static-image.py` | A `FROM scratch` image of one static program (the program as `Cmd`, so a Compose `command` replaces it). |
 | `make-bundle.py` | A folder packed as a bundle: plain files and folders, fixed times and owners, so the same folder makes the same bytes. |
 | `media-hub/` | Video and music (`docs/media-hub.md`), DeltOS's own app: `build.sh ARCH OUTDIR`, its Compose file and its icon. |
+| `wiki/` | Wiki (`docs/wiki.md`), DeltOS's own app: `build.sh ARCH OUTDIR`, its Compose file and its icon. |
 
 Signing: `minisign -S -m OUT.deltos-addon` with the add-on key. No such key
 exists yet, so a real box installs no add-on (`docs/addon-platform.md` §13);

@@ -528,6 +528,61 @@ assert 'media.curate' in v['teacher'] and 'media.watch' in v['teacher'] and 'med
   check "removing Video and music takes its unit, its image and its data" bash -c "! systemctl is-active --quiet $MU && ! podman image exists localhost/deltos/media-hub/media:$MV && [ ! -e /usr/lib/deltos/apps/media-hub ] && [ ! -e /var/lib/deltos/apps/media-hub ]"
   umount /run/deltos/drives/usb2 2>/dev/null; rmdir /run/deltos/drives/usb2 2>/dev/null
 fi
+# Wiki (docs/wiki.md): DeltOS's own app, from a bundle built by
+# system/addons/wiki/build.sh, signed here with a throwaway key. Only when
+# run.sh was given --wiki.
+WB=$(ls $S/wiki/wiki-*.deltos-addon 2>/dev/null | head -1)
+if [ -n "$WB" ]; then
+  WV=$(basename "$WB" .deltos-addon); WV=${WV#wiki-}
+  $S/bin/vm_test_addon /root/vm-addon-3 /bin/busybox arm64 --sign "$WB"
+  install -m 0644 /root/vm-addon-3/addon.pub /etc/deltos-vm-test/addon.pub
+  systemctl restart deltos-shelld; until_t 20 test -S /run/deltos/shelld/shelld.sock >/dev/null || true; sleep 1
+  mkdir -p /run/deltos/drives/usb3 && mount --bind -o ro $S/wiki /run/deltos/drives/usb3
+  JOBW() { local id i=0 j; id=$(echo "$1" | python3 -c 'import json,sys; print(json.load(sys.stdin)["ok"]["job"])') || return 1
+    while [ $i -lt "$2" ]; do j=$(SA "{\"call\":\"job\",\"job\":\"$id\",\"session\":\"$ADMIN_COOKIE\",\"over_https\":true}")
+      echo "$j" | grep -q finished_at && { echo "$j"; return 0; }; i=$((i+5)); sleep 5; done; return 1; }
+  WU=deltos-addon-wiki-wiki.service
+  t0=$(date +%s)
+  j=$(JOBW "$(ACTC install_addon "{\"source\":\"drive-usb3/wiki-$WV.deltos-addon\",\"id\":\"wiki\",\"version\":\"$WV\",\"accept_unmeasured\":true}")" 1800); echo "# $j" >> "$OUT"
+  info "install_addon of Wiki took $(( $(date +%s) - t0 )) s"
+  check "Wiki installs from its signed bundle and runs" bash -c "echo '$j' | grep -q '\"state\":\"done\"' && podman image exists localhost/deltos/wiki/wiki:$WV && systemctl is-active --quiet $WU"
+  [ "$(echo "$j" | grep -c '"state":"done"')" = 1 ] || { journalctl -u $WU --no-pager | tail -60 >> "$OUT"; }
+  check "its permissions join the roles: students read and write, teachers also manage" bash -c "[ \"\$(G $J/admin https /roles)\" = 200 ] && python3 -c \"
+import json; v={r['name']:r['permissions'] for r in json.load(open('$J/admin.out'))['items']}
+assert {'wiki.read','wiki.edit','wiki.manage'} <= set(v['teacher']) and {'wiki.read','wiki.edit'} <= set(v['student']) and 'wiki.manage' not in v['student'], v\""
+  # the student (the phone's card is the current one) and the admin open it
+  code=$(W $J/admin https POST "/classes/5a/members/$STUDENT/sign-in-card" ''); CARD=$(jf $J/admin.out "['code']")
+  rm -f $J/wstu $J/wstu.csrf; code=$(W $J/wstu http POST /session "{\"sign_in_code\":\"$CARD\"}")
+  code=$(W $J/wstu http POST /apps/wiki/open); WURL=$(jf $J/wstu.out "['url']")
+  rm -f $J/wdoor; $P curl -s --max-time 60 -c $J/wdoor -b $J/wdoor -L "$WURL" -D /tmp/w-stu.head -o /tmp/w-stu.html
+  check "a student opens the Wiki from DeltOS over plain HTTP and lands on its page" bash -c "[ $code = 200 ] && grep -q '<title>Wiki</title>' /tmp/w-stu.html && grep -qi \"^content-security-policy: default-src 'none'; script-src 'self'\" /tmp/w-stu.head"
+  WS() { $P curl -s --max-time 60 -b $J/wdoor "$@"; }
+  WA() { $P curl -s --max-time 60 --cacert $CA -b $J/wdoor2 "$@"; }
+  WSW() { WS -o /tmp/w.out -w %{http_code} -H 'Origin: http://wiki.deltos.lan' -H 'Content-Type: application/json' "$@"; }
+  WAW() { WA -o /tmp/w.out -w %{http_code} -H 'Origin: https://wiki.deltos.lan' -H 'Content-Type: application/json' "$@"; }
+  export -f WS WA WSW WAW
+  code=$(W $J/admin https POST /apps/wiki/open); WURL2=$(jf $J/admin.out "['url']")
+  rm -f $J/wdoor2; $P curl -s --max-time 60 --cacert $CA -c $J/wdoor2 -b $J/wdoor2 -L "$WURL2" -o /dev/null
+  check "the wiki knows the student may write but not manage, and the admin over HTTPS may manage" bash -c "WS http://wiki.deltos.lan/api/me | grep -q '\"edit\":true,\"manage\":false' && WA https://wiki.deltos.lan/api/me | grep -q '\"manage\":true'"
+  check "the student writes a page, its author the name DeltOS gave" bash -c "[ \"\$(WSW -X POST -d '{\"title\":\"Plant cells\",\"body\":\"Cells have a **wall**.\"}' http://wiki.deltos.lan/api/pages)\" = 201 ] && WS http://wiki.deltos.lan/api/pages/plant-cells | python3 -c \"import json,sys; v=json.load(sys.stdin); assert v['rev']==1 and '<strong>wall</strong>' in v['html'] and v['updated_by'], v\""
+  check "a save from an old version is refused, never overwriting (409)" bash -c "[ \"\$(WAW -X PUT -d '{\"title\":\"Plant cells\",\"body\":\"Teacher text\",\"base_rev\":1}' https://wiki.deltos.lan/api/pages/plant-cells)\" = 200 ] && [ \"\$(WSW -X PUT -d '{\"title\":\"Plant cells\",\"body\":\"Student text\",\"base_rev\":1}' http://wiki.deltos.lan/api/pages/plant-cells)\" = 409 ] && grep -q 'Teacher text' /tmp/w.out"
+  check "search finds it" bash -c "WS 'http://wiki.deltos.lan/api/search?q=teacher' | grep -q plant-cells"
+  check "the admin locks it over HTTPS and the student can no longer change it (403)" bash -c "[ \"\$(WAW -X PUT -d '{\"locked\":true}' https://wiki.deltos.lan/api/pages/plant-cells/lock)\" = 200 ] && [ \"\$(WSW -X PUT -d '{\"title\":\"Plant cells\",\"body\":\"x\",\"base_rev\":2}' http://wiki.deltos.lan/api/pages/plant-cells)\" = 403 ]"
+  check "a page on another site cannot change anything (403)" bash -c "[ \"\$(WS -o /dev/null -w %{http_code} -X POST -H 'Origin: http://evil.example' -H 'Content-Type: application/json' -d '{\"title\":\"x\",\"body\":\"x\"}' http://wiki.deltos.lan/api/pages)\" = 403 ]"
+  systemctl restart $WU; until_t 120 bash -c "systemctl is-active --quiet $WU && WS http://wiki.deltos.lan/api/me | grep -q edit"
+  check "after the wiki restarts, every version is still there" bash -c "WS http://wiki.deltos.lan/api/pages/plant-cells/history | python3 -c \"import json,sys; v=json.load(sys.stdin)['versions']; assert [x['rev'] for x in v]==[2,1], v\""
+  WPID=$(podman inspect -f '{{.State.Pid}}' deltos-wiki-wiki 2>/dev/null)
+  { echo "wiki_app_rss_kib=$(ps -o rss= --ppid $WPID | awk '{s+=$1} END {print s+0}')"
+    echo "wiki_unit_memory_bytes=$(systemctl show -p MemoryCurrent --value $WU)"
+    echo "wiki_data_kib=$(du -sk /var/lib/deltos/apps/wiki/data 2>/dev/null | cut -f1)"
+    echo "wiki_programs_kib=$(du -sk /usr/lib/deltos/apps/wiki 2>/dev/null | cut -f1)"
+    echo "wiki_bundle_bytes=$(stat -c %s "$WB")"; } >> $M
+  grep '^wiki_' $M | sed 's/^/# /' >> "$OUT"
+  check "the wiki runs as an unprivileged user from the containers' range, with no capabilities" bash -c "[ \"\$(stat -c %u /proc/$WPID)\" -ge 2147483647 ] && grep -q '^CapEff:[[:space:]]*0000000000000000' /proc/$WPID/status"
+  r=$(ACTC remove_addon '{"id":"wiki","keep_data":false}'); j=$(echo "$r" | grep -q '"job"' && JOBW "$r" 900 || echo "$r"); echo "# $j" >> "$OUT"
+  check "removing the Wiki takes its unit, its image and its data" bash -c "! systemctl is-active --quiet $WU && ! podman image exists localhost/deltos/wiki/wiki:$WV && [ ! -e /usr/lib/deltos/apps/wiki ] && [ ! -e /var/lib/deltos/apps/wiki ]"
+  umount /run/deltos/drives/usb3 2>/dev/null; rmdir /run/deltos/drives/usb3 2>/dev/null
+fi
 r=$(ACTC remove_addon '{"id":"platform","keep_data":false}'); j=$(echo "$r" | grep -q '"job"' && JOBL "$r" || echo "$r"); echo "# $j" >> "$OUT"
 check "its permission leaves the role editor's list and every role with it" bash -c "[ \"\$(G $J/admin https /roles)\" = 200 ] && ! grep -q vmweb.use $J/admin.out"
 check "and then the platform add-on" bash -c "[ ! -e /usr/lib/deltos/apps/platform ]"

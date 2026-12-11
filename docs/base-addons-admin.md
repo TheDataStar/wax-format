@@ -287,7 +287,7 @@ floors measured, contract §13.2):
 | Documents (office suite) | H3 | community_hub |
 | Code studio | H4, H12 | community_hub |
 | Cloud files | H5 | community_hub |
-| Wiki | H6 | classroom |
+| Wiki (DeltOS's own, `docs/wiki.md`) | H6 | classroom |
 | Website builder | H7 | community_hub |
 | Chat, Calls | H8, H10 | community_hub |
 | Email | H9 | community_hub |

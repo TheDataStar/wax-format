@@ -1,0 +1,58 @@
+/* Wiki (docs/wiki.md). The WebOS's tokens: dark by default, 4 px spacing,
+   44 px touch targets, text 4.5:1 or more. */
+:root {
+  --bg: #1C1B19; --surface: #252320; --raised: #2E2B27; --line: #3A3732; --line-strong: #5A554D;
+  --ink: #EDE8DF; --ink-2: #B5AEA2; --accent: #D9773C; --accent-ink: #F2A673; --on-accent: #1C1B19;
+  --warn: #E0B04E; --err: #F08C84;
+  --r-md: 10px; --r-sm: 8px;
+  color-scheme: dark;
+}
+[hidden] { display: none !important; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif; }
+button, input, textarea { font: inherit; color: inherit; }
+a { color: var(--accent-ink); }
+:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.muted { color: var(--ink-2); font-size: 13px; }
+.bar { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; padding: 12px 16px; background: var(--surface); border-bottom: 1px solid var(--line); }
+.bar h1 { font-size: 17px; margin: 0; }
+.bar .home { color: var(--ink); text-decoration: none; }
+.links { display: flex; gap: 12px; }
+.links a { text-decoration: none; padding: 6px 4px; }
+.find { flex: 1 1 160px; max-width: 320px; }
+.find input { width: 100%; min-height: 36px; padding: 0 12px; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--bg); }
+main { max-width: 860px; margin: 0 auto; padding: 16px 16px 64px; }
+main:focus { outline: none; }
+.head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px; margin: 8px 0 16px; }
+.head h2 { font-size: 26px; line-height: 1.25; margin: 0; }
+.acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.btn { min-height: 36px; padding: 0 14px; border-radius: var(--r-sm); background: var(--raised); border: 1px solid var(--line); cursor: pointer; white-space: nowrap; text-decoration: none; color: var(--ink); display: inline-flex; align-items: center; }
+.btn:hover { border-color: var(--line-strong); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+.btn.danger { color: var(--err); }
+.page { overflow-wrap: anywhere; }
+.page h1, .page h2, .page h3 { line-height: 1.3; margin: 1.4em 0 .5em; }
+.page h1 { font-size: 22px; } .page h2 { font-size: 19px; } .page h3 { font-size: 17px; }
+.page pre { background: var(--surface); padding: 12px; border-radius: var(--r-sm); overflow-x: auto; }
+.page code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 13px; }
+.page blockquote { margin: 0; padding: 0 16px; border-left: 3px solid var(--line-strong); color: var(--ink-2); }
+.page table { border-collapse: collapse; display: block; overflow-x: auto; }
+.page th, .page td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; }
+.page a.missing { color: var(--warn); text-decoration-style: dashed; }
+.page .bad-link { text-decoration: line-through; color: var(--ink-2); }
+.meta { margin-top: 32px; padding-top: 12px; border-top: 1px solid var(--line); }
+.rows { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--r-md); overflow: hidden; }
+.rows li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; min-height: 52px; padding: 8px 12px; border-top: 1px solid var(--line); background: var(--surface); }
+.rows li:first-child { border-top: 0; }
+.rows a { text-decoration: none; }
+.form { display: grid; gap: 12px; }
+.form label { display: grid; gap: 4px; }
+.form input, .form textarea { width: 100%; padding: 8px 12px; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--surface); }
+.form textarea { min-height: 50vh; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 14px; line-height: 1.5; resize: vertical; }
+.tabs { display: flex; gap: 4px; }
+.tabs button[aria-selected="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.note { padding: 12px 16px; border: 1px dashed var(--line-strong); border-radius: var(--r-md); color: var(--ink-2); }
+.note.warn { border-style: solid; border-color: var(--warn); color: var(--ink); }
+.preview { min-height: 50vh; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--r-sm); }
+@media (pointer: coarse) { .btn, .find input, .links a { min-height: 44px; } }
