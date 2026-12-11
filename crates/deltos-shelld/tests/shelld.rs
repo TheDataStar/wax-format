@@ -202,6 +202,10 @@ impl Box_ {
 
     /// Write a signed bundle into the incoming folder.
     fn bundle(&self, file: &str, manifest: &str, extra: &[(&str, &[u8])]) {
+        self.bundle_with(file, manifest, COMPOSE, extra)
+    }
+
+    fn bundle_with(&self, file: &str, manifest: &str, compose: &str, extra: &[(&str, &[u8])]) {
         let mut b = tar::Builder::new(Vec::new());
         let mut add = |name: &str, data: &[u8]| {
             let mut h = tar::Header::new_gnu();
@@ -211,7 +215,7 @@ impl Box_ {
             b.append_data(&mut h, name, data).unwrap();
         };
         add("deltos-app.toml", manifest.as_bytes());
-        add("compose.yaml", COMPOSE.as_bytes());
+        add("compose.yaml", compose.as_bytes());
         add("images/app.oci.tar", b"an OCI archive");
         add("LICENCE", b"MIT\n");
         for (n, d) in extra {
@@ -1044,4 +1048,57 @@ fn the_support_file_and_activity_need_an_admin_and_a_drive_open_for_writing() {
     let e = b.act(&b.admin, "export_activity", json!({ "drive": "usb1" })).unwrap_err();
     assert!(e["detail"].as_str().unwrap().contains("not open for writing"), "{e}");
     assert!(b.log().contains("export_activity drive=usb1"));
+}
+
+#[test]
+fn an_add_on_is_given_drive_folders_read_only_and_lets_them_go() {
+    let b = start();
+    let lay = b.layout();
+    let reads = |m: &str| m.replace("listens = [", "devices = [\"removable_storage\"]\nlistens = [");
+    let compose = COMPOSE.replace("volumes:\n  files:", "volumes:\n  files:\n  drives:").replace("\"files:/srv\"", "\"files:/srv\", \"drives:/media\"");
+    // the drives volume needs the manifest to ask for drives
+    b.bundle_with("notes-0.1.0.deltos-addon", &manifest("notes", "0.1.0", "provisional"), &compose, &[]);
+    let j = b.wait(&b.admin, &b.act(&b.admin, "install_addon", json!({ "source": "incoming/notes-0.1.0.deltos-addon", "id": "notes", "version": "0.1.0" })).unwrap());
+    assert!(j["error"]["detail"].as_str().unwrap_or("").contains("removable_storage"), "{j}");
+    b.bundle_with("notes-0.1.0.deltos-addon", &reads(&manifest("notes", "0.1.0", "provisional")), &compose, &[]);
+    let j = b.wait(&b.admin, &b.act(&b.admin, "install_addon", json!({ "source": "incoming/notes-0.1.0.deltos-addon", "id": "notes", "version": "0.1.0" })).unwrap());
+    assert_eq!(j["state"], "done", "{j}");
+    let unit = std::fs::read_to_string(lay.units.join("deltos-addon-notes-app.service")).unwrap();
+    assert!(unit.contains("/notes/drives:/media:ro,rslave"), "{unit}");
+    assert!(lay.data.join("notes/drives/video").is_dir() && lay.data.join("notes/drives/music").is_dir());
+
+    // a stick with two folders, open (shelld's drives folder)
+    let stick = b.dir.path().join("drives/sdb1");
+    std::fs::create_dir_all(stick.join("Lessons")).unwrap();
+    std::fs::create_dir_all(stick.join("Songs")).unwrap();
+    std::fs::create_dir_all(stick.join(".hidden")).unwrap();
+    let l = b.shelld.call(&json!({ "call": "list", "listing": "addon_folders", "name": "notes", "session": b.admin, "over_https": true })).unwrap();
+    let d = l["drives"].as_array().unwrap().iter().find(|d| d["drive"] == "sdb1").cloned();
+    if let Some(d) = d {
+        assert_eq!(d["folders"], json!(["Lessons", "Songs"]), "top-level folders only, hidden ones left out");
+    }
+    let set = |folder: &str, kind: &str, on: bool| b.act(&b.admin, "set_addon_folder", json!({ "id": "notes", "drive": "sdb1", "folder": folder, "kind": kind, "on": on }));
+    set("Lessons", "video", true).unwrap();
+    set("Songs", "music", true).unwrap();
+    let calls = b.mounter.calls.lock().unwrap().clone();
+    assert!(calls.iter().any(|c| c.starts_with("mount none bind,ro,nosuid,nodev,noexec") && c.contains("Lessons")), "{calls:?}");
+    let r = deltos_shelld::folders::Register::load(&lay.data, "notes");
+    let got: Vec<_> = r.folders.iter().map(|f| (f.folder.as_str(), f.kind.as_str(), f.drive_key.as_str())).collect();
+    assert_eq!(got, vec![("Lessons", "video", "SCHOOL"), ("Songs", "music", "SCHOOL")], "remembered by the drive, not its port");
+    // what cannot be given
+    for (folder, kind) in [("../etc", "video"), (".hidden", "video"), ("Lessons", "films"), ("Nowhere", "video")] {
+        let e = set(folder, kind, true).unwrap_err();
+        assert_eq!(e["code"], "invalid_request", "{folder} {kind}: {e}");
+    }
+    // without the add-on's permission, or over plain HTTP: no
+    let e = b.shelld.call(&json!({ "call": "act", "action": "set_addon_folder", "args": { "id": "notes", "drive": "sdb1", "folder": "Songs", "kind": "music", "on": false }, "session": b.admin, "over_https": false })).unwrap_err();
+    assert_eq!(e["code"], "secure_connection_required");
+    // taken back
+    set("Songs", "music", false).unwrap();
+    assert_eq!(deltos_shelld::folders::Register::load(&lay.data, "notes").folders.len(), 1);
+    // removing the add-on lets go of the rest first
+    b.act_confirmed(&b.admin, &b.admin_pw, "remove_addon", json!({ "id": "notes", "keep_data": false })).unwrap();
+    assert!(!lay.data.join("notes").exists());
+    let log = b.log();
+    assert!(log.lines().any(|l| l.contains("set_addon_folder") && l.contains("\"result\":\"ok\"")), "{log}");
 }

@@ -1,0 +1,43 @@
+/* Video and music (docs/media-hub.md). The WebOS's tokens: dark by default,
+   4 px spacing, 44 px touch targets, text 4.5:1 or more. */
+:root {
+  --bg: #1C1B19; --surface: #252320; --raised: #2E2B27; --line: #3A3732; --line-strong: #5A554D;
+  --ink: #EDE8DF; --ink-2: #B5AEA2; --accent: #D9773C; --accent-ink: #F2A673; --on-accent: #1C1B19;
+  --r-md: 10px; --r-sm: 8px;
+  color-scheme: dark;
+}
+[hidden] { display: none !important; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif; }
+button, input { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.muted { color: var(--ink-2); font-size: 13px; }
+.bar { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 16px; background: var(--surface); border-bottom: 1px solid var(--line); }
+.bar h1 { font-size: 17px; margin: 0 8px 0 0; }
+.tabs { display: flex; gap: 4px; background: var(--bg); padding: 4px; border-radius: 999px; }
+.tabs button { min-height: 36px; padding: 0 16px; border: 0; border-radius: 999px; background: none; cursor: pointer; }
+.tabs button[aria-selected="true"] { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.find { flex: 1 1 160px; max-width: 320px; }
+.find input { width: 100%; min-height: 36px; padding: 0 12px; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--bg); }
+main { max-width: 1100px; margin: 0 auto; padding: 16px; }
+h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-2); margin: 24px 0 8px; }
+.rows { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--r-md); overflow: hidden; }
+.rows li { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 4px 12px; border-top: 1px solid var(--line); background: var(--surface); }
+.rows li:first-child { border-top: 0; }
+.rows .play { flex: 1; display: flex; align-items: center; gap: 12px; min-height: 44px; text-align: left; background: none; border: 0; cursor: pointer; padding: 0; }
+.rows .play:disabled { cursor: default; }
+.rows .t { display: block; }
+.rows .kind { width: 32px; height: 32px; flex: none; display: grid; place-items: center; border-radius: var(--r-sm); background: var(--raised); color: var(--accent-ink); }
+.rows li.off .t { color: var(--ink-2); }
+.bar-in { height: 3px; background: var(--line); border-radius: 2px; margin-top: 4px; }
+.bar-in i { display: block; height: 100%; background: var(--accent); border-radius: 2px; }
+.btn { min-height: 36px; padding: 0 14px; border-radius: var(--r-sm); background: var(--raised); border: 1px solid var(--line); cursor: pointer; white-space: nowrap; }
+.btn:hover { border-color: var(--line-strong); }
+.note { padding: 16px; border: 1px dashed var(--line-strong); border-radius: var(--r-md); color: var(--ink-2); }
+.player { background: #000; border-radius: var(--r-md); overflow: hidden; margin-bottom: 8px; }
+.stage video { display: block; width: 100%; max-height: 70vh; background: #000; }
+.stage audio { display: block; width: 100%; padding: 16px; background: var(--surface); }
+.now { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; background: var(--surface); }
+@media (pointer: coarse) { .tabs button, .btn, .find input { min-height: 44px; } }
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }

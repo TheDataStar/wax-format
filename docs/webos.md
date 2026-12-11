@@ -269,3 +269,22 @@ The QR check needs a QR reader: Python with `zxing-cpp` and `Pillow`, named by `
     nobody has measured enough to tell whether it fits, asks before going
     back, and lists only add-ons (it had shown the base services as
     removable ones) (`docs/addon-platform.md` §17).
+38. **Video and music designed** (2026-12-10): the first real add-on is
+    DeltOS's own app, not Jellyfin (Commander, 2026-12-10: build our own):
+    the box's videos and music played in the browser's own player, nothing
+    converted on the box (`docs/media-hub.md`).
+39. **Video and music built** (2026-12-10): `crates/deltos-media` lists the
+    folders it is given in Videos and Music, plays by byte range with
+    captions from a `.vtt` beside a video, keeps each person's place for
+    "Carry on", lets the curator (`media.curate`, HTTPS) hide a file, and
+    greys files a browser cannot play with what to do (`docs/media-hub.md`
+    §2–§5).
+40. **The Video and music bundle** (2026-12-10): one static program as a
+    one-program image, 2.6 MB signed, built by
+    `system/addons/media-hub/build.sh` with the tools in `system/addons/`;
+    the emulated box installs it, opens it as a student and as the admin,
+    and measures it (`docs/media-hub.md` §6–§7).
+41. **Folders from drives** (2026-12-10): Box settings → Add-ons gives
+    Video and music a top-level folder of an open drive as video or music,
+    read-only, found again whenever that drive is opened and let go before
+    it is ejected (`docs/media-hub.md` §4a).

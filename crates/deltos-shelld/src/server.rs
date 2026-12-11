@@ -414,10 +414,43 @@ impl Shell {
                             "previous": r.and_then(|r| r.previous.clone()),
                             "wanted_running": r.map(|r| r.wanted_running),
                             "host": m.reach.as_ref().and_then(|x| x.host.as_ref()).map(|h| format!("{h}.deltos.lan")),
+                            "reads_drives": m.run.devices.contains(&deltos_apps::manifest::Device::RemovableStorage),
                         })
                     })
                     .collect();
                 Ok(json!({ "apps": apps }))
+            }
+            "addon_folders" => {
+                self.reader(req, addons::MANAGE)?;
+                let id = req.get("name").and_then(Value::as_str).unwrap_or("");
+                // the open drives' top-level folders, to choose from
+                let devices = self.cfg.mounter.devices().unwrap_or_default();
+                // open: a mount point under the drives folder, or a device
+                // the system says is mounted there
+                let mut ids: Vec<String> = self.cfg.drives.list().into_iter().map(|o| o.id).collect();
+                for d in &devices {
+                    let at = self.cfg.drives.0.join(&d.name);
+                    if !ids.contains(&d.name) && d.mountpoints.iter().any(|m| std::path::Path::new(m) == at) {
+                        ids.push(d.name.clone());
+                    }
+                }
+                let drives: Vec<Value> = ids
+                    .iter()
+                    .map(|id| {
+                        let d = devices.iter().find(|d| &d.name == id);
+                        json!({ "drive": id, "label": d.and_then(|d| d.label.clone()), "drive_key": d.map(crate::storage::drive_key),
+                                "folders": crate::folders::top_folders(&self.cfg.drives.0.join(id)) })
+                    })
+                    .collect();
+                // a folder is there for the add-on while its drive is open
+                let open: Vec<&str> = drives.iter().filter_map(|d| d["drive_key"].as_str()).collect();
+                let folders: Vec<Value> = crate::folders::Register::load(&self.cfg.addons.data, id)
+                    .folders
+                    .iter()
+                    .map(|f| json!({ "drive_label": f.drive_label, "folder": f.folder, "kind": f.kind, "slot": f.slot,
+                                     "present": open.contains(&f.drive_key.as_str()), "drive_key": f.drive_key }))
+                    .collect();
+                Ok(json!({ "id": id, "folders": folders, "drives": drives }))
             }
             "addon_sources" => {
                 self.reader(req, addons::MANAGE)?;
@@ -588,7 +621,7 @@ fn run(cfg: &Config, jobs: &Mutex<BTreeMap<String, Job>>, finished: &Mutex<VecDe
                 crate::services::perform(&ms, &au, cfg.units.as_ref(), z).map_err(|(c, d)| Failure::new(&c, d))
             })
         }
-        Authz::Storage(z) => crate::storage::perform(cfg.mounter.as_ref(), &cfg.drives, z).map_err(|(c, d)| Failure::new(&c, d)),
+        Authz::Storage(z) => crate::storage::perform(cfg.mounter.as_ref(), &cfg.drives, &cfg.addons, z).map_err(|(c, d)| Failure::new(&c, d)),
         Authz::Power(z) => crate::power::perform(cfg.host.as_ref(), cfg.units.as_ref(), z).map_err(|(c, d)| Failure::new(&c, d)),
         Authz::Update(z) => crate::updates::perform(&cfg.updates, &cfg.update_sources(), &cfg.update_trust, Arc::clone(&cfg.host), z)
             .map_err(|p| Failure::new(p.code, p.detail)),
@@ -601,10 +634,18 @@ fn run(cfg: &Config, jobs: &Mutex<BTreeMap<String, Job>>, finished: &Mutex<VecDe
         )
         .map_err(|(c, d)| Failure::new(&c, d)),
         Authz::Addon(z) => {
+            // an add-on going away lets go of the drive folders it was given
+            let pre = match z.removing() {
+                Some(app) => crate::folders::app_removed(cfg.mounter.as_ref(), &cfg.addons.data, &app)
+                    .map_err(|e| Failure::new("internal", format!("its drive folders could not be let go: {e}"))),
+                None => Ok(()),
+            };
             let mut progress = |s: &str| set_job(jobs, &w.job, |j| j.state = s.into());
-            let r = addons::perform(&cfg.addons, z, &cfg.sources(), &cfg.trust, &addons::Measured(&cfg.addons), cfg.runtime.as_ref(), &mut progress)
-                .map(|o| serde_json::to_value(o).unwrap())
-                .map_err(|e| Failure::new(e.code(), e.to_string()));
+            let r = pre.and_then(|_| {
+                addons::perform(&cfg.addons, z, &cfg.sources(), &cfg.trust, &addons::Measured(&cfg.addons), cfg.runtime.as_ref(), &mut progress)
+                    .map(|o| serde_json::to_value(o).unwrap())
+                    .map_err(|e| Failure::new(e.code(), e.to_string()))
+            });
             // whatever happened, identityd's list follows what is installed
             sync_app_permissions(cfg);
             r

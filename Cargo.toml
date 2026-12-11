@@ -16,6 +16,7 @@ members = [
     "crates/deltos-shelld",
     "crates/deltos-supervise",
     "crates/deltos-health",
+    "crates/deltos-media",
 ]
 exclude = ["fuzz", "crates/delt-desktop-app", "crates/wss-desktop-app"]
 resolver = "2"

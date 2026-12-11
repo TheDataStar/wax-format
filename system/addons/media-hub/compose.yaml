@@ -1,0 +1,18 @@
+# Video and music (docs/media-hub.md): DeltOS's own app, one static program.
+# deltd reaches it on loopback; it reads the folders the admin gave it from
+# drives (read-only) and keeps each person's place in its data volume.
+services:
+  media:
+    image: media
+    command: ["/deltos-media", "--listen", "0.0.0.0:8096", "--media", "/media", "--data", "/data"]
+    ports: ["8096"]
+    volumes: ["data:/data", "drives:/media"]
+    healthcheck:
+      test: ["CMD", "/deltos-media", "check", "127.0.0.1:8096"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+volumes:
+  data:
+  drives:

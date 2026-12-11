@@ -256,7 +256,7 @@ Its `run` changes from a `deltos-platform.service` daemon to `form =
 |---|---|
 | The consecutive-failure ceiling and backoff, measured on real hardware | Track G §14.3; provisional values in §3 |
 | The add-on key, and how a box trusts an add-on not signed by the project | Commander (key), contract §13.2 (Q2) |
-| Which devices an add-on may be given, and how (`devices` in the manifest) | Track G, when the first add-on needs one |
+| Which devices an add-on may be given, and how (`devices` in the manifest) | `removable_storage` answered, read-only folders only (stage 41, `docs/media-hub.md` §4a); the rest (GPU, audio, serial) when an add-on needs one |
 | GPU access for add-ons (`gpu = "required"`) | contract §13.2 "which accelerators" |
 | Add-ons on a box without `userns` support in its kernel | refused at the fit check; measured when a real board is tested |
 

@@ -52,6 +52,16 @@ pub struct Device {
     pub removable: bool,
     #[serde(skip)]
     pub mountpoints: Vec<String>,
+    /// The filesystem's UUID: how a drive's folders given to an add-on are
+    /// found again (`crate::folders`).
+    #[serde(skip)]
+    pub uuid: Option<String>,
+}
+
+/// What a drive's folders are remembered by: its filesystem UUID, else its
+/// label, else its kernel name.
+pub fn drive_key(d: &Device) -> String {
+    d.uuid.clone().or_else(|| d.label.clone()).unwrap_or_else(|| d.name.clone())
 }
 
 /// The programs behind the listing and the two actions (`lsblk`, `mount`,
@@ -95,7 +105,7 @@ impl Mounter for System {
             "--bytes",
             "--list",
             "-o",
-            "NAME,PATH,FSTYPE,LABEL,SIZE,RM,HOTPLUG,MOUNTPOINTS",
+            "NAME,PATH,FSTYPE,LABEL,UUID,SIZE,RM,HOTPLUG,MOUNTPOINTS",
         ]))?;
         parse_lsblk(&out)
     }
@@ -137,6 +147,7 @@ pub fn parse_lsblk(text: &str) -> Result<Vec<Device>, String> {
             size_bytes: d["size"].as_u64().or_else(|| d["size"].as_str().and_then(|x| x.parse().ok())),
             removable: flag(&d["rm"]) || flag(&d["hotplug"]),
             mountpoints,
+            uuid: s(&d["uuid"]),
         });
     }
     Ok(out)
@@ -266,6 +277,19 @@ pub fn drives(m: &dyn Mounter, dir: &DrivesDir) -> Result<Vec<DriveRow>, String>
 pub enum Action {
     MountRemovable { drive: String, for_backup: bool },
     EjectRemovable { drive: String },
+    /// Give an add-on a top-level folder of an open drive, read-only, or
+    /// take it back (`crate::folders`).
+    SetAddonFolder { app: String, drive: String, folder: String, kind: String, on: bool },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FolderArgs {
+    pub id: String,
+    pub drive: String,
+    pub folder: String,
+    pub kind: String,
+    pub on: bool,
 }
 
 #[derive(Deserialize)]
@@ -287,12 +311,14 @@ impl Action {
         match self {
             Action::MountRemovable { .. } => "mount_removable",
             Action::EjectRemovable { .. } => "eject_removable",
+            Action::SetAddonFolder { .. } => "set_addon_folder",
         }
     }
     /// Opening for writing is for a backup, so it is a backup permission.
     pub fn permission(&self) -> &'static str {
         match self {
             Action::MountRemovable { for_backup: true, .. } => BACKUP_PERMISSION,
+            Action::SetAddonFolder { .. } => crate::addons::MANAGE,
             _ => PERMISSION,
         }
     }
@@ -306,6 +332,7 @@ impl Action {
         match self {
             Action::MountRemovable { drive, for_backup } => format!("drive={drive}\nfor_backup={for_backup}"),
             Action::EjectRemovable { drive } => format!("drive={drive}"),
+            Action::SetAddonFolder { app, drive, folder, kind, on } => format!("id={app}\ndrive={drive}\nfolder={folder}\nkind={kind}\non={on}"),
         }
     }
     pub fn args_digest(&self) -> String {
@@ -339,9 +366,20 @@ pub fn authorize(action: Action, caller: &Caller, id: &dyn IdentityCheck) -> Res
     if !id.has_permission(&profile, action.permission()) {
         return Err(Refusal::PermissionDenied);
     }
-    let (Action::MountRemovable { drive, .. } | Action::EjectRemovable { drive }) = &action;
+    let (Action::MountRemovable { drive, .. } | Action::EjectRemovable { drive } | Action::SetAddonFolder { drive, .. }) = &action;
     if !plain(drive) {
         return Err(Refusal::Invalid(format!("{drive:?} is not a drive id")));
+    }
+    if let Action::SetAddonFolder { app, folder, kind, .. } = &action {
+        if !plain(app) {
+            return Err(Refusal::Invalid(format!("{app:?} is not an add-on id")));
+        }
+        if !crate::folders::folder_name_ok(folder) {
+            return Err(Refusal::Invalid(format!("{folder:?} is not a folder at the top of a drive")));
+        }
+        if !crate::folders::KINDS.contains(&kind.as_str()) {
+            return Err(Refusal::Invalid(format!("{kind:?} is not one of {:?}", crate::folders::KINDS)));
+        }
     }
     Ok(Authorized { action, by: profile })
 }
@@ -360,7 +398,7 @@ fn err(code: &str, d: impl Into<String>) -> (String, String) {
     (code.to_string(), d.into())
 }
 
-pub fn perform(m: &dyn Mounter, dir: &DrivesDir, z: Authorized) -> Result<Value, (String, String)> {
+pub fn perform(m: &dyn Mounter, dir: &DrivesDir, apps: &crate::addons::Layout, z: Authorized) -> Result<Value, (String, String)> {
     match &z.action {
         Action::MountRemovable { drive, for_backup } => {
             let d = m
@@ -389,13 +427,20 @@ pub fn perform(m: &dyn Mounter, dir: &DrivesDir, z: Authorized) -> Result<Value,
                 let _ = std::fs::remove_dir(&target);
                 return Err(err("internal", format!("{drive} could not be opened: {e}")));
             }
-            Ok(serde_json::json!({ "drive": drive, "open": true, "writable": for_backup, "fstype": fstype }))
+            // the folders add-ons were given on this drive come back
+            let problems = crate::folders::drive_opened(m, &apps.data, &drive_key(&d), &target);
+            Ok(serde_json::json!({ "drive": drive, "open": true, "writable": for_backup, "fstype": fstype, "folder_problems": problems }))
         }
         Action::EjectRemovable { drive } => {
             let target = dir.0.join(drive);
             let known = dir.list().iter().any(|o| &o.id == drive) || std::fs::symlink_metadata(&target).is_ok_and(|m| m.is_dir());
             if !known {
                 return Err(err("invalid_request", format!("{drive} is not open")));
+            }
+            // the add-ons' folders on it go first, so nothing keeps it in use
+            if let Some(d) = m.devices().ok().and_then(|ds| ds.into_iter().find(|d| &d.name == drive)) {
+                crate::folders::drive_closing(m, &apps.data, &drive_key(&d))
+                    .map_err(|e| err("internal", format!("{drive} is still in use by an add-on, so it was not ejected: {e}")))?;
             }
             // writes still in memory go to the drive first
             // SAFETY: sync takes no arguments and cannot fail.
@@ -404,7 +449,74 @@ pub fn perform(m: &dyn Mounter, dir: &DrivesDir, z: Authorized) -> Result<Value,
             let _ = std::fs::remove_dir(&target);
             Ok(serde_json::json!({ "drive": drive, "ejected": true }))
         }
+        Action::SetAddonFolder { app, drive, folder, kind, on } => set_addon_folder(m, dir, apps, app, drive, folder, kind, *on),
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn set_addon_folder(
+    m: &dyn Mounter,
+    dir: &DrivesDir,
+    apps: &crate::addons::Layout,
+    app: &str,
+    drive: &str,
+    folder: &str,
+    kind: &str,
+    on: bool,
+) -> Result<Value, (String, String)> {
+    use crate::folders::{self, Folder, Register};
+    let internal = |e: crate::addons::Error| err(e.code(), e.to_string());
+    let reg = crate::addons::Register::load(apps).map_err(internal)?;
+    let ms = crate::addons::installed_manifests(apps, &reg, None).map_err(internal)?;
+    let m_app = ms
+        .iter()
+        .find(|x| x.id == app && x.kind == deltos_apps::manifest::Kind::Addon)
+        .ok_or_else(|| err("invalid_request", format!("no add-on {app:?} is installed")))?;
+    if !m_app.run.devices.contains(&deltos_apps::manifest::Device::RemovableStorage) {
+        return Err(err("invalid_request", format!("{} does not read drives", m_app.name)));
+    }
+    let d = m
+        .devices()
+        .map_err(|e| err("internal", e))?
+        .into_iter()
+        .find(|d| d.name == drive)
+        .ok_or_else(|| err("invalid_request", format!("no drive {drive:?} is plugged in")))?;
+    let key = drive_key(&d);
+    let mut r = Register::load(&apps.data, app);
+    let i = r.folders.iter().position(|f| f.drive_key == key && f.folder == folder);
+    if !on {
+        if let Some(i) = i {
+            let f = r.folders.remove(i);
+            folders::unbind(m, &folders::target(&apps.data, app, &f)).map_err(|e| err("internal", e))?;
+            r.save(&apps.data, app).map_err(|e| err("internal", e.to_string()))?;
+        }
+        return Ok(serde_json::json!({ "id": app, "folders": r.folders }));
+    }
+    // open: mounted under the drives folder (or, as eject also takes it, a
+    // folder there that root made)
+    let root = dir.0.join(drive);
+    if !dir.list().iter().any(|o| o.id == drive) && !std::fs::symlink_metadata(&root).is_ok_and(|x| x.is_dir()) {
+        return Err(err("invalid_request", format!("{drive} is not open; open it in Storage first")));
+    }
+    let src = root.join(folder);
+    if !std::fs::symlink_metadata(&src).is_ok_and(|x| x.is_dir()) {
+        return Err(err("invalid_request", format!("{folder:?} is not a folder at the top of {drive}")));
+    }
+    if let Some(i) = i {
+        r.folders.remove(i);
+    }
+    let base = folders::plain_slot(folder);
+    let mut slot = base.clone();
+    let mut n = 2;
+    while r.folders.iter().any(|f| f.kind == kind && f.slot == slot) {
+        slot = format!("{base} {n}");
+        n += 1;
+    }
+    let f = Folder { drive_key: key, drive_label: d.label.clone(), folder: folder.into(), kind: kind.into(), slot };
+    folders::bind(m, &src, &folders::target(&apps.data, app, &f)).map_err(|e| err("internal", format!("{folder} could not be given to {}: {e}", m_app.name)))?;
+    r.folders.push(f);
+    r.save(&apps.data, app).map_err(|e| err("internal", e.to_string()))?;
+    Ok(serde_json::json!({ "id": app, "folders": r.folders }))
 }
 
 #[cfg(test)]

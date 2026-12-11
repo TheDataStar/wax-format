@@ -283,7 +283,7 @@ floors measured, contract §13.2):
 | Add-on | From | Lowest profile |
 |---|---|---|
 | Courses (Kolibri) | H1 | classroom |
-| Video and music (media hub, Jellyfin) | H2 | classroom |
+| Video and music (media hub, DeltOS's own, `docs/media-hub.md`) | H2 | classroom |
 | Documents (office suite) | H3 | community_hub |
 | Code studio | H4, H12 | community_hub |
 | Cloud files | H5 | community_hub |

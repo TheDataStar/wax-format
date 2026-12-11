@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Video and music</title>
+<link rel="stylesheet" href="app.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header class="bar">
+  <h1>Video and music</h1>
+  <nav class="tabs" role="tablist">
+    <button role="tab" id="tab-video" data-kind="video" aria-selected="true">Videos</button>
+    <button role="tab" id="tab-music" data-kind="music" aria-selected="false">Music</button>
+  </nav>
+  <label class="find"><span class="sr">Find</span><input id="find" type="search" placeholder="Find" autocomplete="off"></label>
+  <span id="who" class="muted"></span>
+</header>
+<main>
+  <section id="player" class="player" hidden>
+    <div id="stage" class="stage"></div>
+    <div class="now">
+      <div><strong id="now-title"></strong><div id="now-folder" class="muted"></div></div>
+      <button id="close" class="btn">Close</button>
+    </div>
+  </section>
+  <section id="carry" class="carry" hidden>
+    <h2>Carry on</h2>
+    <ul id="carry-list" class="rows"></ul>
+  </section>
+  <p id="note" class="note" hidden></p>
+  <div id="list"></div>
+</main>
+<noscript><p class="note">Video and music needs JavaScript turned on.</p></noscript>
+</body>
+</html>

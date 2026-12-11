@@ -51,6 +51,7 @@ pub const BUILT: &[&str] = &[
     "roll_back_addon",
     "remove_addon",
     "set_addon_running",
+    "set_addon_folder",
     "install_pack",
     "remove_pack",
     "roll_back_pack",
@@ -289,6 +290,10 @@ impl Action {
                 Action::Storage(storage::Action::MountRemovable { drive: x.drive, for_backup: x.for_backup })
             }
             "eject_removable" => Action::Storage(storage::Action::EjectRemovable { drive: args::<storage::DriveArg>(a)?.drive }),
+            "set_addon_folder" => {
+                let x: storage::FolderArgs = args(a)?;
+                Action::Storage(storage::Action::SetAddonFolder { app: x.id, drive: x.drive, folder: x.folder, kind: x.kind, on: x.on })
+            }
             "power_box" => Action::Power(power::Action::PowerBox { what: args::<power::PowerArgs>(a)?.what }),
             "set_clock" => {
                 let x: power::ClockArgs = args(a)?;

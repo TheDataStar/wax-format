@@ -1,0 +1,20 @@
+[package]
+name = "deltos-media"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Video and music, a DeltOS add-on of our own: the box's videos and music played in the browser's own player (docs/media-hub.md)."
+publish = false
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "io-util", "fs"] }
+hyper = { version = "1", features = ["server", "client", "http1"] }
+hyper-util = { version = "0.1", features = ["server", "http1", "tokio", "service"] }
+http-body-util = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+percent-encoding = "2"
+futures-util = { version = "0.3", default-features = false }
+
+[dev-dependencies]
+tempfile = "3.8"

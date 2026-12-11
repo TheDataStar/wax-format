@@ -76,7 +76,7 @@ shelld forgets them (the log keeps the outcome).
 |---|---|
 | `approve_name`, `remove_name`, `set_address_reservation`, `remove_address_reservation`, `set_uplink_sharing`, `configure_ap` (network, `deltos_net::actions`) | |
 | `start_backup`, `review_backup`, `restore_backup` (`deltos_backup::actions`) | `convert_zim_from_drive`, `stage_upload`, `pair_box` |
-| `install_addon`, `update_addon`, `roll_back_addon`, `remove_addon`, `set_addon_running` (§4) | `set_language`, `set_home_screen` (§6 says why each waits) |
+| `install_addon`, `update_addon`, `roll_back_addon`, `remove_addon`, `set_addon_running` (§4); `set_addon_folder` and the `addon_folders` listing (2026-12-10, `docs/media-hub.md` §4a) | `set_language`, `set_home_screen` (§6 says why each waits) |
 | `install_pack`, `remove_pack`, `roll_back_pack` (§7) | |
 | `restart_service` (base services, §3.2; 2026-11-30) | |
 | `mount_removable`, `eject_removable` (§3.3; 2026-11-30) | |

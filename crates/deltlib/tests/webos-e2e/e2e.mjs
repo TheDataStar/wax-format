@@ -882,7 +882,38 @@ await step("admin", async () => {
   await page.click(".ask button[type=submit]");
   await page.waitForSelector(".toast:has-text('Back on 0.1.0')");
   check("and goes back to the version before, asked first", installedApps().vmweb?.version === "0.1.0", JSON.stringify(installedApps().vmweb));
-  for (const name of ["VM web", "App platform"]) {
+  // Video and music reads folders from drives (docs/media-hub.md §4a): the
+  // admin opens the stick and gives it a folder, read-only, then takes it back
+  await page.locator(`${W} .row:has-text('media-hub-0.1.0') button`, { hasText: "Install" }).click();
+  await acceptIfAsked("media-hub", `${W} .row.item:has-text('Video and music')`);
+  const folderCard = `${W} .card2:has-text('Video and music: folders from drives')`;
+  await page.waitForSelector(`${folderCard}:has-text('Open a drive in Storage')`);
+  check("Video and music installs and asks for a drive to be opened to choose its folders", installedApps()["media-hub"]?.version === "0.1.0", JSON.stringify(installedApps()));
+  await page.locator(`${W} .side button`, { hasText: "Storage" }).click();
+  await page.locator(`${W} .row.item:has-text('CLASS USB') button`, { hasText: /^Open$/ }).click();
+  await page.waitForSelector(".toast:has-text('CLASS USB is open')");
+  await page.locator(`${W} .side button`, { hasText: "Add-ons" }).click();
+  await page.waitForSelector(`${folderCard} .row:has-text('Lessons')`);
+  const offered = await page.textContent(folderCard);
+  check("the open stick's top-level folders are offered as video or music", offered.includes("Lessons") && offered.includes("Songs") && offered.includes("Add as video"), offered.slice(0, 400));
+  await page.locator(`${folderCard} .row:has-text('Lessons') button`, { hasText: "Add as video" }).click();
+  await confirmIfAsked(".toast:has-text('Lessons added')");
+  await page.waitForSelector(`${folderCard} .row:has-text('Lessons'):has-text('CLASS USB') button:has-text('Remove')`);
+  const reg = JSON.parse(fs.readFileSync(path.join(DIR, "sh/root/var/lib/deltos/apps/media-hub/folders.json"), "utf8"));
+  const mounted = fs.readFileSync(path.join(DIR, "sh/mounted"), "utf8");
+  check("the admin gives it Lessons as video: remembered by the drive and bound read-only", JSON.stringify(reg).includes('"Lessons"') && JSON.stringify(reg).includes('"video"') && mounted.split("\n").includes("Lessons"), JSON.stringify(reg) + " / " + mounted);
+  await shot(page, "44-admin-addon-folders.png");
+  await page.locator(`${folderCard} .row:has-text('Lessons') button`, { hasText: "Remove" }).click();
+  await confirmIfAsked(".toast:has-text('Lessons removed')");
+  await page.waitForSelector(`${folderCard} .row:has-text('Lessons') button:has-text('Add as video')`);
+  const regAfter = fs.readFileSync(path.join(DIR, "sh/root/var/lib/deltos/apps/media-hub/folders.json"), "utf8");
+  check("and takes it back", !regAfter.includes('"Lessons"'), regAfter);
+  await page.locator(`${W} .side button`, { hasText: "Storage" }).click();
+  await page.locator(`${W} .row.item:has-text('CLASS USB') button`, { hasText: "Eject" }).click();
+  await page.waitForSelector(".toast:has-text('safe to unplug')");
+  await page.locator(`${W} .side button`, { hasText: "Add-ons" }).click();
+  await page.waitForSelector(`${W} .row.item:has-text('Video and music')`);
+  for (const name of ["Video and music", "VM web", "App platform"]) {
     await page.locator(`${W} .row.item:has-text('${name}') button`, { hasText: "Remove" }).click();
     await page.waitForSelector(`.ask:has-text('Remove ${name}?')`);
     await page.click(".ask button[type=submit]");

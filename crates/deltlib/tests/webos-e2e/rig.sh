@@ -108,8 +108,11 @@ d="$(dirname "$0")"
 m=$(grep -x 'sdz1' "$d/mounted" 2>/dev/null >/dev/null && printf '"%s/drives/sdz1"' "$d" || printf null)
 printf '{"blockdevices":[{"name":"mmcblk0p2","path":"/dev/mmcblk0p2","fstype":"ext4","label":"root","size":31000000000,"rm":false,"hotplug":false,"mountpoints":["/"]},{"name":"sdz1","path":"/dev/sdz1","fstype":"vfat","label":"CLASS USB","size":16008609792,"rm":true,"hotplug":true,"mountpoints":[%s]},{"name":"sdy1","path":"/dev/sdy1","fstype":"ntfs","label":"HOME PC","size":500107862016,"rm":false,"hotplug":true,"mountpoints":[null]}]}\n' "$m"
 SH
-printf '#!/bin/sh\nfor a; do last=$a; done\nbasename "$last" >> "$(dirname "$0")/mounted"\n' > "$DIR/sh/fake-mount"
-printf '#!/bin/sh\nfor a; do last=$a; done\nn=$(basename "$last"); grep -vx "$n" "$(dirname "$0")/mounted" > "$(dirname "$0")/mounted.new"; mv "$(dirname "$0")/mounted.new" "$(dirname "$0")/mounted"\n' > "$DIR/sh/fake-umount"
+# "opening" the stick puts what is on it (stick-files/) in its folder, and
+# ejecting takes it away again, so the folder is empty as a mount point is
+printf '#!/bin/sh\nfor a; do last=$a; done\nd=$(dirname "$0"); basename "$last" >> "$d/mounted"\n[ "$(basename "$last")" = sdz1 ] && [ -d "$d/stick-files" ] && cp -r "$d/stick-files/." "$last/"\nexit 0\n' > "$DIR/sh/fake-mount"
+printf '#!/bin/sh\nfor a; do last=$a; done\nn=$(basename "$last"); grep -vx "$n" "$(dirname "$0")/mounted" > "$(dirname "$0")/mounted.new"; mv "$(dirname "$0")/mounted.new" "$(dirname "$0")/mounted"\n[ "$n" = sdz1 ] && find "$last" -mindepth 1 -delete\nexit 0\n' > "$DIR/sh/fake-umount"
+mkdir -p "$DIR/sh/stick-files/Lessons" "$DIR/sh/stick-files/Songs" && printf 'webm' > "$DIR/sh/stick-files/Lessons/lesson.webm"
 chmod 755 "$DIR/sh/fake-lsblk" "$DIR/sh/fake-mount" "$DIR/sh/fake-umount"
 printf '#!/bin/sh\nfor u; do unit=$u; done\necho "2026-11-30T09:00:00+0000 box $unit[1]: started"\necho "2026-11-30T09:00:01+0000 box $unit[1]: ready"\n' > "$DIR/sh/fake-journalctl"
 chmod 755 "$DIR/sh/fake-systemctl" "$DIR/sh/fake-journalctl"
@@ -173,10 +176,13 @@ printf 'Search finds words with accents.\nThe Library opens faster.\n' > "$DIR/u
 mkdir -p "$DIR/sh/root/var/lib/deltos/packs" && cp "$DIR/packs/"*.wax "$DIR/sh/root/var/lib/deltos/packs/"
 # signed add-ons on the stick (a throwaway key): the platform, and an add-on
 # with its update, so Box settings can install, update and go back
-rm -rf "$DIR/addons" && "$BIN/examples/vm_test_addon" "$DIR/addons" /bin/true amd64
+# and Video and music (docs/media-hub.md), built as for a box
+"$ROOT/system/addons/media-hub/build.sh" amd64 "$DIR/mh" >/dev/null
+rm -rf "$DIR/addons" && "$BIN/examples/vm_test_addon" "$DIR/addons" /bin/true amd64 --sign "$DIR"/mh/media-hub-*.deltos-addon
 # what the box measured about itself, where shelld's fit check reads it
 mkdir -p "$DIR/sh/root/var/lib/deltos" && printf '{"schema":1,"profile":"classroom","ram_bytes":4294967296,"storage_bytes":64000000000,"arch":"aarch64","gpu":"none","has_wifi":true,"can_ap":true,"has_rtc":false,"os_ram_bytes":311427072}\n' > "$DIR/sh/root/var/lib/deltos/capability.json"
 cp "$DIR/addons"/platform-0.1.0.deltos-addon* "$DIR/addons"/vmweb-0.1.0.deltos-addon* "$DIR/addons"/vmweb-0.2.0.deltos-addon* "$DIR/sh/drives/usb-stick/"
+cp "$DIR"/mh/media-hub-*.deltos-addon* "$DIR/sh/drives/usb-stick/"
 chown -R nobody "$DIR/sh"
 setpriv --reuid=nobody --regid=nogroup --clear-groups "$BIN/deltos-shelld" --socket "$DIR/sh/shelld.sock" --identityd "$DIR/identityd.sock" --action-log "$DIR/sh/actions.log" \
   --deltd-uid 0 --net-registry "$DIR/sh/net/registry.sqlite" --net-settings "$DIR/sh/net/run" --root "$DIR/sh/root" \
