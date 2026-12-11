@@ -1066,6 +1066,9 @@ fn an_add_on_is_given_drive_folders_read_only_and_lets_them_go() {
     let unit = std::fs::read_to_string(lay.units.join("deltos-addon-notes-app.service")).unwrap();
     assert!(unit.contains("/notes/drives:/media:ro,rslave"), "{unit}");
     assert!(lay.data.join("notes/drives/video").is_dir() && lay.data.join("notes/drives/music").is_dir());
+    let apps = b.shelld.call(&json!({ "call": "list", "listing": "addons", "session": b.admin, "over_https": true })).unwrap();
+    let notes = apps["apps"].as_array().unwrap().iter().find(|a| a["id"] == "notes").unwrap().clone();
+    assert_eq!(notes["folder_kinds"], json!(["video", "music"]), "no folders named: video and music, as the first add-on to read drives");
 
     // a stick with two folders, open (shelld's drives folder)
     let stick = b.dir.path().join("drives/sdb1");
@@ -1086,7 +1089,8 @@ fn an_add_on_is_given_drive_folders_read_only_and_lets_them_go() {
     let got: Vec<_> = r.folders.iter().map(|f| (f.folder.as_str(), f.kind.as_str(), f.drive_key.as_str())).collect();
     assert_eq!(got, vec![("Lessons", "video", "SCHOOL"), ("Songs", "music", "SCHOOL")], "remembered by the drive, not its port");
     // what cannot be given
-    for (folder, kind) in [("../etc", "video"), (".hidden", "video"), ("Lessons", "films"), ("Nowhere", "video")] {
+    // "books" is a kind the box knows, but not one this add-on reads
+    for (folder, kind) in [("../etc", "video"), (".hidden", "video"), ("Lessons", "films"), ("Nowhere", "video"), ("Lessons", "books")] {
         let e = set(folder, kind, true).unwrap_err();
         assert_eq!(e["code"], "invalid_request", "{folder} {kind}: {e}");
     }

@@ -102,6 +102,11 @@ fi
 install -m 0644 $S/science.wax /var/lib/deltos/packs/science.wax
 for f in $S/packs/*.wax; do install -m 0644 "$f" /var/lib/deltos/packs/; done
 
+# No package updates during the checks: apt-daily-upgrade ran unattended
+# upgrades mid-run, and needrestart then restarted this very test service
+# (seen 2026-12-11; the earlier unexplained SIGTERM was the same).
+systemctl mask apt-daily.timer apt-daily-upgrade.timer apt-daily.service apt-daily-upgrade.service unattended-upgrades.service 2>/dev/null || true
+
 # The second boot runs the checks, then powers off.
 cat > /etc/systemd/system/deltos-vm-test.service <<UNIT
 [Unit]

@@ -190,10 +190,32 @@ pub struct Run {
     /// Hardware it needs handed to it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub devices: Vec<Device>,
+    /// With `removable_storage`: the kinds of drive folder it reads, each
+    /// one of [`FOLDER_KINDS`] (`docs/books.md` §4). Left out, `video` and
+    /// `music` (the first add-on to read drives, `docs/media-hub.md` §4a).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<String>,
     /// An add-on that needs the internet says so; without it the box's
     /// firewall keeps its containers off it (`docs/addon-platform.md` §6).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub internet: bool,
+}
+
+/// The kinds of drive folder an admin may give an add-on that reads drives.
+pub const FOLDER_KINDS: &[&str] = &["video", "music", "books"];
+
+impl Run {
+    /// The kinds of drive folder this app reads (none without
+    /// `removable_storage`).
+    pub fn folder_kinds(&self) -> Vec<String> {
+        if !self.devices.contains(&Device::RemovableStorage) {
+            Vec::new()
+        } else if self.folders.is_empty() {
+            vec!["video".into(), "music".into()]
+        } else {
+            self.folders.clone()
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -618,6 +640,14 @@ impl AppManifest {
             if self.min_profile == Profile::Kiosk {
                 bad("min_profile", "Kiosk runs no Track G or Track H service (contract §3), so an add-on starts at 'classroom'".into());
             }
+        }
+        for k in &self.run.folders {
+            if !FOLDER_KINDS.contains(&k.as_str()) {
+                bad("run.folders", format!("{k:?} is not one of {FOLDER_KINDS:?}"));
+            }
+        }
+        if !self.run.folders.is_empty() && !self.run.devices.contains(&Device::RemovableStorage) {
+            bad("run.folders", "folders from drives need the 'removable_storage' device".into());
         }
         if self.run.devices.contains(&Device::Gpu) && r.gpu.is_none() {
             bad(

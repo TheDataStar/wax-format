@@ -1,0 +1,22 @@
+[package]
+name = "deltos-books"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Books, a DeltOS add-on of our own: the box's e-books and audiobooks read and heard in the browser (docs/books.md)."
+publish = false
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "io-util", "fs"] }
+hyper = { version = "1", features = ["server", "client", "http1"] }
+hyper-util = { version = "0.1", features = ["server", "http1", "tokio", "service"] }
+http-body-util = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+percent-encoding = "2"
+futures-util = { version = "0.3", default-features = false }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+roxmltree = "0.20"
+
+[dev-dependencies]
+tempfile = "3.8"

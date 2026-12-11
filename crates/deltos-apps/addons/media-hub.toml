@@ -22,6 +22,7 @@ entry = "compose.yaml"
 listens = [{ port = 8096, proto = "tcp", bind = "loopback" }]
 # folders from drives the admin chooses, read-only (docs/media-hub.md §4)
 devices = ["removable_storage"]
+folders = ["video", "music"]
 
 [launcher]
 group = "watch_and_listen"

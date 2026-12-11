@@ -495,9 +495,12 @@ const PAGES = {
     const folderCard = (a, l) => {
       if (!l) return null;
       const given = l.folders || [];
+      // the kinds of folder this add-on reads, as its manifest names them
+      const kinds = a.folder_kinds && a.folder_kinds.length ? a.folder_kinds : ["video", "music"];
+      const kindIcon = { video: "film", music: "music", books: "book" };
       const givenRows = given.map((f) => h("div.row",
-        h("span.lico", icon(f.kind === "music" ? "music" : "film")),
-        h("div.tx", h("b", f.folder), h("small", [t(f.kind === "music" ? "admin.folders.music" : "admin.folders.video"), f.drive_label, f.present ? null : t("admin.folders.away")].filter(Boolean).join(" · "))),
+        h("span.lico", icon(kindIcon[f.kind] || "folder")),
+        h("div.tx", h("b", f.folder), h("small", [t("admin.folders." + f.kind), f.drive_label, f.present ? null : t("admin.folders.away")].filter(Boolean).join(" · "))),
         h("div.acts", f.present ? btn(t("admin.remove"), "x", () => {
           const d = (l.drives || []).find((d) => d.drive_key === f.drive_key);
           if (d) setFolder(a, { drive: d.drive, folder: f.folder, kind: f.kind, on: false }, t("admin.folders.removed", { folder: f.folder }));
@@ -507,9 +510,8 @@ const PAGES = {
         .map((name) => h("div.row",
           h("span.lico", icon("folder")),
           h("div.tx", h("b", name), h("small", d.label || d.drive)),
-          h("div.acts",
-            btn(t("admin.folders.addVideo"), "plus", () => setFolder(a, { drive: d.drive, folder: name, kind: "video", on: true }, t("admin.folders.added", { folder: name }))),
-            btn(t("admin.folders.addMusic"), "plus", () => setFolder(a, { drive: d.drive, folder: name, kind: "music", on: true }, t("admin.folders.added", { folder: name })))))));
+          h("div.acts", kinds.map((k) =>
+            btn(t("admin.folders.add." + k), "plus", () => setFolder(a, { drive: d.drive, folder: name, kind: k, on: true }, t("admin.folders.added", { folder: name }))))))));
       return card(t("admin.folders", { name: a.name || a.id }),
         h("p.muted", t("admin.folders.more")),
         givenRows.length ? h("div.rows", givenRows) : null,

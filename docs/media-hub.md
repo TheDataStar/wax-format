@@ -61,6 +61,10 @@ a person's browser change anything.
 
 ### 4a. Folders from drives (stage 41)
 
+_Since stage 45 each add-on names the kinds of folder it reads in its
+manifest (`run.folders`; Video and music says `video` and `music`, Books
+`books`), and shelld gives it only those (`books.md` §4)._
+
 Answers `addon-platform.md` §13's "devices" row for one device,
 `removable_storage`, read-only. Decided under delegation:
 

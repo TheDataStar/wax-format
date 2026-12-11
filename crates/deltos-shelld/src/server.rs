@@ -415,6 +415,7 @@ impl Shell {
                             "wanted_running": r.map(|r| r.wanted_running),
                             "host": m.reach.as_ref().and_then(|x| x.host.as_ref()).map(|h| format!("{h}.deltos.lan")),
                             "reads_drives": m.run.devices.contains(&deltos_apps::manifest::Device::RemovableStorage),
+                            "folder_kinds": m.run.folder_kinds(),
                         })
                     })
                     .collect();

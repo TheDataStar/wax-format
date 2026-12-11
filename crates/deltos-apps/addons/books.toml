@@ -1,0 +1,63 @@
+schema = 1
+id = "books"
+name = "Books"
+version = "0.1.0"
+kind = "addon"
+summary = "Read the box's e-books and listen to its audiobooks, from any device."
+licence = "Apache-2.0"
+min_profile = "classroom"
+depends = ["platform"]
+
+[resources]
+evidence = "open"
+arch = "any"
+# nothing is converted on the box: EPUBs are read part by part, PDFs and
+# audiobooks are handed to the browser as they are
+
+[load]
+evidence = "open"
+
+[run]
+form = "compose"
+entry = "compose.yaml"
+listens = [{ port = 8098, proto = "tcp", bind = "loopback" }]
+# folders from drives the admin gives as books, read-only (docs/books.md §4)
+devices = ["removable_storage"]
+folders = ["books"]
+
+[launcher]
+group = "learn"
+icon = "icon.svg"
+
+[reach]
+host = "books"
+requires = ["books.read"]
+
+[[defines]]
+name = "books.read"
+summary = "Read the box's e-books and listen to its audiobooks"
+seed_bundles = ["teacher", "student"]
+
+[[defines]]
+name = "books.curate"
+summary = "Hide and show the box's books for everyone"
+secure_only = true
+seed_bundles = ["teacher"]
+
+[sign_in]
+# who is asking comes from deltd's checked X-DeltOS-* headers only
+method = "forward_auth"
+
+[health]
+probe = "compose"
+target = "books"
+
+[backup]
+# each person's place in each book and what the curator hid; the books
+# stay on the drives
+paths = ["/var/lib/deltos/apps/books/data/data/"]
+
+[participates]
+search = false
+notifications = false
+progress = false

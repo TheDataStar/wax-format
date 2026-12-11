@@ -475,6 +475,9 @@ fn set_addon_folder(
     if !m_app.run.devices.contains(&deltos_apps::manifest::Device::RemovableStorage) {
         return Err(err("invalid_request", format!("{} does not read drives", m_app.name)));
     }
+    if !m_app.run.folder_kinds().iter().any(|k| k == kind) {
+        return Err(err("invalid_request", format!("{} does not read {kind} folders", m_app.name)));
+    }
     let d = m
         .devices()
         .map_err(|e| err("internal", e))?

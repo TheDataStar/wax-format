@@ -22,7 +22,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::storage::Mounter;
 
-pub const KINDS: &[&str] = &["video", "music"];
+/// Every kind a folder may be given as; each add-on reads the kinds its
+/// manifest names (`deltos_apps::manifest::Run::folder_kinds`).
+pub const KINDS: &[&str] = deltos_apps::manifest::FOLDER_KINDS;
 const REGISTER: &str = "folders.json";
 pub const BIND_DIR: &str = "drives";
 
@@ -34,7 +36,7 @@ pub struct Folder {
     pub drive_label: Option<String>,
     /// A top-level folder's name on that drive.
     pub folder: String,
-    /// `video` or `music`.
+    /// `video`, `music` or `books`: one of the add-on's folder kinds.
     pub kind: String,
     /// Its folder name inside the add-on: `<folder>` made plain, numbered
     /// when two drives have a folder of the same name.

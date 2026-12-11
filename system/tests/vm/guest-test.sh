@@ -583,6 +583,77 @@ assert {'wiki.read','wiki.edit','wiki.manage'} <= set(v['teacher']) and {'wiki.r
   check "removing the Wiki takes its unit, its image and its data" bash -c "! systemctl is-active --quiet $WU && ! podman image exists localhost/deltos/wiki/wiki:$WV && [ ! -e /usr/lib/deltos/apps/wiki ] && [ ! -e /var/lib/deltos/apps/wiki ]"
   umount /run/deltos/drives/usb3 2>/dev/null; rmdir /run/deltos/drives/usb3 2>/dev/null
 fi
+# Books (docs/books.md): DeltOS's own app, from a bundle built by
+# system/addons/books/build.sh, signed here with a throwaway key, given a
+# folder of an EPUB and an audiobook on the USB stick. Only when run.sh was
+# given --books.
+BB=$(ls $S/books/books-*.deltos-addon 2>/dev/null | head -1)
+if [ -n "$BB" ] && [ -b "${STICK:-none}" ]; then
+  BV=$(basename "$BB" .deltos-addon); BV=${BV#books-}
+  $S/bin/vm_test_addon /root/vm-addon-4 /bin/busybox arm64 --sign "$BB"
+  install -m 0644 /root/vm-addon-4/addon.pub /etc/deltos-vm-test/addon.pub
+  systemctl restart deltos-shelld; until_t 20 test -S /run/deltos/shelld/shelld.sock >/dev/null || true; sleep 1
+  mkdir -p /run/deltos/drives/usb4 && mount --bind -o ro $S/books /run/deltos/drives/usb4
+  JOBW() { local id i=0 j; id=$(echo "$1" | python3 -c 'import json,sys; print(json.load(sys.stdin)["ok"]["job"])') || return 1
+    while [ $i -lt "$2" ]; do j=$(SA "{\"call\":\"job\",\"job\":\"$id\",\"session\":\"$ADMIN_COOKIE\",\"over_https\":true}")
+      echo "$j" | grep -q finished_at && { echo "$j"; return 0; }; i=$((i+5)); sleep 5; done; return 1; }
+  BU=deltos-addon-books-books.service
+  t0=$(date +%s)
+  j=$(JOBW "$(ACTC install_addon "{\"source\":\"drive-usb4/books-$BV.deltos-addon\",\"id\":\"books\",\"version\":\"$BV\",\"accept_unmeasured\":true}")" 1800); echo "# $j" >> "$OUT"
+  info "install_addon of Books took $(( $(date +%s) - t0 )) s"
+  check "Books installs from its signed bundle and runs" bash -c "echo '$j' | grep -q '\"state\":\"done\"' && podman image exists localhost/deltos/books/books:$BV && systemctl is-active --quiet $BU"
+  [ "$(echo "$j" | grep -c '"state":"done"')" = 1 ] || { journalctl -u $BU --no-pager | tail -60 >> "$OUT"; }
+  check "its permissions join the roles: students read, teachers also curate" bash -c "[ \"\$(G $J/admin https /roles)\" = 200 ] && python3 -c \"
+import json; v={r['name']:r['permissions'] for r in json.load(open('$J/admin.out'))['items']}
+assert {'books.read','books.curate'} <= set(v['teacher']) and 'books.read' in v['student'] and 'books.curate' not in v['student'], v\""
+  check "Books reads only books folders from drives" bash -c "[ -d /var/lib/deltos/apps/books/drives/books ] && [ ! -e /var/lib/deltos/apps/books/drives/video ]"
+  # the books go on the stick, which is then opened read-only and given
+  r=$(ACT mount_removable "{\"drive\":\"$SID\",\"for_backup\":true}" "$ADMIN_COOKIE" true); echo "# $r" >> "$OUT"
+  mkdir -p "/run/deltos/drives/$SID/Class library" && cp -r $S/books/library/. "/run/deltos/drives/$SID/Class library/" && sync
+  r=$(ACT eject_removable "{\"drive\":\"$SID\"}" "$ADMIN_COOKIE" true); echo "# $r" >> "$OUT"
+  r=$(ACT mount_removable "{\"drive\":\"$SID\"}" "$ADMIN_COOKIE" true); echo "# $r" >> "$OUT"
+  r=$(ACT set_addon_folder "{\"id\":\"books\",\"drive\":\"$SID\",\"folder\":\"Class library\",\"kind\":\"video\",\"on\":true}" "$ADMIN_COOKIE" true); echo "# $r" >> "$OUT"
+  check "a folder cannot be given to Books as video" bash -c "echo '$r' | grep -q 'does not read video'"
+  r=$(ACT set_addon_folder "{\"id\":\"books\",\"drive\":\"$SID\",\"folder\":\"Class library\",\"kind\":\"books\",\"on\":true}" "$ADMIN_COOKIE" true); echo "# $r" >> "$OUT"
+  check "the admin gives it the Class library folder as books, bound read-only" bash -c "echo '$r' | grep -q '\"ok\"' && findmnt -rn -o TARGET,OPTIONS | grep '/var/lib/deltos/apps/books/drives/books/' | grep -q '[ ,]ro[,]'"
+  code=$(W $J/admin https POST "/classes/5a/members/$STUDENT/sign-in-card" ''); CARD=$(jf $J/admin.out "['code']")
+  rm -f $J/bstu $J/bstu.csrf; code=$(W $J/bstu http POST /session "{\"sign_in_code\":\"$CARD\"}")
+  code=$(W $J/bstu http POST /apps/books/open); BURL=$(jf $J/bstu.out "['url']")
+  rm -f $J/bdoor; $P curl -s --max-time 60 -c $J/bdoor -b $J/bdoor -L "$BURL" -D /tmp/b-stu.head -o /tmp/b-stu.html
+  check "a student opens Books from DeltOS over plain HTTP and lands on its page" bash -c "[ $code = 200 ] && grep -q '<title>Books</title>' /tmp/b-stu.html && grep -qi \"^content-security-policy: default-src 'none'; script-src 'self'\" /tmp/b-stu.head"
+  BS() { $P curl -s --max-time 60 -b $J/bdoor "$@"; }
+  BA() { $P curl -s --max-time 60 --cacert $CA -b $J/bdoor2 "$@"; }
+  export -f BS BA
+  code=$(W $J/admin https POST /apps/books/open); BURL2=$(jf $J/admin.out "['url']")
+  rm -f $J/bdoor2; $P curl -s --max-time 60 --cacert $CA -c $J/bdoor2 -b $J/bdoor2 -L "$BURL2" -o /dev/null
+  sleep 11
+  check "the student's shelf lists the EPUB with its title and author, and the audiobook with its tracks" bash -c "BS http://books.deltos.lan/api/library | python3 -c \"
+import json,sys; v=json.load(sys.stdin); b={i['id']:i for i in v['items']}
+e=b['Class library/The River Year.epub']; a=b['Class library/Stories read aloud']
+assert v['you']['curate'] is False and e['author']=='A. Teacher' and e['parts']==5 and a['kind']=='audio' and a['parts']==3, v\""
+  check "a part of the book comes through deltd with nothing of it allowed to run" bash -c "BS -D /tmp/b-part.head -o /tmp/b-part.html 'http://books.deltos.lan/read/Class%20library%2FThe%20River%20Year.epub/EPUB/c0.xhtml' && grep -q 'Chapter 1' /tmp/b-part.html && grep -qi \"^content-security-policy: default-src 'none'; style-src\" /tmp/b-part.head && ! grep -qi '^content-security-policy:.*script-src' /tmp/b-part.head"
+  check "the student hears a track by byte range through deltd (206)" bash -c "BS -o /dev/null -D /tmp/b-range.txt -H 'Range: bytes=0-99' 'http://books.deltos.lan/file/Class%20library%2FStories%20read%20aloud/Story%202.wav' && grep -q '^HTTP/1.1 206' /tmp/b-range.txt && grep -qi '^content-type: audio/wav' /tmp/b-range.txt"
+  check "the student's place in the book is kept for the student only" bash -c "[ \"\$(BS -o /dev/null -w %{http_code} -X PUT -H 'Origin: http://books.deltos.lan' -H 'Content-Type: application/json' -d '{\"id\":\"Class library/The River Year.epub\",\"part\":3,\"at\":0.5}' http://books.deltos.lan/api/place)\" = 200 ] && BS http://books.deltos.lan/api/library | grep -q '\"place\":{\"at\":0.5,\"part\":3}' && ! BA https://books.deltos.lan/api/library | grep -q '\"part\":3'"
+  check "a page on another site cannot change anything (403)" bash -c "[ \"\$(BS -o /dev/null -w %{http_code} -X PUT -H 'Origin: http://evil.example' -H 'Content-Type: application/json' -d '{\"id\":\"Class library/The River Year.epub\",\"part\":0,\"at\":0}' http://books.deltos.lan/api/place)\" = 403 ]"
+  check "the admin over HTTPS hides the book and the student can no longer list or read it" bash -c "[ \"\$(BA -o /dev/null -w %{http_code} -X PUT -H 'Origin: https://books.deltos.lan' -H 'Content-Type: application/json' -d '{\"id\":\"Class library/The River Year.epub\",\"hidden\":true}' https://books.deltos.lan/api/hidden)\" = 200 ] && ! BS http://books.deltos.lan/api/library | grep -q 'River Year' && [ \"\$(BS -o /dev/null -w %{http_code} 'http://books.deltos.lan/read/Class%20library%2FThe%20River%20Year.epub/EPUB/c0.xhtml')\" = 404 ]"
+  BA -o /dev/null -X PUT -H 'Origin: https://books.deltos.lan' -H 'Content-Type: application/json' -d '{"id":"Class library/The River Year.epub","hidden":false}' https://books.deltos.lan/api/hidden
+  systemctl restart $BU; until_t 120 bash -c "systemctl is-active --quiet $BU && BS http://books.deltos.lan/api/library | grep -q River"
+  check "after Books restarts, the student's place is still there" bash -c "BS http://books.deltos.lan/api/library | grep -q '\"place\":{\"at\":0.5,\"part\":3}'"
+  r=$(ACT eject_removable "{\"drive\":\"$SID\"}" "$ADMIN_COOKIE" true); echo "# $r" >> "$OUT"
+  sleep 11
+  check "ejecting the stick takes the books off the shelf" bash -c "echo '$r' | grep -q ejected && ! BS http://books.deltos.lan/api/library | grep -q River"
+  BPID=$(podman inspect -f '{{.State.Pid}}' deltos-books-books 2>/dev/null)
+  { echo "books_app_rss_kib=$(ps -o rss= --ppid $BPID | awk '{s+=$1} END {print s+0}')"
+    echo "books_unit_memory_bytes=$(systemctl show -p MemoryCurrent --value $BU)"
+    echo "books_data_kib=$(du -sk /var/lib/deltos/apps/books/data 2>/dev/null | cut -f1)"
+    echo "books_programs_kib=$(du -sk /usr/lib/deltos/apps/books 2>/dev/null | cut -f1)"
+    echo "books_bundle_bytes=$(stat -c %s "$BB")"; } >> $M
+  grep '^books_' $M | sed 's/^/# /' >> "$OUT"
+  check "Books runs as an unprivileged user from the containers' range, with no capabilities" bash -c "[ \"\$(stat -c %u /proc/$BPID)\" -ge 2147483647 ] && grep -q '^CapEff:[[:space:]]*0000000000000000' /proc/$BPID/status"
+  r=$(ACTC remove_addon '{"id":"books","keep_data":false}'); j=$(echo "$r" | grep -q '"job"' && JOBW "$r" 900 || echo "$r"); echo "# $j" >> "$OUT"
+  check "removing Books takes its unit, its image and its data" bash -c "! systemctl is-active --quiet $BU && ! podman image exists localhost/deltos/books/books:$BV && [ ! -e /usr/lib/deltos/apps/books ] && [ ! -e /var/lib/deltos/apps/books ]"
+  umount /run/deltos/drives/usb4 2>/dev/null; rmdir /run/deltos/drives/usb4 2>/dev/null
+fi
 r=$(ACTC remove_addon '{"id":"platform","keep_data":false}'); j=$(echo "$r" | grep -q '"job"' && JOBL "$r" || echo "$r"); echo "# $j" >> "$OUT"
 check "its permission leaves the role editor's list and every role with it" bash -c "[ \"\$(G $J/admin https /roles)\" = 200 ] && ! grep -q vmweb.use $J/admin.out"
 check "and then the platform add-on" bash -c "[ ! -e /usr/lib/deltos/apps/platform ]"

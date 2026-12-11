@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Books</title>
+<link rel="stylesheet" href="app.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header class="bar" id="shelf-bar">
+  <h1>Books</h1>
+  <nav class="tabs" role="tablist">
+    <button role="tab" data-show="all" aria-selected="true">All</button>
+    <button role="tab" data-show="read" aria-selected="false">To read</button>
+    <button role="tab" data-show="audio" aria-selected="false">To listen</button>
+  </nav>
+  <label class="find"><span class="sr">Find</span><input id="find" type="search" placeholder="Find a title or author" autocomplete="off"></label>
+  <span id="who" class="muted"></span>
+</header>
+<main id="shelf">
+  <section id="carry" hidden>
+    <h2>Carry on</h2>
+    <ul id="carry-list" class="rows"></ul>
+  </section>
+  <p id="note" class="note" hidden></p>
+  <div id="list"></div>
+</main>
+<section id="reader" class="reader" hidden>
+  <header class="bar">
+    <button id="r-back" class="btn">Books</button>
+    <strong id="r-title" class="grow"></strong>
+    <label><span class="sr">Part</span><select id="r-part"></select></label>
+    <button id="r-smaller" class="btn" aria-label="Smaller text">A−</button>
+    <button id="r-bigger" class="btn" aria-label="Bigger text">A+</button>
+    <button id="r-theme" class="btn" aria-pressed="false">Dark page</button>
+  </header>
+  <iframe id="r-frame" title="The book" sandbox="allow-same-origin"></iframe>
+  <footer class="bar">
+    <button id="r-prev" class="btn">Previous</button>
+    <span id="r-where" class="muted grow center"></span>
+    <button id="r-next" class="btn">Next</button>
+  </footer>
+</section>
+<section id="listener" class="listener" hidden>
+  <header class="bar">
+    <button id="l-back" class="btn">Books</button>
+    <strong id="l-title" class="grow"></strong>
+  </header>
+  <div class="listen-in">
+    <audio id="l-audio" controls preload="metadata"></audio>
+    <div class="now"><button id="l-prev" class="btn">Previous track</button><span id="l-where" class="muted grow center"></span><button id="l-next" class="btn">Next track</button></div>
+    <ol id="l-tracks" class="rows"></ol>
+  </div>
+</section>
+<noscript><p class="note">Books needs JavaScript turned on.</p></noscript>
+</body>
+</html>

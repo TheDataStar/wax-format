@@ -298,3 +298,14 @@ The QR check needs a QR reader: Python with `zxing-cpp` and `Pillow`, named by `
     image, built by `system/addons/wiki/build.sh`; the emulated box installs
     it, opens it as a student and as the admin, writes, is refused an old
     save, searches, locks, restarts and measures it (`docs/wiki.md` §5).
+44. **Books** (2026-12-11): the third add-on of our own (`crates/deltos-books`,
+    Track H's H11, `docs/books.md`): the e-books and audiobooks in folders
+    from drives, an EPUB read part by part with nothing in it able to run,
+    a PDF in the browser's own viewer, an audiobook track after track, each
+    person's place kept, EPUBs downloaded for an e-reader, and a teacher over
+    HTTPS hides a book from everyone else.
+45. **Folder kinds, and the Books bundle** (2026-12-11): an add-on's manifest
+    names the kinds of drive folder it reads (`run.folders`: video, music,
+    books), shelld gives it only those and Box settings offers only those;
+    the emulated box installs Books, gives it a folder as books, reads,
+    listens, hides, restarts and measures it (`docs/books.md` §4, §7).
