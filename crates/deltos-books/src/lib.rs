@@ -134,6 +134,9 @@ impl State {
             .unwrap_or_default()
     }
     pub fn save(&self, p: &Path) -> std::io::Result<()> {
+        if let Some(d) = p.parent() {
+            std::fs::create_dir_all(d)?;
+        }
         let tmp = p.with_extension("json.new");
         std::fs::write(&tmp, serde_json::to_vec(self).unwrap())?;
         std::fs::rename(&tmp, p)
