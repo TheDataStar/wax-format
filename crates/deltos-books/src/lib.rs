@@ -551,7 +551,15 @@ impl Books {
                 Some((id, entry)) => self.read_entry(&w, &id, &entry).await,
                 None => problem(StatusCode::NOT_FOUND, "not_found", "nothing here"),
             },
-            ("GET" | "HEAD", p) if p.starts_with("/file/") => {
+            ("GET", "/opds") => self.opds(&w).await,
+            ("GET", p) if p.starts_with("/opds/cover/") => {
+                match split_id(&p["/opds/cover/".len()..]) {
+                    Some((id, _)) => self.cover(&w, &id).await,
+                    None => problem(StatusCode::NOT_FOUND, "not_found", "nothing here"),
+                }
+            }
+            ("GET" | "HEAD", p) if p.starts_with("/file/") || p.starts_with("/opds/file/") => {
+                let p = p.strip_prefix("/opds").unwrap_or(p);
                 let range = req
                     .headers()
                     .get(header::RANGE)
@@ -635,6 +643,81 @@ impl Books {
             StatusCode::OK,
             &json!({ "book": it, "parts": parts, "place": place }),
         )
+    }
+
+    /// The OPDS 1.2 catalogue (`docs/books.md` §9): every EPUB and PDF the
+    /// person may read, for an e-reader app signed in with an app key
+    /// (`deltd` checks the key; this app sees the person, as ever).
+    async fn opds(&self, w: &Who) -> Response<Body> {
+        let items = self.items().await;
+        let hidden = self.state.lock().await.hidden.clone();
+        let x = |s: &str| {
+            s.replace('&', "&amp;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;")
+                .replace('"', "&quot;")
+        };
+        let enc = |s: &str| {
+            percent_encoding::utf8_percent_encode(s, percent_encoding::NON_ALPHANUMERIC).to_string()
+        };
+        let now = rfc3339(SystemTime::now());
+        let kind = "application/atom+xml;profile=opds-catalog;kind=acquisition";
+        let mut out = format!(
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<feed xmlns=\"http://www.w3.org/2005/Atom\" xmlns:dc=\"http://purl.org/dc/terms/\" xmlns:opds=\"http://opds-spec.org/2010/catalog\">\n<id>urn:deltos:books</id>\n<title>Books on DeltOS</title>\n<updated>{now}</updated>\n<link rel=\"self\" href=\"/opds\" type=\"{kind}\"/>\n<link rel=\"start\" href=\"/opds\" type=\"{kind}\"/>\n"
+        );
+        for i in items.iter().filter(|i| {
+            (i.kind == "epub" || i.kind == "pdf")
+                && i.problem.is_none()
+                && (w.curate || !hidden.contains(&i.id))
+        }) {
+            let mime = if i.kind == "epub" {
+                "application/epub+zip"
+            } else {
+                "application/pdf"
+            };
+            out.push_str(&format!("<entry>\n<title>{}</title>\n<id>urn:deltos:books:{}</id>\n<updated>{now}</updated>\n", x(&i.title), x(&enc(&i.id))));
+            if let Some(a) = &i.author {
+                out.push_str(&format!("<author><name>{}</name></author>\n", x(a)));
+            }
+            if let Some(l) = &i.language {
+                out.push_str(&format!("<dc:language>{}</dc:language>\n", x(l)));
+            }
+            if !i.folder.is_empty() {
+                out.push_str(&format!(
+                    "<category term=\"{0}\" label=\"{0}\"/>\n",
+                    x(&i.folder)
+                ));
+            }
+            if let Some(c) = &i.cover {
+                let t = epub::entry_type(c).unwrap_or("image/jpeg");
+                out.push_str(&format!("<link rel=\"http://opds-spec.org/image\" href=\"/opds/cover/{}\" type=\"{t}\"/>\n", enc(&i.id)));
+                out.push_str(&format!("<link rel=\"http://opds-spec.org/image/thumbnail\" href=\"/opds/cover/{}\" type=\"{t}\"/>\n", enc(&i.id)));
+            }
+            out.push_str(&format!(
+                "<link rel=\"http://opds-spec.org/acquisition\" href=\"/opds/file/{}\" type=\"{mime}\" length=\"{}\"/>\n</entry>\n",
+                enc(&i.id),
+                i.bytes
+            ));
+        }
+        out.push_str("</feed>\n");
+        let mut r = reply(
+            StatusCode::OK,
+            "application/atom+xml;profile=opds-catalog;kind=acquisition; charset=utf-8",
+            out,
+        );
+        r.headers_mut().insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static("default-src 'none'"),
+        );
+        r
+    }
+
+    /// An EPUB's cover picture, for the catalogue.
+    async fn cover(&self, w: &Who, id: &str) -> Response<Body> {
+        match self.book(w, id).await.and_then(|i| i.cover) {
+            Some(c) => self.read_entry(w, id, &c).await,
+            None => problem(StatusCode::NOT_FOUND, "not_found", "no cover"),
+        }
     }
 
     /// A file inside an EPUB: its pages, styles, pictures and fonts.
@@ -896,6 +979,31 @@ impl Books {
     }
 }
 
+/// A time as RFC 3339, UTC, to the second (the catalogue's `updated`).
+pub fn rfc3339(t: SystemTime) -> String {
+    let secs = t
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    // civil from days (Howard Hinnant's algorithm)
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        rem / 3600,
+        rem % 3600 / 60,
+        rem % 60
+    )
+}
+
 /// Whether a write came from this app's own page: its `Origin` is the
 /// host `deltd` says the person opened (`X-Forwarded-Host`).
 fn same_origin(h: &HeaderMap) -> bool {
@@ -979,6 +1087,20 @@ pub async fn check(addr: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn times_as_rfc3339() {
+        use std::time::Duration;
+        assert_eq!(rfc3339(SystemTime::UNIX_EPOCH), "1970-01-01T00:00:00Z");
+        assert_eq!(
+            rfc3339(SystemTime::UNIX_EPOCH + Duration::from_secs(1_796_960_096)),
+            "2026-12-11T03:34:56Z"
+        );
+        assert_eq!(
+            rfc3339(SystemTime::UNIX_EPOCH + Duration::from_secs(951_782_400)),
+            "2000-02-29T00:00:00Z"
+        );
+    }
 
     #[test]
     fn sorts_as_a_person_would() {

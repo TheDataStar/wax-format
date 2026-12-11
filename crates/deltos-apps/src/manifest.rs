@@ -295,6 +295,25 @@ pub struct Reach {
     /// Only over HTTPS with a session made over HTTPS (contract §4.2).
     #[serde(default)]
     pub secure_only: bool,
+    /// Paths under its host that programs other than a browser reach with
+    /// an app key instead of the door cookie (`docs/books.md` §9): an
+    /// e-reader app reading an OPDS feed. `deltd` checks the key, the
+    /// person behind it and `requires` on every request, as for the door.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub key_paths: Vec<String>,
+}
+
+/// Most key paths one app may name.
+pub const MAX_KEY_PATHS: usize = 4;
+
+/// A key path: `/` and then lowercase words, digits, `-`, `_` and `/`.
+pub fn key_path_ok(p: &str) -> bool {
+    p.len() >= 2
+        && p.len() <= 64
+        && p.starts_with('/')
+        && !p.starts_with("/.")
+        && !p.contains("//")
+        && p[1..].bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_/".contains(&b))
 }
 
 /// A permission the app adds to the catalogue (contract §4.1).
@@ -700,6 +719,22 @@ impl AppManifest {
             }
             if re.requires.is_empty() {
                 bad("reach.requires", "name at least one permission; there is no open door (contract §4.3 default-deny)".into());
+            }
+            if !re.key_paths.is_empty() {
+                if re.host.is_none() || self.sign_in.method != SignInMethod::ForwardAuth {
+                    bad("reach.key_paths", "only an app at a host of its own that signs people in through the box (forward_auth)".into());
+                }
+                if re.secure_only {
+                    bad("reach.key_paths", "an app reached over HTTPS only has no key paths: an app key is not a secure session".into());
+                }
+                if re.key_paths.len() > MAX_KEY_PATHS {
+                    bad("reach.key_paths", format!("at most {MAX_KEY_PATHS}"));
+                }
+                for p in &re.key_paths {
+                    if !key_path_ok(p) {
+                        bad("reach.key_paths", format!("{p:?} is not a plain path such as \"/opds\""));
+                    }
+                }
             }
             for p in &re.requires {
                 if !is_permission(p) {

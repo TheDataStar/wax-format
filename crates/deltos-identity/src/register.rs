@@ -2118,6 +2118,47 @@ fn effective(c: &Connection, pid: &str) -> Result<(bool, Vec<Held>)> {
     Ok((all, v))
 }
 
+/// What a person may do, with no session: for an app key `deltd` checks on
+/// every request (`docs/books.md` §9). Never secure: a key is not a session
+/// made over HTTPS, so secure-only permissions are left out here.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Access {
+    pub profile_id: String,
+    pub display_name: String,
+    pub guest: bool,
+    pub class_or_group: Option<String>,
+    pub all_permissions: bool,
+    pub permissions: Vec<Held>,
+}
+
+impl Register {
+    /// The person's live permissions, or `None` when there is no such
+    /// person any more. Guest has no app keys, so Guest answers `None`.
+    pub fn access(&self, profile_id: &str) -> Result<Option<Access>> {
+        let c = self.db();
+        let row: Option<(String, String, Option<String>)> = c
+            .query_row(
+                "SELECT display_name, kind, class_or_group FROM profiles WHERE profile_id = ?1",
+                [profile_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let Some((name, kind, class_or_group)) = row else { return Ok(None) };
+        if Kind::parse(&kind) == Kind::Guest {
+            return Ok(None);
+        }
+        let (all, perms) = effective(&c, profile_id)?;
+        Ok(Some(Access {
+            profile_id: profile_id.to_string(),
+            display_name: name,
+            guest: false,
+            class_or_group,
+            all_permissions: all,
+            permissions: perms.into_iter().filter(|h| !policy::is_secure_only(&h.permission)).collect(),
+        }))
+    }
+}
+
 fn holds_secure_only(c: &Connection, pid: &str) -> Result<bool> {
     let (all, perms) = effective(c, pid)?;
     Ok(all || perms.iter().any(|h| policy::is_secure_only(&h.permission)))

@@ -30,7 +30,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 
 /// The schema this build writes and understands (`PRAGMA user_version`).
-pub const PERSONAL_SCHEMA_VERSION: i64 = 2;
+pub const PERSONAL_SCHEMA_VERSION: i64 = 3;
 
 /// The file under `deltd`'s state directory (contract §10).
 pub const PERSONAL_DB: &str = "personal.sqlite";
@@ -67,6 +67,23 @@ pub(crate) fn new_id() -> String {
     let mut b = [0u8; 8];
     getrandom::getrandom(&mut b).expect("the OS random source failed");
     crate::library::hex(&b)
+}
+
+/// Most app keys one person may hold for one add-on.
+pub const MAX_APP_KEYS: usize = 10;
+
+/// An app key as its owner sees it: never the key itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AppKey {
+    pub id: String,
+    pub label: String,
+    pub created_at: i64,
+    pub last_used: Option<i64>,
+}
+
+fn key_hash(key: &str) -> String {
+    use sha2::Digest;
+    crate::library::hex(&sha2::Sha256::digest(key.as_bytes()))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -245,6 +262,21 @@ impl Store {
                  COMMIT;",
             )?;
         }
+        if found < 3 {
+            // 3 (2026-12-11): app keys, for programs other than a browser
+            // that reach an add-on's key paths (docs/books.md §9); only the
+            // key's hash is kept
+            db.execute_batch(
+                "BEGIN;
+                 CREATE TABLE app_keys(
+                     id TEXT PRIMARY KEY, key_hash TEXT NOT NULL UNIQUE, profile_id TEXT NOT NULL,
+                     app_id TEXT NOT NULL, label TEXT NOT NULL, created_at INTEGER NOT NULL,
+                     last_used INTEGER);
+                 CREATE INDEX app_keys_owner ON app_keys(profile_id, app_id, created_at);
+                 PRAGMA user_version = 3;
+                 COMMIT;",
+            )?;
+        }
         Ok(Store { db: Mutex::new(db) })
     }
 
@@ -257,11 +289,63 @@ impl Store {
     pub fn forget(&self, profile: &str) -> Result<()> {
         let mut db = self.db();
         let tx = db.transaction()?;
-        for table in ["bookmarks", "highlights", "lists", "history"] {
+        for table in ["bookmarks", "highlights", "lists", "history", "app_keys"] {
             tx.execute(&format!("DELETE FROM {table} WHERE profile_id=?1"), [profile])?;
         }
         tx.commit()?;
         Ok(())
+    }
+
+    // ---- app keys (docs/books.md §9) ----
+
+    /// Make a key for this person and add-on; the key itself is answered
+    /// once and never kept. At most [`MAX_APP_KEYS`] per person and add-on.
+    pub fn add_app_key(&self, profile: &str, app: &str, label: &str) -> Result<Option<(AppKey, String)>> {
+        let db = self.db();
+        let n: i64 = db.query_row("SELECT count(*) FROM app_keys WHERE profile_id=?1 AND app_id=?2", params![profile, app], |r| r.get(0))?;
+        if n as usize >= MAX_APP_KEYS {
+            return Ok(None);
+        }
+        let mut b = [0u8; 24];
+        getrandom::getrandom(&mut b).expect("the OS random source failed");
+        let key = crate::library::hex(&b);
+        let k = AppKey { id: new_id(), label: label.to_string(), created_at: now_ms(), last_used: None };
+        db.execute(
+            "INSERT INTO app_keys(id, key_hash, profile_id, app_id, label, created_at) VALUES(?1,?2,?3,?4,?5,?6)",
+            params![k.id, key_hash(&key), profile, app, k.label, k.created_at],
+        )?;
+        Ok(Some((k, key)))
+    }
+
+    pub fn app_keys(&self, profile: &str, app: &str) -> Result<Vec<AppKey>> {
+        let db = self.db();
+        let mut st = db.prepare("SELECT id, label, created_at, last_used FROM app_keys WHERE profile_id=?1 AND app_id=?2 ORDER BY created_at, id")?;
+        let v = st
+            .query_map(params![profile, app], |r| Ok(AppKey { id: r.get(0)?, label: r.get(1)?, created_at: r.get(2)?, last_used: r.get(3)? }))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(v)
+    }
+
+    pub fn remove_app_key(&self, profile: &str, app: &str, id: &str) -> Result<bool> {
+        Ok(self.db().execute("DELETE FROM app_keys WHERE profile_id=?1 AND app_id=?2 AND id=?3", params![profile, app, id])? > 0)
+    }
+
+    /// Whose key this is, for this add-on; its last use noted (to the minute).
+    pub fn app_key_owner(&self, app: &str, key: &str) -> Result<Option<String>> {
+        if key.len() != 48 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Ok(None);
+        }
+        let db = self.db();
+        let h = key_hash(&key.to_ascii_lowercase());
+        let row: Option<(String, Option<i64>)> = db
+            .query_row("SELECT profile_id, last_used FROM app_keys WHERE key_hash=?1 AND app_id=?2", params![h, app], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?;
+        let Some((profile, last)) = row else { return Ok(None) };
+        let now = now_ms();
+        if last.is_none_or(|l| now - l >= 60_000) {
+            db.execute("UPDATE app_keys SET last_used=?1 WHERE key_hash=?2", params![now, h])?;
+        }
+        Ok(Some(profile))
     }
 
     // ---- bookmarks ----

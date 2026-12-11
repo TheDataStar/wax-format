@@ -51,6 +51,10 @@ impl Identity for Ident {
     fn partition_for(&self, _: &Session) -> Option<String> {
         None
     }
+    fn access(&self, profile_id: &str) -> Option<Session> {
+        let s = self.0 .0.lock().unwrap().values().find(|s| s.profile_id == profile_id).cloned()?;
+        Some(Session { secure: false, csrf: String::new(), browser_id: String::new(), ..s })
+    }
 }
 
 /// An add-on: answers every request with what it was sent, as JSON; on a
@@ -175,7 +179,7 @@ fn routes(path: &Path, port: u16, running: bool) {
     let r = json!({ "schema": 1, "apps": [
         { "id": "notes", "name": "Notes", "summary": "Write notes.", "host": "notes", "port": port,
           "requires": ["notes.read"], "secure_only": false, "permissions": ["notes.read", "notes.share"],
-          "sign_in": "forward_auth", "running": running },
+          "secure_permissions": ["notes.share"], "sign_in": "forward_auth", "running": running, "key_paths": ["/opds"] },
         { "id": "vault", "name": "Vault", "summary": "Secrets.", "host": "vault", "port": port,
           "requires": ["vault.open"], "secure_only": true, "permissions": ["vault.open"],
           "sign_in": "forward_auth", "running": true }
@@ -203,7 +207,10 @@ async fn rig() -> Rig {
     let up = upstream().await;
     let routes_path = dir.path().join("addon-routes.json");
     routes(&routes_path, up, true);
-    let app = router(AppState::new(lib, Arc::new(Ident(Arc::clone(&people))), WEBOS).with_addons(Arc::new(Addons::new(Some(routes_path.clone())))));
+    let personal = Arc::new(deltlib::personal::Store::in_memory().unwrap());
+    let app = router(
+        AppState::new(lib, Arc::new(Ident(Arc::clone(&people))), WEBOS).with_addons(Arc::new(Addons::new(Some(routes_path.clone())))).with_personal(Some(personal)),
+    );
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = l.local_addr().unwrap().port();
     tokio::spawn(deltlib::tls::serve(l, app, None));
@@ -350,4 +357,78 @@ async fn a_websocket_passes_through_and_a_silent_add_on_is_named() {
     tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
     let a = send(r.port, "GET", "notes.deltos.lan", "/", &[("cookie", &door)], b"").await;
     assert!(a.status == 502 && a.text().contains("not answering"), "{}", a.text());
+}
+
+fn basic(user: &str, key: &str) -> String {
+    use base64::Engine;
+    format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("{user}:{key}")))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_e_reader_app_reaches_a_key_path_with_an_app_key() {
+    let r = rig().await;
+    let keys = |door: &str| [("cookie", door.to_string())];
+    // keys are made on the add-on's own host, behind its door
+    assert_eq!(send(r.port, "GET", "notes.deltos.lan", "/.deltos/keys", &[], b"").await.status, 401);
+    let door = r.enter("ana", "notes").await;
+    let k = keys(&door);
+    let kh: Vec<(&str, &str)> = k.iter().map(|(a, b)| (*a, b.as_str())).collect();
+    let l = send(r.port, "GET", "notes.deltos.lan", "/.deltos/keys", &kh, b"").await;
+    assert_eq!(l.status, 200, "{}", l.text());
+    assert_eq!(l.json(), json!({ "keys": [], "paths": ["http://notes.deltos.lan/opds"], "user": "deltos" }));
+    // a key is made only from the add-on's own page, as JSON
+    let body = br#"{"label":"My tablet"}"#;
+    let mut post = kh.clone();
+    post.push(("content-type", "application/json"));
+    assert_eq!(send(r.port, "POST", "notes.deltos.lan", "/.deltos/keys", &post, body).await.status, 403, "no Origin");
+    post.push(("origin", "http://notes.deltos.lan"));
+    let m = send(r.port, "POST", "notes.deltos.lan", "/.deltos/keys", &post, body).await;
+    assert_eq!(m.status, 201, "{}", m.text());
+    let key = m.json()["key"].as_str().unwrap().to_string();
+    let id = m.json()["id"].as_str().unwrap().to_string();
+    assert_eq!(key.len(), 48);
+    let l = send(r.port, "GET", "notes.deltos.lan", "/.deltos/keys", &kh, b"").await.json();
+    assert_eq!(l["keys"][0]["label"], "My tablet");
+    assert!(l["keys"][0].get("key").is_none() && !l.to_string().contains(&key), "the key is shown once and never kept");
+    // an add-on with no key paths has no keys
+    assert_eq!(send(r.port, "GET", "vault.deltos.lan", "/.deltos/keys", &kh, b"").await.status, 404);
+
+    // the e-reader app: no key, a wrong key, then the key
+    let feed = send(r.port, "GET", "notes.deltos.lan", "/opds", &[], b"").await;
+    assert_eq!(feed.status, 401);
+    assert_eq!(feed.header("www-authenticate"), Some(r#"Basic realm="Notes on DeltOS", charset="UTF-8""#));
+    let wrong = basic("deltos", &"0".repeat(48));
+    assert_eq!(send(r.port, "GET", "notes.deltos.lan", "/opds", &[("authorization", &wrong)], b"").await.status, 401);
+    let good = basic("deltos", &key);
+    let f = send(r.port, "GET", "notes.deltos.lan", "/opds/file/x", &[("authorization", &good), ("x-deltos-secure", "1")], b"").await;
+    assert_eq!(f.status, 200, "{}", f.text());
+    let v = f.json();
+    assert_eq!(v["line"], "GET /opds/file/x HTTP/1.1");
+    let h: HashMap<String, String> = v["headers"].as_array().unwrap().iter().map(|p| (p[0].as_str().unwrap().to_string(), p[1].as_str().unwrap().to_string())).collect();
+    assert_eq!(h["x-deltos-profile"], "p-ana");
+    assert_eq!(h["x-deltos-permissions"], "notes.read");
+    assert_eq!(h["x-deltos-secure"], "0", "a key is never a secure session");
+    assert!(!h.contains_key("authorization"), "the key never reaches the add-on");
+    // only on its key paths: anywhere else the door is wanted
+    assert_eq!(send(r.port, "GET", "notes.deltos.lan", "/save", &[("authorization", &good)], b"").await.status, 403);
+    assert_eq!(send(r.port, "GET", "notes.deltos.lan", "/opdsx", &[("authorization", &good)], b"").await.status, 403);
+    // checked live: a permission taken away, the person gone
+    r.people.put("ana", "p-ana", &["library.read"], false);
+    assert_eq!(send(r.port, "GET", "notes.deltos.lan", "/opds", &[("authorization", &good)], b"").await.status, 401);
+    r.people.drop_token("ana");
+    assert_eq!(send(r.port, "GET", "notes.deltos.lan", "/opds", &[("authorization", &good)], b"").await.status, 401);
+    r.people.put("ana", "p-ana", &["notes.read"], false);
+    assert_eq!(send(r.port, "GET", "notes.deltos.lan", "/opds", &[("authorization", &good)], b"").await.status, 200);
+    // its owner ends it
+    let door = r.enter("ana", "notes").await;
+    let del = send(r.port, "DELETE", "notes.deltos.lan", &format!("/.deltos/keys/{id}"), &[("cookie", &door), ("origin", "http://notes.deltos.lan")], b"").await;
+    assert_eq!(del.status, 200, "{}", del.text());
+    assert_eq!(send(r.port, "GET", "notes.deltos.lan", "/opds", &[("authorization", &good)], b"").await.status, 401);
+    // at most ten keys
+    let mut post: Vec<(&str, &str)> = vec![("cookie", &door), ("content-type", "application/json"), ("origin", "http://notes.deltos.lan")];
+    post.truncate(3);
+    for _ in 0..10 {
+        assert_eq!(send(r.port, "POST", "notes.deltos.lan", "/.deltos/keys", &post, b"{}").await.status, 201);
+    }
+    assert_eq!(send(r.port, "POST", "notes.deltos.lan", "/.deltos/keys", &post, b"{}").await.status, 409);
 }

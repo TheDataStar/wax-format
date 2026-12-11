@@ -32,6 +32,9 @@ icon = "icon.svg"
 [reach]
 host = "books"
 requires = ["books.read"]
+# the OPDS catalogue, for e-reader apps signed in with an app key the
+# person makes in Books (docs/books.md §9)
+key_paths = ["/opds"]
 
 [[defines]]
 name = "books.read"

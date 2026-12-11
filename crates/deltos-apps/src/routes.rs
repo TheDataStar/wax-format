@@ -42,6 +42,17 @@ pub struct Route {
     pub sign_in: SignInMethod,
     /// Whether the admin has it running; a stopped one says so, never forwards.
     pub running: bool,
+    /// Paths reached with an app key instead of the door cookie
+    /// (`manifest::Reach::key_paths`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub key_paths: Vec<String>,
+}
+
+impl Route {
+    /// Whether `path` is one of its key paths, or under one.
+    pub fn is_key_path(&self, path: &str) -> bool {
+        self.key_paths.iter().any(|k| path == k || path.strip_prefix(k.as_str()).is_some_and(|rest| rest.starts_with('/')))
+    }
 }
 
 impl Routes {
@@ -77,6 +88,7 @@ pub fn route_of(m: &AppManifest, loopback_port: u16, running: bool) -> Option<Ro
         secure_permissions: m.defines.iter().filter(|p| p.secure_only).map(|p| p.name.clone()).collect(),
         sign_in: m.sign_in.method,
         running,
+        key_paths: reach.key_paths.clone(),
     })
 }
 

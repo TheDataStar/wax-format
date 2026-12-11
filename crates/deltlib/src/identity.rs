@@ -61,6 +61,37 @@ pub trait Identity: Send + Sync {
     fn call(&self, _req: &serde_json::Value) -> Result<serde_json::Value, CallError> {
         Err(CallError::Unavailable("sign-in needs deltos-identityd; this is the development table".into()))
     }
+
+    /// What a person may do with no session, for an app key (`docs/books.md`
+    /// §9): never secure, no browser, no anti-forgery token (so nothing of
+    /// the box can be changed with it). `None` when the person is gone.
+    fn access(&self, profile_id: &str) -> Option<Session> {
+        let v = self.call(&serde_json::json!({ "call": "access", "profile_id": profile_id })).ok()?;
+        access_session(&v)
+    }
+}
+
+/// identityd's `access` answer as a [`Session`] that is not secure.
+pub fn access_session(v: &serde_json::Value) -> Option<Session> {
+    let o = v.as_object()?;
+    let mut permissions: BTreeSet<String> = o
+        .get("permissions")?
+        .as_array()?
+        .iter()
+        .filter_map(|h| h.get("permission").and_then(|p| p.as_str()).map(str::to_string))
+        .collect();
+    if o.get("all_permissions").and_then(|b| b.as_bool()) == Some(true) {
+        permissions.insert("*".into());
+    }
+    Some(Session {
+        profile_id: o.get("profile_id")?.as_str()?.to_string(),
+        guest: o.get("guest").and_then(|g| g.as_bool()).unwrap_or(false),
+        secure: false,
+        permissions,
+        class_or_group: o.get("class_or_group").and_then(|c| c.as_str()).map(str::to_string),
+        display_name: o.get("display_name").and_then(|c| c.as_str()).unwrap_or_default().to_string(),
+        ..Session::default()
+    })
 }
 
 pub use deltos_identity::CallError;
@@ -89,7 +120,7 @@ impl IdentitydLink {
     /// `record_progress` writes, but changes no session, so it keeps the cache
     /// too (it runs on every page read).
     const READS: &'static [&'static str] =
-        &["session", "session_for_partition", "tap_list", "password_allowed", "list_devices", "list_members", "list_profiles", "catalogue", "list_roles", "guest_access", "list_classes", "list_secure_sessions", "record_progress", "holds", "class_progress"];
+        &["session", "session_for_partition", "tap_list", "password_allowed", "list_devices", "list_members", "list_profiles", "catalogue", "list_roles", "guest_access", "list_classes", "list_secure_sessions", "record_progress", "holds", "class_progress", "access"];
 
     pub fn new(socket: impl Into<std::path::PathBuf>) -> Self {
         IdentitydLink { client: deltos_identity::Client::new(socket), cache: Default::default() }
@@ -285,6 +316,11 @@ impl Identity for StaticIdentity {
             .values()
             .find(|(s, _)| s.profile_id == session.profile_id && s.browser_id == session.browser_id)
             .map(|(_, p)| p.clone())
+    }
+    /// Any of the person's sessions in the table, made plain (tests).
+    fn access(&self, profile_id: &str) -> Option<Session> {
+        let (s, _) = self.by_token.values().find(|(s, _)| s.profile_id == profile_id && !s.guest)?;
+        Some(Session { profile_id: s.profile_id.clone(), secure: false, permissions: s.permissions.clone(), class_or_group: s.class_or_group.clone(), display_name: s.display_name.clone(), ..Session::default() })
     }
     /// Only `record_progress`, with identityd's rules for whose it is: the
     /// live session named, never Guest; repeats of an event id ignored.

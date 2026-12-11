@@ -853,3 +853,22 @@ fn add_ons_permissions_join_the_catalogue_seed_their_bundles_once_and_leave_with
     assert!(b.reg.set_app_permissions(&[perm("admin.console", &[], false)]).is_err());
     assert!(b.reg.set_app_permissions(&[perm("Bad Name", &[], false)]).is_err());
 }
+
+#[test]
+fn access_answers_what_a_person_may_do_with_no_session_and_never_secure() {
+    let b = Box_::new();
+    let ta = b.teacher("Okafor", "5a");
+    let amara = b.student(&ta, "Amara", "5a");
+    let s = b.reg.access(&amara).unwrap().unwrap();
+    assert_eq!(s.display_name, "Amara");
+    assert_eq!(s.class_or_group.as_deref(), Some("5a"));
+    assert!(!s.guest && !s.all_permissions && !s.permissions.is_empty());
+    let teacher = b.reg.session(&ta).unwrap().unwrap().profile_id;
+    let t = b.reg.access(&teacher).unwrap().unwrap();
+    assert!(t.permissions.iter().all(|h| !policy::is_secure_only(&h.permission)), "an app key is never a secure session: {:?}", t.permissions);
+    let held = b.reg.session(&ta).unwrap().unwrap();
+    assert!(held.permissions.iter().any(|h| policy::is_secure_only(&h.permission)), "the teacher does hold secure-only ones over HTTPS");
+    let admin = b.reg.session(&b.admin()).unwrap().unwrap().profile_id;
+    assert!(b.reg.access(&admin).unwrap().unwrap().all_permissions);
+    assert_eq!(b.reg.access("no-such-person").unwrap(), None);
+}

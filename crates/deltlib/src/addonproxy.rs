@@ -276,17 +276,22 @@ pub fn route_for(addons: &Addons, host: &str, webos_host: &str) -> Option<Route>
     addons.routes().by_host(label).cloned()
 }
 
+/// Where a person lists, makes and ends their app keys for the add-on on
+/// its own host (`docs/books.md` §9): the box's own path, never forwarded.
+pub const KEYS: &str = "/.deltos/keys";
+
 /// Answer one request on an add-on's host.
-pub async fn serve(addons: &Addons, ident: &dyn Identity, webos_host: &str, host: &str, route: &Route, req: Request) -> Response<Body> {
+pub async fn serve(addons: &Addons, ident: &dyn Identity, personal: Option<&crate::personal::Store>, webos_host: &str, host: &str, route: &Route, req: Request) -> Response<Body> {
     let conn = req.extensions().get::<ConnInfo>().copied().unwrap_or_default();
-    let mut r = serve_inner(addons, ident, webos_host, host, route, req, conn).await;
+    let mut r = serve_inner(addons, ident, personal, webos_host, host, route, req, conn).await;
     if conn.https {
         hsts(r.headers_mut());
     }
     r
 }
 
-async fn serve_inner(addons: &Addons, ident: &dyn Identity, webos_host: &str, host: &str, route: &Route, req: Request, conn: ConnInfo) -> Response<Body> {
+#[allow(clippy::too_many_arguments)]
+async fn serve_inner(addons: &Addons, ident: &dyn Identity, personal: Option<&crate::personal::Store>, webos_host: &str, host: &str, route: &Route, req: Request, conn: ConnInfo) -> Response<Body> {
     let home = format!("{}://{webos_host}{}/", if conn.https { "https" } else { "http" }, port_suffix(req.headers(), conn.https));
     let path = req.uri().path().to_string();
     if path == ENTER {
@@ -317,11 +322,33 @@ async fn serve_inner(addons: &Addons, ident: &dyn Identity, webos_host: &str, ho
         h.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
         return r.body(Body::empty()).unwrap();
     }
+    if (path == KEYS || path.starts_with(&format!("{KEYS}/"))) && !route.key_paths.is_empty() {
+        return app_keys(addons, ident, personal, host, route, req, conn).await;
+    }
     if path.starts_with("/.deltos/") {
         return page(StatusCode::NOT_FOUND, &route.name, "There is nothing here.", &home);
     }
     if !route.running {
         return page(StatusCode::SERVICE_UNAVAILABLE, &route.name, "This add-on is switched off. An admin can start it in Box settings.", &home);
+    }
+    // a program other than a browser, on a key path, with an app key
+    if route.is_key_path(&path) && door_cookie(req.headers()).is_none() {
+        let Some(key) = basic_password(req.headers()) else {
+            return ask_for_key(route);
+        };
+        let Some(s) = personal.and_then(|p| p.app_key_owner(&route.id, &key).ok().flatten()).and_then(|pid| ident.access(&pid)) else {
+            return ask_for_key(route);
+        };
+        if !may_open(route, &s, false) {
+            return ask_for_key(route);
+        }
+        let mut req = req;
+        req.headers_mut().remove(header::AUTHORIZATION);
+        // an app key is never a secure session, whatever the connection
+        return forward_as(addons.upstream, route, &s, host, conn, false, req).await.unwrap_or_else(|why| {
+            eprintln!("deltd: add-on {}: {why}", route.id);
+            plain(StatusCode::BAD_GATEWAY, "This add-on is not answering just now.")
+        });
     }
     let Some(key) = door_cookie(req.headers()) else {
         return page(StatusCode::FORBIDDEN, &route.name, "Open this add-on from DeltOS.", &home);
@@ -341,6 +368,108 @@ async fn serve_inner(addons: &Addons, ident: &dyn Identity, webos_host: &str, ho
         eprintln!("deltd: add-on {}: {why}", route.id);
         page(StatusCode::BAD_GATEWAY, &route.name, "This add-on is not answering just now. If it has just started, try again in a minute.", &home)
     })
+}
+
+/// The password of an HTTP Basic sign-in (the app key), whatever the name.
+fn basic_password(headers: &HeaderMap) -> Option<String> {
+    use base64::Engine;
+    let v = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+    let (scheme, b64) = v.trim().split_once(' ')?;
+    if !scheme.eq_ignore_ascii_case("basic") {
+        return None;
+    }
+    let raw = base64::engine::general_purpose::STANDARD.decode(b64.trim()).ok()?;
+    let s = String::from_utf8(raw).ok()?;
+    let (_, pw) = s.split_once(':')?;
+    (!pw.is_empty()).then(|| pw.trim().to_string())
+}
+
+/// 401 asking for an app key: the realm names the add-on.
+fn ask_for_key(route: &Route) -> Response<Body> {
+    let mut r = plain(StatusCode::UNAUTHORIZED, "Sign in with an app key made in this add-on, while signed in to DeltOS.");
+    let realm = format!("Basic realm=\"{} on DeltOS\", charset=\"UTF-8\"", route.name.replace(['"', '\\'], ""));
+    if let Ok(v) = HeaderValue::from_str(&realm) {
+        r.headers_mut().insert(header::WWW_AUTHENTICATE, v);
+    }
+    r
+}
+
+fn plain(status: StatusCode, says: &'static str) -> Response<Body> {
+    let mut r = Response::builder().status(status);
+    let h = r.headers_mut().unwrap();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"));
+    h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    r.body(Body::from(says)).unwrap()
+}
+
+fn json_answer(status: StatusCode, v: serde_json::Value) -> Response<Body> {
+    let mut r = Response::builder().status(status);
+    let h = r.headers_mut().unwrap();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    r.body(Body::from(v.to_string())).unwrap()
+}
+
+fn problem(status: StatusCode, code: &str, detail: &str) -> Response<Body> {
+    json_answer(status, json!({ "error": { "code": code, "detail": detail } }))
+}
+
+/// `GET /.deltos/keys`, `POST /.deltos/keys` and `DELETE /.deltos/keys/{id}`
+/// on the add-on's host, for the person behind the door cookie.
+async fn app_keys(addons: &Addons, ident: &dyn Identity, personal: Option<&crate::personal::Store>, host: &str, route: &Route, req: Request, conn: ConnInfo) -> Response<Body> {
+    let Some(s) = door_cookie(req.headers()).and_then(|k| addons.door(&k, host)).and_then(|t| ident.session_by_token(&t)) else {
+        return problem(StatusCode::UNAUTHORIZED, "not_signed_in", "open this add-on from DeltOS");
+    };
+    if !may_open(route, &s, conn.https) || s.guest {
+        return problem(StatusCode::FORBIDDEN, "permission_denied", "you may not make keys for this add-on");
+    }
+    let Some(store) = personal else {
+        return problem(StatusCode::SERVICE_UNAVAILABLE, "unavailable", "the box's personal data is not available just now");
+    };
+    let scheme = if conn.https { "https" } else { "http" };
+    let base = format!("{scheme}://{host}{}", port_suffix(req.headers(), conn.https));
+    let method = req.method().clone();
+    let path = req.uri().path().to_string();
+    if method != Method::GET {
+        // a change comes from the add-on's own page only, as JSON
+        let origin = req.headers().get(header::ORIGIN).and_then(|v| v.to_str().ok()).unwrap_or("");
+        if origin != base {
+            return problem(StatusCode::FORBIDDEN, "cross_site", "a change must come from this add-on's own page");
+        }
+    }
+    let paths: Vec<String> = route.key_paths.iter().map(|p| format!("{base}{p}")).collect();
+    let fail = |e: crate::personal::StoreError| problem(StatusCode::INTERNAL_SERVER_ERROR, "internal", &e.to_string());
+    match (method.as_str(), path.strip_prefix(KEYS).unwrap_or("")) {
+        ("GET", "") => match store.app_keys(&s.profile_id, &route.id) {
+            Ok(keys) => json_answer(StatusCode::OK, json!({ "keys": keys, "paths": paths, "user": "deltos" })),
+            Err(e) => fail(e),
+        },
+        ("POST", "") => {
+            let ct = req.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+            if ct.split(';').next().map(str::trim) != Some("application/json") {
+                return problem(StatusCode::UNSUPPORTED_MEDIA_TYPE, "invalid_request", "send JSON");
+            }
+            let Ok(body) = axum::body::to_bytes(req.into_body(), 4096).await else {
+                return problem(StatusCode::PAYLOAD_TOO_LARGE, "invalid_request", "too long");
+            };
+            let v: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+            let label: String = v["label"].as_str().unwrap_or("").trim().chars().filter(|c| !c.is_control()).take(60).collect();
+            let label = if label.is_empty() { "E-reader".to_string() } else { label };
+            match store.add_app_key(&s.profile_id, &route.id, &label) {
+                Ok(Some((k, key))) => json_answer(StatusCode::CREATED, json!({ "key": key, "id": k.id, "label": k.label, "created_at": k.created_at, "paths": paths, "user": "deltos" })),
+                Ok(None) => problem(StatusCode::CONFLICT, "too_many", &format!("at most {} keys; end one first", crate::personal::MAX_APP_KEYS)),
+                Err(e) => fail(e),
+            }
+        }
+        ("DELETE", id) if id.len() > 1 => match store.remove_app_key(&s.profile_id, &route.id, &id[1..]) {
+            Ok(true) => json_answer(StatusCode::OK, json!({ "ok": true })),
+            Ok(false) => problem(StatusCode::NOT_FOUND, "not_found", "no such key"),
+            Err(e) => fail(e),
+        },
+        _ => problem(StatusCode::METHOD_NOT_ALLOWED, "invalid_request", "GET or POST /.deltos/keys, DELETE /.deltos/keys/{id}"),
+    }
 }
 
 /// The door cookie's value; the `__Host-` one first.
@@ -405,7 +534,13 @@ fn is_websocket(h: &HeaderMap) -> bool {
 }
 
 /// Forward a checked request to the add-on and its answer back.
-async fn forward(upstream: IpAddr, route: &Route, s: &Session, host: &str, conn: ConnInfo, mut req: Request) -> Result<Response<Body>, String> {
+async fn forward(upstream: IpAddr, route: &Route, s: &Session, host: &str, conn: ConnInfo, req: Request) -> Result<Response<Body>, String> {
+    forward_as(upstream, route, s, host, conn, true, req).await
+}
+
+/// As [`forward`]; `may_be_secure` false for an app key, which is never a
+/// secure session.
+async fn forward_as(upstream: IpAddr, route: &Route, s: &Session, host: &str, conn: ConnInfo, may_be_secure: bool, mut req: Request) -> Result<Response<Body>, String> {
     let websocket = is_websocket(req.headers());
     let client_upgrade = websocket.then(|| hyper::upgrade::on(&mut req));
     let (mut parts, body) = req.into_parts();
@@ -445,8 +580,9 @@ async fn forward(upstream: IpAddr, route: &Route, s: &Session, host: &str, conn:
     set(h, "x-deltos-profile", &s.profile_id);
     // a name may be any language: sent as UTF-8, percent-encoded
     set(h, "x-deltos-name", &percent_encoding::utf8_percent_encode(&s.display_name, percent_encoding::NON_ALPHANUMERIC).to_string());
-    set(h, "x-deltos-permissions", &held(route, s, conn.https).join(","));
-    set(h, "x-deltos-secure", if conn.https && s.secure { "1" } else { "0" });
+    let secure = may_be_secure && conn.https && s.secure;
+    set(h, "x-deltos-permissions", &held(route, s, secure).join(","));
+    set(h, "x-deltos-secure", if secure { "1" } else { "0" });
     if let Some(p) = conn.peer {
         set(h, "x-forwarded-for", &p.to_canonical().to_string());
     }
