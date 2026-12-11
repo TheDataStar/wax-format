@@ -109,9 +109,21 @@ video, gives it as books, opens Books as a student over HTTP and as the admin
 over HTTPS, lists the shelf, reads a part (its policy with no script source),
 plays a track by byte range, keeps a place for the student only, refuses a
 write from another site, hides and shows over HTTPS, restarts with the place
-kept, ejects the stick, measures the app and removes it. Figures go here once
-measured; they stay `provisional` until a real board, so the manifest says
-`open`.
+kept, ejects the stick, measures the app and removes it.
+
+Measured 2026-12-11 (run with Video and music, 374 of 376; the two misses
+were the check's own field order for the saved place, fixed since, while the
+place itself was kept and survived the restart):
+
+| Figure | Value |
+|---|---|
+| The app's program, resident | 1,852 KiB |
+| Its unit's memory (systemd) | 970,752 bytes |
+| Its programs installed | 2,980 KiB |
+| Its data after the checks | 12 KiB |
+| The signed bundle | 3,031,040 bytes |
+
+They stay `provisional` until a real board, so the manifest says `open`.
 
 ## 8. Build order
 
