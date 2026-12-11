@@ -71,9 +71,26 @@ oldest go, never the first); a bound, not a measurement.
 
 As for Video and music (`docs/media-hub.md` §6–§7): `system/addons/wiki/build.sh
 ARCH OUTDIR`, the manifest `crates/deltos-apps/addons/wiki.toml`, the emulated
-box installs it, opens it as a student and as the admin, writes, edits, sees a
-conflict refused, searches, locks, puts a version back, restarts, and measures
-it.
+box (`run.sh --wiki BUNDLE`) installs the signed bundle, checks its
+permissions joined the roles, opens it as a student over HTTP and as the admin
+over HTTPS, writes a page, sees a stale save refused (`409`), searches, locks a
+page (the student then gets `403`), refuses a write from another site (`403`),
+restarts it with every version kept, checks it runs unprivileged, and removes
+it. Putting a version back is checked by the tests and in Chromium.
+
+Measured on the emulated 2 GB `aarch64` box (2026-12-11, VM recipe 372/372):
+
+| What | Figure |
+|---|---|
+| The app's resident memory | 3,160 KiB |
+| Its unit's memory | 0.9 MiB |
+| Bundle | 4,761,600 bytes |
+| Installed programs | 4,668 KiB |
+| Data after the checks | 212 KiB |
+| Install | 120 s (emulated, image load) |
+
+As for Video and music these stay `provisional` until a real board, so the
+manifest still says `open` and the fit check says "cannot tell".
 
 ## 6. Build order
 
