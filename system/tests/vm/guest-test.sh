@@ -639,6 +639,18 @@ assert v['you']['curate'] is False and e['author']=='A. Teacher' and e['parts']=
   BA -o /dev/null -X PUT -H 'Origin: https://books.deltos.lan' -H 'Content-Type: application/json' -d '{"id":"Class library/The River Year.epub","hidden":false}' https://books.deltos.lan/api/hidden
   systemctl restart $BU; until_t 120 bash -c "systemctl is-active --quiet $BU && BS http://books.deltos.lan/api/library | grep -q River"
   check "after Books restarts, the student's place is still there" bash -c "BS http://books.deltos.lan/api/library | grep -q '\"place\":{\"at\":0.5,\"part\":3}'"
+  # E-reader apps (docs/books.md section 9): an app key the student makes in Books opens /opds and nothing else
+  KJ=$(BS -X POST -H 'Origin: http://books.deltos.lan' -H 'Content-Type: application/json' -d '{"label":"Class tablet"}' http://books.deltos.lan/.deltos/keys); echo "# key made: $(echo "$KJ" | sed 's/"key":"[0-9a-f]*"/"key":"…"/')" >> "$OUT"
+  KEY=$(echo "$KJ" | python3 -c 'import json,sys; print(json.load(sys.stdin)["key"])' 2>/dev/null); KID=$(echo "$KJ" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' 2>/dev/null)
+  export KEY
+  check "the student makes an app key in Books, shown once and listed without it" bash -c "[ \${#KEY} = 48 ] && BS http://books.deltos.lan/.deltos/keys | grep -q 'Class tablet' && ! BS http://books.deltos.lan/.deltos/keys | grep -q \"\$KEY\""
+  check "an e-reader app with the key reads the OPDS catalogue over plain HTTP, no cookie" bash -c "$P curl -s --max-time 60 -u \"deltos:\$KEY\" -D /tmp/o-feed.head -o /tmp/o-feed.xml http://books.deltos.lan/opds && grep -q '^HTTP/1.1 200' /tmp/o-feed.head && grep -qi '^content-type: application/atom+xml' /tmp/o-feed.head && grep -q 'The River Year' /tmp/o-feed.xml && grep -q 'opds-spec.org/acquisition' /tmp/o-feed.xml"
+  check "and downloads the EPUB from it" bash -c "[ \"\$($P curl -s --max-time 60 -u \"deltos:\$KEY\" -o /tmp/o-book.epub -w %{http_code} 'http://books.deltos.lan/opds/file/Class%20library%2FThe%20River%20Year.epub')\" = 200 ] && [ \"\$(head -c 2 /tmp/o-book.epub)\" = PK ]"
+  check "with no key or a wrong one the catalogue asks for one (401)" bash -c "$P curl -s --max-time 60 -o /dev/null -D /tmp/o-401.head http://books.deltos.lan/opds && grep -q '^HTTP/1.1 401' /tmp/o-401.head && grep -qi '^www-authenticate: Basic realm=' /tmp/o-401.head && [ \"\$($P curl -s --max-time 60 -u deltos:000000000000000000000000000000000000000000000000 -o /dev/null -w %{http_code} http://books.deltos.lan/opds)\" = 401 ]"
+  check "the key opens nothing else on the add-on" bash -c "[ \"\$($P curl -s --max-time 60 -u \"deltos:\$KEY\" -o /dev/null -w %{http_code} http://books.deltos.lan/api/library)\" != 200 ]"
+  check "a page on another site cannot make a key (403)" bash -c "[ \"\$(BS -o /dev/null -w %{http_code} -X POST -H 'Origin: http://evil.example' -H 'Content-Type: application/json' -d '{}' http://books.deltos.lan/.deltos/keys)\" = 403 ]"
+  BS -o /dev/null -X DELETE -H 'Origin: http://books.deltos.lan' "http://books.deltos.lan/.deltos/keys/$KID"
+  check "once the student ends the key, the app is asked again (401)" bash -c "[ \"\$($P curl -s --max-time 60 -u \"deltos:\$KEY\" -o /dev/null -w %{http_code} http://books.deltos.lan/opds)\" = 401 ]"
   r=$(ACT eject_removable "{\"drive\":\"$SID\"}" "$ADMIN_COOKIE" true); echo "# $r" >> "$OUT"
   sleep 11
   check "ejecting the stick takes the books off the shelf" bash -c "echo '$r' | grep -q ejected && ! BS http://books.deltos.lan/api/library | grep -q River"
