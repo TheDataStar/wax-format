@@ -122,7 +122,7 @@ The VM recipe (`system/tests/vm/run.sh --media-hub BUNDLE`, lesson.webm beside
 it) installs the signed bundle on the emulated 2 GB `aarch64` box, opens it as a
 student over HTTP and as the admin over HTTPS, gives it a USB stick's Lessons
 folder, plays the lesson through `deltd` by byte range, keeps and hides, ejects
-and reopens the stick, and records `media_*` figures; they stay `provisional`
+and reopens the stick, and records `media_*` figures (2026-12-11, VM recipe 360/360: the app's processes 1,556 KiB resident, its unit 0.9 MiB, 2,600 KiB installed, 12 KiB of data); they stay `provisional`
 until a real board, as for the platform (`addon-platform.md` §16). Until then
 the manifest says `open`, so the fit check says "cannot tell" and the admin is
 asked plainly (stage 37).
