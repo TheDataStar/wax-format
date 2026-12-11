@@ -288,3 +288,13 @@ The QR check needs a QR reader: Python with `zxing-cpp` and `Pillow`, named by `
     Video and music a top-level folder of an open drive as video or music,
     read-only, found again whenever that drive is opened and let go before
     it is ejected (`docs/media-hub.md` §4a).
+42. **Wiki** (2026-12-11): the second add-on of our own (`crates/deltos-wiki`,
+    Track H's H6, `docs/wiki.md`): pages a class writes together in Markdown,
+    laid out on the box with nothing typed able to run, every version kept
+    with who made it and any put back, a save from an old version refused
+    rather than lost, search, and a teacher over HTTPS locks, removes and
+    brings back pages.
+43. **The Wiki bundle** (2026-12-11): one static program as a one-program
+    image, built by `system/addons/wiki/build.sh`; the emulated box installs
+    it, opens it as a student and as the admin, writes, is refused an old
+    save, searches, locks, restarts and measures it (`docs/wiki.md` §5).

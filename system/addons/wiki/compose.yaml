@@ -1,0 +1,16 @@
+# Wiki (docs/wiki.md): DeltOS's own app, one static program. deltd reaches
+# it on loopback; its pages are one SQLite file in its data volume.
+services:
+  wiki:
+    image: wiki
+    command: ["/deltos-wiki", "--listen", "0.0.0.0:8097", "--data", "/data"]
+    ports: ["8097"]
+    volumes: ["data:/data"]
+    healthcheck:
+      test: ["CMD", "/deltos-wiki", "check", "127.0.0.1:8097"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+volumes:
+  data:
