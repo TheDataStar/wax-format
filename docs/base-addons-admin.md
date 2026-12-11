@@ -291,7 +291,8 @@ floors measured, contract §13.2):
 | Website builder | H7 | community_hub |
 | Chat, Calls | H8, H10 | community_hub |
 | Email | H9 | community_hub |
-| Books and audio, Community radio, Game room, Nearby share, Commons, Classroom tools, Hosting, Security lab | H11, H13 to H19 | per their Track H sections |
+| Books (DeltOS's own, `docs/books.md`) | H11 | classroom |
+| Community radio, Game room, Nearby share, Commons, Classroom tools, Hosting, Security lab | H13 to H19 | per their Track H sections |
 | Git, flows, metrics, print, software depot | G3, G6, G7, G8, G9 | community_hub |
 
 The "lowest profile" column restates Track H §13's scoping; the contract §3

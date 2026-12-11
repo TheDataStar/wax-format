@@ -1040,9 +1040,9 @@ fn activate(layout: &Layout, rt: &dyn Runtime, reg: &mut Register, id: &str, m: 
         for (vol, _, _) in &s.volumes {
             if vol == compose::DRIVES_VOLUME {
                 // where the admin's drive folders are bound (crate::folders),
-                // one folder per kind, so the add-on sees both even empty
-                for k in crate::folders::KINDS {
-                    let v = data.join(crate::folders::BIND_DIR).join(k);
+                // one folder per kind it reads, so it sees each even empty
+                for k in m.run.folder_kinds() {
+                    let v = data.join(crate::folders::BIND_DIR).join(&k);
                     fs::create_dir_all(&v)?;
                     set_mode(&v, 0o755)?;
                 }

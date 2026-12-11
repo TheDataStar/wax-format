@@ -822,6 +822,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "deltos-books"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "percent-encoding",
+ "roxmltree",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "zip",
+]
+
+[[package]]
 name = "deltos-health"
 version = "0.1.0"
 dependencies = [

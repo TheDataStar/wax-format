@@ -1,0 +1,18 @@
+# Books (docs/books.md): DeltOS's own app, one static program. deltd
+# reaches it on loopback; it reads the folders the admin gave it from drives
+# as books (read-only) and keeps each person's place in its data volume.
+services:
+  books:
+    image: books
+    command: ["/deltos-books", "--listen", "0.0.0.0:8098", "--books", "/books", "--data", "/data"]
+    ports: ["8098"]
+    volumes: ["data:/data", "drives:/books"]
+    healthcheck:
+      test: ["CMD", "/deltos-books", "check", "127.0.0.1:8098"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+volumes:
+  data:
+  drives:
