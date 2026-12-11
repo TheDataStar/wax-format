@@ -119,27 +119,47 @@ measured; they stay `provisional` until a real board, so the manifest says
 |---|---|
 | 44 | `deltos-books` built: the shelf, reading EPUBs safely, PDFs, audiobooks, places, hiding, its page (10 tests; its screen checked in Chromium) |
 | 45 | Folder kinds per add-on (§4); the bundle, the manifest, the emulated box (§7) |
-| 46 | The OPDS feed for e-reader apps (§9) |
+| 46 | App keys and key paths in `deltd`, `identityd`'s `access`, the OPDS feed (§9) |
 | later | Uploads through the licence check (Track H §19.1); a public-domain starter pack; DeltOS search asking the library |
 
-## 9. Next: the OPDS feed (stage 46)
+## 9. The OPDS feed and app keys (stage 46)
 
 Track H §19.1 wants an **OPDS** catalogue so e-reader apps and e-ink devices
 browse the box directly. Those apps cannot open an add-on through DeltOS's
-one-time code and door cookie; most send HTTP Basic sign-in instead. The plan,
-to be built as its own stage:
+one-time code and door cookie; most sign in with HTTP Basic instead. Decided
+under delegation, and built for any add-on, not Books alone:
 
-- the manifest may name **open paths** (`reach.open_paths = ["/opds"]`) that
-  `deltd` forwards **without a session and with no `X-DeltOS-*` headers at
-  all**, so the add-on sees an unknown visitor;
-- a person makes a **reader key** in Books while signed in (shown once, kept
-  hashed, listed with when it was last used, each one ended by its owner),
-  and the e-reader app signs in to `/opds` with it;
-- keys end after 90 days, and whoever curates can end them all; until
-  `identityd` can be asked whether a person still exists, a removed
-  person's keys live until then (to be closed with that call);
-- the feed carries only what the key's owner may read (nothing hidden), as
-  OPDS 1.2 Atom, EPUBs and PDFs as acquisitions.
+- **Key paths.** A manifest may name up to four paths under its host
+  (`reach.key_paths`, Books: `["/opds"]`) that a program other than a
+  browser reaches with an **app key** instead of the door cookie. Only for an
+  add-on at a host of its own that signs people in through the box
+  (`forward_auth`), never for a `secure_only` one, and each a plain path
+  (`/` then lowercase words, digits, `-`, `_`, `/`). shelld carries them in
+  the routes file.
+- **Keys are the box's, not the add-on's.** On the add-on's own host,
+  behind its door, `GET /.deltos/keys` lists the person's keys for it (name,
+  made, last used; never the key), `POST /.deltos/keys {"label"}` makes one
+  and answers it **once** (48 hex characters, 192 random bits), and
+  `DELETE /.deltos/keys/{id}` ends one; a change must come from the
+  add-on's own page (its `Origin`) as JSON. `deltd` keeps only each key's
+  SHA-256, in its personal data (`personal.sqlite` schema 3, `app_keys`), so
+  it goes with the person when they are removed. At most 10 per person and
+  add-on.
+- **Checked live on every request.** On a key path with no door cookie,
+  `deltd` reads the HTTP Basic password (the name is anything; Books says
+  `deltos`), finds whose key it is for this add-on, asks `identityd` what
+  that person may do now (`access`: never the secure-only permissions, and
+  nothing for Guest or anyone removed), checks the add-on's `requires`, and
+  forwards with the usual `X-DeltOS-*` headers, **never secure**, and
+  without the `Authorization` header. Anything else gets `401` with
+  `WWW-Authenticate: Basic realm="<add-on> on DeltOS"`. Anywhere else on the
+  host a key opens nothing.
+- **The feed.** Books answers `/opds` with an OPDS 1.2 acquisition feed of
+  every EPUB and PDF the person may read (nothing hidden, no audiobooks),
+  each with its author, language, folder, cover (`/opds/cover/…`) and file
+  (`/opds/file/…`). In Books, **E-reader app** shows the catalogue's
+  address, makes a key (shown once) and lists and ends the person's keys.
 
 Plain HTTP carries the key in the clear on the box's own Wi-Fi (WPA2); it
-opens reading only, and ends when its owner says so.
+opens reading only, for one add-on, and ends when its owner ends it, when
+they lose `books.read`, or when they are removed.

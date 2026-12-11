@@ -48,3 +48,10 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: v
 .now { display: flex; align-items: center; gap: 12px; margin: 8px 0 16px; }
 @media (pointer: coarse) { .tabs button, .btn, .find input, select { min-height: 44px; } }
 @media (max-width: 600px) { #r-theme { display: none; } select { max-width: 140px; } }
+
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); padding: 4px 16px 16px; margin-bottom: 16px; }
+.panel h2 { margin-top: 16px; }
+.panel code { font: 14px/1.4 ui-monospace, "SFMono-Regular", Menlo, monospace; background: var(--bg); padding: 4px 8px; border-radius: 4px; word-break: break-all; }
+.row { display: flex; gap: 8px; align-items: center; margin: 12px 0; }
+.row input { width: 100%; min-height: 36px; padding: 0 12px; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--bg); }
+.btn.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }

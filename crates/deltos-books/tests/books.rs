@@ -697,3 +697,88 @@ fn the_page_says_so_with_no_folders_and_carries_its_policy() {
     );
     assert_eq!(call(a, "GET", "/.health", STUDENT, &[], None).status, 200);
 }
+
+#[test]
+fn the_opds_catalogue_lists_what_the_person_may_read() {
+    let d = library();
+    let a = start(d.path());
+    let r = call(a, "GET", "/opds", STUDENT, &[], None);
+    assert_eq!(r.status, 200);
+    assert!(r
+        .header("content-type")
+        .unwrap()
+        .starts_with("application/atom+xml;profile=opds-catalog;kind=acquisition"));
+    let t = r.text();
+    assert!(
+        t.contains("<title>Frankenstein; or, The Modern Prometheus</title>")
+            && t.contains("<author><name>Mary Shelley</name></author>"),
+        "{t}"
+    );
+    assert!(
+        t.contains(r#"href="/opds/file/Shelf%2FFrankenstein%2Eepub" type="application/epub+zip""#),
+        "{t}"
+    );
+    assert!(
+        t.contains(r#"href="/opds/cover/Shelf%2FFrankenstein%2Eepub" type="image/png""#),
+        "{t}"
+    );
+    assert!(t.contains(r#"type="application/pdf""#), "PDFs too");
+    assert!(
+        !t.contains("Treasure Island") && !t.contains("Kindle") && !t.contains("Broken"),
+        "only books an e-reader opens"
+    );
+    // its links work
+    assert_eq!(
+        call(
+            a,
+            "GET",
+            "/opds/file/Shelf%2FFrankenstein%2Eepub",
+            STUDENT,
+            &[],
+            None
+        )
+        .status,
+        200
+    );
+    let c = call(
+        a,
+        "GET",
+        "/opds/cover/Shelf%2FFrankenstein%2Eepub",
+        STUDENT,
+        &[],
+        None,
+    );
+    assert_eq!(
+        (c.status, c.header("content-type").as_deref()),
+        (200, Some("image/png"))
+    );
+    // a hidden book leaves it
+    let hide = r#"{"id":"Shelf/Frankenstein.epub","hidden":true}"#;
+    assert_eq!(
+        call(a, "PUT", "/api/hidden", CURATOR, SAME, Some(hide)).status,
+        200
+    );
+    assert!(!call(a, "GET", "/opds", STUDENT, &[], None)
+        .text()
+        .contains("Frankenstein"));
+    assert_eq!(
+        call(
+            a,
+            "GET",
+            "/opds/file/Shelf%2FFrankenstein%2Eepub",
+            STUDENT,
+            &[],
+            None
+        )
+        .status,
+        404
+    );
+    // a well-formed feed
+    let doc = roxmltree::Document::parse(&call(a, "GET", "/opds", STUDENT, &[], None).text())
+        .unwrap()
+        .root_element()
+        .tag_name()
+        .name()
+        .to_string();
+    assert_eq!(doc, "feed");
+}

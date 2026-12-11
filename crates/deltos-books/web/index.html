@@ -17,8 +17,24 @@
   </nav>
   <label class="find"><span class="sr">Find</span><input id="find" type="search" placeholder="Find a title or author" autocomplete="off"></label>
   <span id="who" class="muted"></span>
+  <button id="ereader" class="btn">E-reader app</button>
 </header>
 <main id="shelf">
+  <section id="keys" class="panel" hidden aria-labelledby="keys-h">
+    <h2 id="keys-h">Read on an e-reader app</h2>
+    <p>Apps such as KOReader, Thorium or Moon+ Reader can browse these books from their OPDS catalogue. Add a catalogue in the app with this address, the name <b>deltos</b> and a key made here.</p>
+    <p><code id="feed"></code></p>
+    <div id="newkey" class="note" hidden>
+      <p>Your new key. Type it into the app now: it is shown only this once.</p>
+      <p><code id="keytext"></code></p>
+    </div>
+    <form id="keyform" class="row">
+      <label class="grow"><span class="sr">Name for the key</span><input id="keylabel" maxlength="60" placeholder="Name it, e.g. My tablet" autocomplete="off"></label>
+      <button class="btn primary">Make a key</button>
+    </form>
+    <ul id="keylist" class="rows"></ul>
+    <p class="muted">A key opens reading only. End it here when you no longer use the app or lose the device.</p>
+  </section>
   <section id="carry" hidden>
     <h2>Carry on</h2>
     <ul id="carry-list" class="rows"></ul>

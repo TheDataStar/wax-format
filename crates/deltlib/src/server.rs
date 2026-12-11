@@ -160,7 +160,7 @@ async fn dispatch(State(st): State<AppState>, req: Request) -> Response<Body> {
     // an add-on's own host: checked, then forwarded (docs/addon-platform.md §8)
     if host != st.zone.webos_host {
         if let Some(route) = crate::addonproxy::route_for(&st.addons, &host, &st.zone.webos_host) {
-            return crate::addonproxy::serve(&st.addons, st.ident.as_ref(), &st.zone.webos_host, &host, &route, req).await;
+            return crate::addonproxy::serve(&st.addons, st.ident.as_ref(), st.zone.personal.as_deref(), &st.zone.webos_host, &host, &route, req).await;
         }
     }
     let conn = req.extensions().get::<ConnInfo>().copied().unwrap_or_default();

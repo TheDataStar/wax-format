@@ -303,6 +303,51 @@
     drawShelf();
   }
 
+  // ---- an e-reader app's key (docs/books.md §9): the box makes and keeps
+  // keys itself, at /.deltos/keys on this host; this page only asks ----------
+
+  const when = (ms) => ms ? new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "never";
+  async function drawKeys() {
+    const r = await fetch("/.deltos/keys", { cache: "no-store" });
+    if (!r.ok) { $("ereader").hidden = true; $("keys").hidden = true; return; }
+    const v = await r.json();
+    $("feed").textContent = (v.paths && v.paths[0]) || "";
+    $("keylist").replaceChildren(...v.keys.map((k) => {
+      const li = el("li");
+      const t = el("span", "grow");
+      t.append(el("span", "t", k.label), el("span", "muted", `made ${when(k.created_at)} · last used ${when(k.last_used)}`));
+      const end = el("button", "btn", "End");
+      end.setAttribute("aria-label", "End the key " + k.label);
+      end.addEventListener("click", async () => {
+        await fetch("/.deltos/keys/" + encodeURIComponent(k.id), { method: "DELETE", headers: { "content-type": "application/json" } });
+        $("newkey").hidden = true;
+        drawKeys();
+      });
+      li.append(t, end);
+      return li;
+    }));
+  }
+  $("ereader").addEventListener("click", () => {
+    const open = $("keys").hidden;
+    $("keys").hidden = !open;
+    $("ereader").setAttribute("aria-expanded", String(open));
+    if (open) drawKeys().catch(() => {});
+  });
+  $("keyform").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const r = await fetch("/.deltos/keys", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ label: $("keylabel").value }) });
+    const v = await r.json().catch(() => ({}));
+    if (r.ok) {
+      $("keytext").textContent = v.key;
+      $("newkey").hidden = false;
+      $("keylabel").value = "";
+    } else {
+      $("keytext").textContent = (v.error && v.error.detail) || "The key could not be made.";
+      $("newkey").hidden = false;
+    }
+    drawKeys();
+  });
+
   for (const t of document.querySelectorAll(".tabs button")) t.addEventListener("click", () => { show = t.dataset.show; drawShelf(); });
   $("find").addEventListener("input", drawShelf);
   $("r-back").addEventListener("click", () => { location.hash = ""; });

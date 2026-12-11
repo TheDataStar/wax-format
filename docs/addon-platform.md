@@ -448,3 +448,14 @@ What stage 34 built, and the small choices made while building it
   stand-in `podman`, a throwaway add-on key and the VM's three signed test
   bundles on its stick: install the platform and the add-on (asked
   plainly, then the password), update, go back, remove.
+
+## 18. As built: stage 46 (2026-12-11), key paths and app keys
+
+An add-on may name **key paths** (`reach.key_paths`) that a program other
+than a browser (an e-reader app reading Books' OPDS feed) reaches with an
+**app key** instead of the door cookie. A person makes, lists and ends their
+keys on the add-on's own host at `/.deltos/keys` (the box's own path, never
+forwarded); `deltd` keeps only their hashes in its personal data and, on
+every request on a key path, checks the key, asks `identityd` what its
+person may do now (`access`), checks `requires`, and forwards as for the
+door, never as a secure session and without the key. `docs/books.md` §9.
