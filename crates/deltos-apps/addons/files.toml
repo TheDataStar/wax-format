@@ -1,0 +1,57 @@
+schema = 1
+id = "files"
+name = "Files"
+version = "0.1.0"
+kind = "addon"
+summary = "Each person's own files on the hub, with a limit each, opened from any device."
+licence = "Apache-2.0"
+min_profile = "classroom"
+depends = ["platform"]
+
+[resources]
+evidence = "open"
+arch = "any"
+
+[load]
+evidence = "open"
+
+[run]
+form = "compose"
+entry = "compose.yaml"
+listens = [{ port = 8099, proto = "tcp", bind = "loopback" }]
+
+[launcher]
+group = "create"
+icon = "icon.svg"
+
+[reach]
+host = "files"
+requires = ["files.use"]
+
+[[defines]]
+name = "files.use"
+summary = "Keep your own files on the box and open links others give you"
+seed_bundles = ["teacher", "student"]
+
+[[defines]]
+name = "files.manage"
+summary = "See everyone's use of Files and set their limits"
+secure_only = true
+seed_bundles = []
+
+[sign_in]
+# who is asking comes from deltd's checked X-DeltOS-* headers only
+method = "forward_auth"
+
+[health]
+probe = "compose"
+target = "files"
+
+[backup]
+# everyone's files and the list of them (docs/files.md §7)
+paths = ["/var/lib/deltos/apps/files/data/data/"]
+
+[participates]
+search = false
+notifications = false
+progress = false

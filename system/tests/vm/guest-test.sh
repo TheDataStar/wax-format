@@ -666,6 +666,73 @@ assert v['you']['curate'] is False and e['author']=='A. Teacher' and e['parts']=
   check "removing Books takes its unit, its image and its data" bash -c "! systemctl is-active --quiet $BU && ! podman image exists localhost/deltos/books/books:$BV && [ ! -e /usr/lib/deltos/apps/books ] && [ ! -e /var/lib/deltos/apps/books ]"
   umount /run/deltos/drives/usb4 2>/dev/null; rmdir /run/deltos/drives/usb4 2>/dev/null
 fi
+# Files (docs/files.md): DeltOS's own app, from a bundle built by
+# system/addons/files/build.sh, signed here with a throwaway key. Only when
+# run.sh was given --files.
+FB=$(ls $S/files/files-*.deltos-addon 2>/dev/null | head -1)
+if [ -n "$FB" ]; then
+  FV=$(basename "$FB" .deltos-addon); FV=${FV#files-}
+  $S/bin/vm_test_addon /root/vm-addon-5 /bin/busybox arm64 --sign "$FB"
+  install -m 0644 /root/vm-addon-5/addon.pub /etc/deltos-vm-test/addon.pub
+  systemctl restart deltos-shelld; until_t 20 test -S /run/deltos/shelld/shelld.sock >/dev/null || true; sleep 1
+  mkdir -p /run/deltos/drives/usb5 && mount --bind -o ro $S/files /run/deltos/drives/usb5
+  JOBW() { local id i=0 j; id=$(echo "$1" | python3 -c 'import json,sys; print(json.load(sys.stdin)["ok"]["job"])') || return 1
+    while [ $i -lt "$2" ]; do j=$(SA "{\"call\":\"job\",\"job\":\"$id\",\"session\":\"$ADMIN_COOKIE\",\"over_https\":true}")
+      echo "$j" | grep -q finished_at && { echo "$j"; return 0; }; i=$((i+5)); sleep 5; done; return 1; }
+  FU=deltos-addon-files-files.service
+  t0=$(date +%s)
+  j=$(JOBW "$(ACTC install_addon "{\"source\":\"drive-usb5/files-$FV.deltos-addon\",\"id\":\"files\",\"version\":\"$FV\",\"accept_unmeasured\":true}")" 1800); echo "# $j" >> "$OUT"
+  info "install_addon of Files took $(( $(date +%s) - t0 )) s"
+  check "Files installs from its signed bundle and runs" bash -c "echo '$j' | grep -q '\"state\":\"done\"' && podman image exists localhost/deltos/files/files:$FV && systemctl is-active --quiet $FU"
+  [ "$(echo "$j" | grep -c '"state":"done"')" = 1 ] || { journalctl -u $FU --no-pager | tail -60 >> "$OUT"; }
+  check "its permissions join the roles: teachers and students keep files, nobody but the admin manages" bash -c "[ \"\$(G $J/admin https /roles)\" = 200 ] && python3 -c \"
+import json; v={r['name']:r['permissions'] for r in json.load(open('$J/admin.out'))['items']}
+assert 'files.use' in v['teacher'] and 'files.use' in v['student'] and 'files.manage' not in v['teacher'] and 'files.manage' not in v['student'], v\""
+  # the student (a new card) and the admin open it
+  code=$(W $J/admin https POST "/classes/5a/members/$STUDENT/sign-in-card" ''); CARD=$(jf $J/admin.out "['code']")
+  rm -f $J/fstu $J/fstu.csrf; code=$(W $J/fstu http POST /session "{\"sign_in_code\":\"$CARD\"}")
+  code=$(W $J/fstu http POST /apps/files/open); FURL=$(jf $J/fstu.out "['url']")
+  rm -f $J/fdoor; $P curl -s --max-time 60 -c $J/fdoor -b $J/fdoor -L "$FURL" -D /tmp/f-stu.head -o /tmp/f-stu.html
+  check "a student opens Files from DeltOS over plain HTTP and lands on its page" bash -c "[ $code = 200 ] && grep -q '<title>Files</title>' /tmp/f-stu.html && grep -qi \"^content-security-policy: default-src 'none'; script-src 'self'\" /tmp/f-stu.head"
+  FS() { $P curl -s --max-time 120 -b $J/fdoor "$@"; }
+  FA() { $P curl -s --max-time 120 --cacert $CA -b $J/fdoor2 "$@"; }
+  FSJ() { FS -o /tmp/f.out -w %{http_code} -H 'Origin: http://files.deltos.lan' -H 'Content-Type: application/json' "$@"; }
+  FAJ() { FA -o /tmp/f.out -w %{http_code} -H 'Origin: https://files.deltos.lan' -H 'Content-Type: application/json' "$@"; }
+  FSP() { FS -o /tmp/f.out -w %{http_code} -H 'Origin: http://files.deltos.lan' -H 'Content-Type: application/octet-stream' "$@"; }
+  export -f FS FA FSJ FAJ FSP
+  code=$(W $J/admin https POST /apps/files/open); FURL2=$(jf $J/admin.out "['url']")
+  rm -f $J/fdoor2; $P curl -s --max-time 60 --cacert $CA -c $J/fdoor2 -b $J/fdoor2 -L "$FURL2" -o /dev/null
+  check "Files knows the student may not manage, and the admin over HTTPS may" bash -c "FS http://files.deltos.lan/api/me | grep -q '\"manage\":false' && FA https://files.deltos.lan/api/me | grep -q '\"manage\":true'"
+  # a 10 MiB file in two parts, as a phone sends it
+  head -c 10485760 /dev/urandom > /tmp/f-big.bin; head -c 8388608 /tmp/f-big.bin > /tmp/f-p1; tail -c +8388609 /tmp/f-big.bin > /tmp/f-p2
+  code=$(FSJ -X POST -d '{"parent":null,"name":"lesson video.bin","size":10485760}' http://files.deltos.lan/api/uploads); FUP=$(jf /tmp/f.out "['upload']['id']")
+  c1=$(FSP -X PUT --data-binary @/tmp/f-p1 "http://files.deltos.lan/api/uploads/$FUP?at=0")
+  c0=$(FSP -X PUT --data-binary @/tmp/f-p2 "http://files.deltos.lan/api/uploads/$FUP?at=0"); r0=$(jf /tmp/f.out "['received']")
+  c2=$(FSP -X PUT --data-binary @/tmp/f-p2 "http://files.deltos.lan/api/uploads/$FUP?at=8388608")
+  c3=$(FSJ -X POST -d '{}' "http://files.deltos.lan/api/uploads/$FUP/done"); FID=$(jf /tmp/f.out "['id']")
+  check "a student puts a 10 MiB file in, in two parts through deltd; a part out of place is told where to start (409)" bash -c "[ $code = 201 ] && [ $c1 = 200 ] && [ $c0 = 409 ] && [ '$r0' = 8388608 ] && [ $c2 = 200 ] && [ $c3 = 200 ] && [ -n '$FID' ]"
+  check "it comes back byte for byte, and by range" bash -c "[ \"\$(FS http://files.deltos.lan/f/$FID/x | sha256sum | cut -c1-64)\" = \"\$(sha256sum /tmp/f-big.bin | cut -c1-64)\" ] && [ \"\$(FS -H 'Range: bytes=8388608-8388623' http://files.deltos.lan/f/$FID/x | od -An -tx1 | tr -d ' \n')\" = \"\$(tail -c +8388609 /tmp/f-big.bin | head -c 16 | od -An -tx1 | tr -d ' \n')\" ]"
+  check "someone else is told the file does not exist (404)" bash -c "[ \"\$(FA -o /dev/null -w %{http_code} https://files.deltos.lan/f/$FID/x)\" = 404 ] && FA https://files.deltos.lan/api/items | python3 -c \"import json,sys; assert json.load(sys.stdin)['items']==[]\""
+  check "a page on another site cannot change anything (403)" bash -c "[ \"\$(FS -o /dev/null -w %{http_code} -X POST -H 'Origin: http://evil.example' -H 'Content-Type: application/json' -d '{\"parent\":null,\"name\":\"x\"}' http://files.deltos.lan/api/folders)\" = 403 ]"
+  code=$(FSJ -X POST -d "{\"item\":$FID}" http://files.deltos.lan/api/links); FTOK=$(jf /tmp/f.out "['token']")
+  check "a link the student makes lets the admin download the file, read-only" bash -c "[ $code = 201 ] && FA https://files.deltos.lan/api/s/$FTOK | grep -q 'lesson video.bin' && [ \"\$(FA https://files.deltos.lan/s/$FTOK/f/$FID/x | sha256sum | cut -c1-64)\" = \"\$(sha256sum /tmp/f-big.bin | cut -c1-64)\" ]"
+  check "only the admin over HTTPS sees everyone's use (the student gets 403)" bash -c "[ \"\$(FS -o /dev/null -w %{http_code} http://files.deltos.lan/api/admin)\" = 403 ] && FA https://files.deltos.lan/api/admin | python3 -c \"import json,sys; v=json.load(sys.stdin); assert any(p['profile']=='$STUDENT' and p['used']==10485760 for p in v['people']) and v['disk']['reserve']>0, v\""
+  check "the admin sets the student a 11 MiB limit and the student's next 2 MiB is refused before a byte is sent (507)" bash -c "[ \"\$(FAJ -X PUT -d '{\"limit\":11534336}' https://files.deltos.lan/api/admin/people/$STUDENT)\" = 200 ] && [ \"\$(FSJ -X POST -d '{\"parent\":null,\"name\":\"more.bin\",\"size\":2097152}' http://files.deltos.lan/api/uploads)\" = 507 ] && grep -q over_limit /tmp/f.out"
+  systemctl restart $FU; until_t 120 bash -c "systemctl is-active --quiet $FU && FS http://files.deltos.lan/api/me | grep -q usage"
+  check "after Files restarts, the file and the limit are still there" bash -c "[ \"\$(FS http://files.deltos.lan/f/$FID/x | sha256sum | cut -c1-64)\" = \"\$(sha256sum /tmp/f-big.bin | cut -c1-64)\" ] && FS http://files.deltos.lan/api/me | grep -q '\"limit\":11534336'"
+  FPID=$(podman inspect -f '{{.State.Pid}}' deltos-files-files 2>/dev/null)
+  { echo "files_app_rss_kib=$(ps -o rss= --ppid $FPID | awk '{s+=$1} END {print s+0}')"
+    echo "files_unit_memory_bytes=$(systemctl show -p MemoryCurrent --value $FU)"
+    echo "files_data_kib=$(du -sk /var/lib/deltos/apps/files/data 2>/dev/null | cut -f1)"
+    echo "files_programs_kib=$(du -sk /usr/lib/deltos/apps/files 2>/dev/null | cut -f1)"
+    echo "files_bundle_bytes=$(stat -c %s "$FB")"; } >> $M
+  grep '^files_' $M | sed 's/^/# /' >> "$OUT"
+  check "Files runs as an unprivileged user from the containers' range, with no capabilities" bash -c "[ \"\$(stat -c %u /proc/$FPID)\" -ge 2147483647 ] && grep -q '^CapEff:[[:space:]]*0000000000000000' /proc/$FPID/status"
+  r=$(ACTC remove_addon '{"id":"files","keep_data":false}'); j=$(echo "$r" | grep -q '"job"' && JOBW "$r" 900 || echo "$r"); echo "# $j" >> "$OUT"
+  check "removing Files takes its unit, its image and its data" bash -c "! systemctl is-active --quiet $FU && ! podman image exists localhost/deltos/files/files:$FV && [ ! -e /usr/lib/deltos/apps/files ] && [ ! -e /var/lib/deltos/apps/files ]"
+  rm -f /tmp/f-big.bin /tmp/f-p1 /tmp/f-p2
+  umount /run/deltos/drives/usb5 2>/dev/null; rmdir /run/deltos/drives/usb5 2>/dev/null
+fi
 r=$(ACTC remove_addon '{"id":"platform","keep_data":false}'); j=$(echo "$r" | grep -q '"job"' && JOBL "$r" || echo "$r"); echo "# $j" >> "$OUT"
 check "its permission leaves the role editor's list and every role with it" bash -c "[ \"\$(G $J/admin https /roles)\" = 200 ] && ! grep -q vmweb.use $J/admin.out"
 check "and then the platform add-on" bash -c "[ ! -e /usr/lib/deltos/apps/platform ]"

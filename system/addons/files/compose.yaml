@@ -1,0 +1,17 @@
+# Files (docs/files.md): DeltOS's own app, one static program. deltd reaches
+# it on loopback; the list of files is one SQLite file and their bytes plain
+# files beside it, both in its data volume.
+services:
+  files:
+    image: files
+    command: ["/deltos-files", "--listen", "0.0.0.0:8099", "--data", "/data"]
+    ports: ["8099"]
+    volumes: ["data:/data"]
+    healthcheck:
+      test: ["CMD", "/deltos-files", "check", "127.0.0.1:8099"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+volumes:
+  data:
