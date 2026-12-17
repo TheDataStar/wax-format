@@ -64,9 +64,7 @@ sent as `application/octet-stream`, everything else as JSON.
   (`Content-Security-Policy: default-src 'none'; img-src 'self';
   media-src 'self'; style-src 'unsafe-inline'; sandbox`, without `sandbox` for
   PDF, which a browser's viewer would refuse), so an HTML or SVG file someone
-  put in cannot run on the hub's address. A folder can also be downloaded as
-  one `.zip` (stored, not compressed: phones' photos and videos are already
-  compressed and the box's processor is small).
+  put in cannot run on the hub's address.
 
 ## 4. Putting files in
 
@@ -114,7 +112,10 @@ go.
 A person makes a **link** to one of their files or folders and gives it to
 someone (says it, sends it, puts it in a wiki page). Anyone who may open
 Files on the same hub can open the link: **read and download only**, a shared
-folder with its folders inside. The link is 128 random bits, kept hashed; the
+folder with its folders inside. `deltd` lets a browser into an add-on only
+through DeltOS (`addon-platform.md` §15), so a link opens in a browser that
+has opened Files from DeltOS, and Files' Links page has a box to paste one
+into. The link is 128 random bits, kept hashed; the
 owner sees their links, with what each points to, and can **stop** one; a
 link stops by itself when what it points to is deleted. Links are not opened by
 anyone outside the hub's people (Guest does not hold `files.use`).
@@ -143,7 +144,26 @@ As for Wiki: `system/addons/files/build.sh ARCH OUTDIR`, the manifest
 file downloaded whole and by range, is refused another student's file (`404`),
 is refused over the limit, makes a link that another student opens, sets a
 limit as the admin over HTTPS (refused over HTTP), restarts the app with every
-file kept, checks it runs unprivileged, and removes it.
+file kept, checks it runs unprivileged, and removes it. The page itself (folders,
+uploads that carry on after a cut, renaming, moving, links, the Bin, Manage) is
+checked in Chromium against the real program.
+
+Measured on the emulated 2 GB `aarch64` box (2026-12-17, VM recipe 354/354,
+with a 10 MiB file kept):
+
+| What | Figure |
+|---|---|
+| The app's resident memory | 2,952 KiB |
+| Its unit's memory | 0.9 MiB |
+| Bundle | 4,669,440 bytes |
+| Installed programs | 4,580 KiB |
+| Data after the checks | 10,448 KiB (the 10 MiB file and its list) |
+| Install | 91 s (emulated, image load) |
+
+As for the other add-ons these stay `provisional` until a real board, so the
+manifest still says `open` and the fit check says "cannot tell". Uploads were
+sent through `deltd` on the emulated box, not timed: speed waits for a real
+board and a real Wi-Fi.
 
 ## 9. Build order
 
@@ -151,4 +171,4 @@ file kept, checks it runs unprivileged, and removes it.
 |---|---|
 | 48 | This design; `deltos-files` built and tested (files, folders, Bin, parts, limits, links, safe opening, the Manage page) |
 | 49 | The bundle, the manifest, the emulated box, figures |
-| later | Sharing with a class or named people (needs `deltd` to tell add-ons a person's class); the desktop's own files (WebDAV, so a laptop's file manager opens Files); photos backed up from a phone |
+| later | A folder downloaded as one `.zip`; sharing with a class or named people (needs `deltd` to tell add-ons a person's class); the desktop's own files (WebDAV, so a laptop's file manager opens Files); photos backed up from a phone |

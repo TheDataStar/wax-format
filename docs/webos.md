@@ -325,3 +325,20 @@ The QR check needs a QR reader: Python with `zxing-cpp` and `Pillow`, named by `
     tablet layout) is in Settings' Appearance and Accessibility only, and the
     shelf's quick-settings button is gone. Continue reading and the packs the
     admin put first now head Library.
+48. **Files** (2026-12-17, Commander's DeltOS Hub: every person their own
+    space, cloud storage first): the fourth add-on of our own
+    (`crates/deltos-files`, Track H's H5, `docs/files.md`): each person's own
+    files and folders at `files.deltos.lan`, put in from any device in parts
+    of 8 MiB (so a cut-off upload carries on, and no request outlasts
+    `deltd`'s 60 s), opened in place when a browser can show them safely and
+    downloaded otherwise, a Bin kept 30 days, read-only links for others on
+    the hub, a limit per person (1 GiB unless the admin says otherwise) and
+    a reserve the box always keeps free, with a Manage page for the admin
+    over HTTPS.
+49. **The Files bundle** (2026-12-17): one static program as a one-program
+    image, built by `system/addons/files/build.sh`; the emulated box installs
+    it, puts a 10 MiB file in through `deltd` in two parts, gets it back whole
+    and by range, refuses it to anyone else, opens it through a link, sets a
+    limit as the admin over HTTPS and refuses the next upload before a byte
+    is sent, restarts and measures it (`docs/files.md` §8; about 2.9 MiB
+    resident).
