@@ -309,3 +309,19 @@ The QR check needs a QR reader: Python with `zxing-cpp` and `Pillow`, named by `
     books), shelld gives it only those and Box settings offers only those;
     the emulated box installs Books, gives it a folder as books, reads,
     listens, hides, restarts and measures it (`docs/books.md` §4, §7).
+46. **E-reader apps** (2026-12-11): Books' OPDS catalogue reached with an
+    app key (`docs/books.md` §9, `docs/addon-platform.md` §18).
+47. **A clean desktop** (2026-12-17, Commander's review of the demo): the
+    desktop keeps nothing fixed to it (the clock, Continue reading, Your
+    library and Apps cards are gone; apps open from the shelf, the launcher
+    and search; a phone's home is its apps). **Notifications** have their own
+    bell in the top bar, apart from Box settings: what needs the admin (the
+    same list as the Overview's Needs you, each opening its section), the
+    admin's notice to everyone (read once the panel is opened), a guest's
+    note and what the screen said earlier; the bell counts what is new. The
+    **name at the top right** holds only the person: who they are, their
+    account, their bookmarks and notes, Sign out. The look of this device
+    (dark or light, larger text, colour-blind, less motion, solid panels,
+    tablet layout) is in Settings' Appearance and Accessibility only, and the
+    shelf's quick-settings button is gone. Continue reading and the packs the
+    admin put first now head Library.

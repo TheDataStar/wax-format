@@ -2,8 +2,9 @@
 // packs open to Guest; the box decides that, not this screen.
 import { h, fill, initials } from "../dom.js";
 import { icon } from "../icons.js";
-import { t, languageName, bytesText } from "../i18n.js";
-import { loadPacks, openPage, packColour, ctx } from "../shell.js";
+import { t, languageName, bytesText, agoText } from "../i18n.js";
+import { loadPacks, openPage, packColour, packName, ctx } from "../shell.js";
+import { get } from "../api.js";
 
 export async function mount(win) {
   win.app.width = 960;
@@ -12,7 +13,23 @@ export async function mount(win) {
   const grid = h("div.packs", { "aria-busy": "true" }, Array.from({ length: 6 }, () => h("div.skel")));
   const foot = h("div.foot");
   const reload = h("button.ibtn", { type: "button", "aria-label": t("library.reload"), "data-tip": t("library.reload"), onclick: () => draw(true) }, icon("reload"));
-  fill(win.body, h("div.pane", h("div.tool", find, h("span.sp"), reload), h("div.scroll", h("div", { style: { "margin-bottom": "12px" } }, langs), grid), foot));
+  // what the admin put first for everyone, and where this person left off
+  // (once on the home screen; the desktop now keeps nothing fixed to it)
+  const top = h("div.libtop");
+  fill(win.body, h("div.pane", h("div.tool", find, h("span.sp"), reload), h("div.scroll", top, h("div", { style: { "margin-bottom": "12px" } }, langs), grid), foot));
+  const row = (pack, path, title, sub) => h("button.row", { type: "button", onclick: (e) => openPage(pack, path, e.currentTarget) },
+    h("span.cov.sm", { style: { "--c": packColour(pack) } }, initials(packName(pack))), h("span.tx", h("b", title), h("small", sub)));
+  async function drawTop() {
+    const [home, hist] = await Promise.all([
+      get("/home").catch(() => ({})),
+      ctx.session.guest ? Promise.resolve({}) : get("/me/history?limit=3").catch(() => ({})),
+    ]);
+    const first = (home.featured || []).map((id) => ctx.packs.find((p) => p.archive_uuid === id)).filter(Boolean);
+    const recent = hist.items || [];
+    fill(top,
+      recent.length ? h("section", h("h3", t("home.continue")), h("div.rows.two", recent.map((v) => row(v.pack, v.path, v.title || v.path, `${packName(v.pack)} · ${agoText(v.visited_at / 1000)}`)))) : null,
+      first.length ? h("section", h("h3", t("library.startHere")), h("div.rows.two", first.map((p) => row(p.archive_uuid, null, p.name, t("pack.pages", { n: p.live_entry_count || 0 }))))) : null);
+  }
   let lang = "";
   find.addEventListener("input", () => render());
 
@@ -45,7 +62,8 @@ export async function mount(win) {
   }
 
   await draw(true);
-  win.onArg = () => draw(true);
+  drawTop();
+  win.onArg = () => { draw(true); drawTop(); };
 }
 
 export { bytesText };

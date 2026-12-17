@@ -7,6 +7,7 @@ import { t, languages, languageName, setLanguage } from "../i18n.js";
 import { del, api, ApiError } from "../api.js";
 import * as prefs from "../prefs.js";
 import { ctx, toast } from "../shell.js";
+import * as wm from "../wm.js";
 
 const SECTIONS = ["appearance", "access", "language", "account", "device"];
 
@@ -38,7 +39,10 @@ export function mount(win, arg) {
       body.append(h("h2", t("settings.appearance")), h("p", t("settings.appearance.more")),
         h("div.choices", choice("dark", t("theme.dark")), choice("light", t("theme.light"))),
         toggleRow(t("qs.cb"), t("settings.cb.more"), !!p.colourblind, (v) => { prefs.set("colourblind", v); draw(); }),
-        toggleRow(t("qs.flat"), t("settings.flat.more"), !!p.flat, (v) => { prefs.set("flat", v); draw(); }));
+        toggleRow(t("qs.flat"), t("settings.flat.more"), !!p.flat, (v) => { prefs.set("flat", v); draw(); }),
+        wm.S.mode !== "phone" || wm.S.forceTablet
+          ? toggleRow(t("qs.tablet"), t("settings.tablet.more"), wm.S.mode === "tablet", (v) => { wm.S.forceTablet = v; wm.computeMode(); draw(); })
+          : null);
     } else if (cur === "access") {
       body.append(h("h2", t("settings.access")),
         toggleRow(t("qs.large"), t("settings.large.more"), p.text === "large", (v) => { prefs.set("text", v ? "large" : "normal"); draw(); }),
