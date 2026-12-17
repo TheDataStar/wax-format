@@ -58,7 +58,7 @@ function watch(page, label) {
 
 async function signInWithCard(page, code) {
   await page.goto(HOME + "#card=" + encodeURIComponent(code));
-  await page.waitForSelector("#homein .widget", { timeout: 15000 });
+  await page.waitForSelector("#meBtn .avatar", { timeout: 15000 });
 }
 
 const shot = (page, name) => page.screenshot({ path: path.join(SHOTS, name) });
@@ -137,8 +137,19 @@ await step("laptop", async () => {
   check("the card's code is wiped from the address bar", !page.url().includes("card="), page.url());
   check("the top bar says DeltOS at the top left", (await page.textContent("#brandBtn")).trim() === "DeltOS");
   check("dark is the default look", (await page.getAttribute("html", "data-theme")) === "dark");
-  await page.waitForSelector("#homein .rows .row");
+  await page.waitForTimeout(300);
   await shot(page, "02-home-dark.png");
+  // the desktop keeps nothing fixed to it: apps open from the shelf, the launcher and search
+  check("the desktop holds no fixed panels", !(await page.isVisible("#home")) && (await page.locator(".widget").count()) === 0);
+  // the name at the top right is the person's own: no display switches there
+  await page.click("#meBtn");
+  const me = await page.textContent("#qs");
+  check("the name menu holds the person and their account only", me.includes("Chidi") && me.includes("Sign out") && !/Dark mode|Larger text|Solid panels|Less motion|Colour-blind/.test(me), me);
+  await page.keyboard.press("Escape");
+  check("Notifications have their own bell in the top bar, apart from Box settings", await page.isVisible("#noteBtn"));
+  await page.click("#noteBtn");
+  check("and say there is nothing new for a student on a new box", (await page.textContent("#notes")).includes("Nothing new"));
+  await page.keyboard.press("Escape");
 
   await page.click('[data-shelf="library"]');
   await page.waitForSelector(".win.front .pack");
@@ -212,13 +223,13 @@ await step("laptop", async () => {
   check("a pack cannot reach the box API", out.includes("api=blocked"), out);
   check("a pack keeps no cookie", out.includes("cookie=none") || out.includes("cookie=blocked"), out);
 
-  // light theme from quick settings, then a reload keeps it and the session
-  await page.click("#qsBtn");
-  await page.locator("#qs .tile", { hasText: "Dark mode" }).click();
-  check("quick settings switch to light", (await page.getAttribute("html", "data-theme")) === "light");
-  await page.keyboard.press("Escape");
+  // light theme from Settings, then a reload keeps it and the session
+  await page.click('[data-shelf="settings"]');
+  await page.locator(".win.front .choice", { hasText: "Light" }).click();
+  check("Settings switch to light", (await page.getAttribute("html", "data-theme")) === "light");
+  await page.locator(".win.front .wc.x").click();
   await page.reload();
-  await page.waitForSelector("#homein .widget");
+  await page.waitForSelector("#meBtn .avatar");
   check("after a reload the person is still signed in and light is kept on this device", (await page.getAttribute("html", "data-theme")) === "light");
   await page.click('[data-shelf="settings"]');
   await page.waitForSelector(".win.front .choice");
@@ -349,7 +360,7 @@ await step("laptop", async () => {
   check("and the add-on's door is shut: the box's own page, not the add-on", ra.status() === 403 && (await p2.textContent("body")).includes("signed out"), ra.status());
   await p2.close();
   await page.click("text=Sign in again on this device");
-  await page.waitForSelector("#homein .widget");
+  await page.waitForSelector("#meBtn .avatar");
   check("the remembered device signs the same person in again without the card", (await page.textContent("#meBtn")).includes("Chidi"));
   done();
   await ctx.close();
@@ -404,11 +415,11 @@ await step("teacher", async () => {
   await page.waitForSelector("#pw");
   await page.fill("#pw", state.teacher.password);
   await page.click("form button[type=submit]");
-  await page.waitForSelector("#homein .widget");
+  await page.waitForSelector("#meBtn .avatar");
   check("over HTTPS the teacher signs in, and the top bar shows the secure connection", (await page.textContent("#connChip")).includes("Secure"));
   await page.click("#brandBtn");
   check("a teacher is not offered Box settings", (await page.locator("#brandmenu button", { hasText: "Box settings" }).count()) === 0);
-  check("and the top bar marks nothing for a teacher to do about the box", !(await page.isVisible("#needsBtn")));
+  check("and the top bar marks nothing for a teacher to do about the box", !(await page.isVisible("#noteCount")));
   await page.locator("#brandmenu button", { hasText: "About this box" }).click();
   await page.waitForSelector(".win.front .kv");
   await page.waitForTimeout(300);
@@ -481,7 +492,7 @@ await step("teacher", async () => {
   const sp = await sctx.newPage();
   const sdone = watch(sp, "student");
   await sp.goto(signInUrl);
-  await sp.waitForSelector("#homein .widget", { timeout: 15000 });
+  await sp.waitForSelector("#meBtn .avatar", { timeout: 15000 });
   check("the new card signs the student in", (await sp.textContent("#meBtn")).includes("Aiko"));
   await sp.click('#tabs [data-tab="apps"]');
   await sp.locator("#launcher .app", { hasText: "Classroom" }).first().click();
@@ -520,7 +531,7 @@ await step("admin", async () => {
   await page.waitForSelector("#pw");
   await page.fill("#pw", state.admin.password);
   await page.click("form button[type=submit]");
-  await page.waitForSelector("#homein .widget");
+  await page.waitForSelector("#meBtn .avatar");
   // an add-on only for admins over the secure connection opens over HTTPS
   await page.click("#launchBtn");
   await page.waitForSelector("#launcher:not([hidden]) .app");
@@ -560,9 +571,15 @@ await step("admin", async () => {
   await shot(page, "17-admin-overview.png");
   // the same needs, marked in the top bar wherever the admin is (stage 31)
   const needRows = () => page.locator(`${W} section.card2:has(h3:text-is('Needs you')) .lico.warn`).count();
-  const mark = async () => ((await page.locator("#needsBtn:visible").textContent().catch(() => "")) || "").trim();
+  const mark = async () => {
+    await page.click("#noteBtn");
+    const n = await page.locator("#notes .row.need").count();
+    await page.keyboard.press("Escape");
+    return n;
+  };
   const n1 = await needRows();
-  check("the top bar marks how many things need the admin, the same as the Overview's Needs you", n1 > 0 && (await mark()) === String(n1) && /need/.test(await page.getAttribute("#needsBtn", "aria-label")), `${n1} vs ${await mark()}`);
+  await page.waitForFunction(() => !document.querySelector("#noteCount").hidden);
+  check("Notifications list what needs the admin, the same as the Overview's Needs you, and the bell counts them", n1 > 0 && (await mark()) === n1 && (await page.getAttribute("#noteBtn", "aria-label")).startsWith("Notifications: "), `${n1} vs ${await mark()}`);
 
   // a change the box wants the password for: answer the prompt if it comes
   let asked = 0;
@@ -943,9 +960,15 @@ await step("admin", async () => {
   await shot(page, "33-admin-home.png");
   const home2 = await ctx.newPage();
   await home2.goto("https://home.deltos.lan/");
-  await home2.waitForSelector("#homein .widget.featured", { timeout: 15000 });
-  const firstFeatured = (await home2.locator("#homein .widget.featured .row b").first().textContent()).trim();
-  check("everyone's home screen shows the notice and the packs put first, Solar System first", (await home2.textContent("#homein .widget.notice")).includes("closes at 4") && firstFeatured === "The Solar System", firstFeatured);
+  await home2.waitForSelector("#meBtn .avatar", { timeout: 15000 });
+  await home2.waitForFunction(() => !document.querySelector("#noteCount").hidden);
+  await home2.click("#noteBtn");
+  const notes2 = await home2.textContent("#notes");
+  await home2.keyboard.press("Escape");
+  await home2.click('[data-shelf="library"]');
+  await home2.waitForSelector(".win.front .libtop .row");
+  const firstFeatured = (await home2.locator(".win.front .libtop section:has(h3:text-matches('^Put first')) .row b").first().textContent()).trim();
+  check("everyone gets the notice in Notifications, and Library shows the packs put first, Solar System first", notes2.includes("closes at 4") && firstFeatured === "The Solar System", `${firstFeatured} | ${notes2.slice(0, 200)}`);
   await shot(home2, "34-home-featured.png");
   await home2.close();
 
@@ -1114,7 +1137,7 @@ await step("admin", async () => {
   check("the overview now shows the last backup and nothing needing the admin", !ov2.includes("never been backed up"));
   check("Wi-Fi and the backup count as set up now: 4 of 6", ov2.includes("Finish setting up, 4 of 6 done"), ov2.slice(0, 300));
   const n2 = await needRows();
-  check("the top bar's mark follows: fewer things need the admin after the backup, gone when nothing does", n2 < n1 && (n2 ? (await mark()) === String(n2) : !(await page.isVisible("#needsBtn"))), `${n2} vs ${await mark()}`);
+  check("Notifications follow: fewer things need the admin after the backup", n2 < n1 && (await mark()) === n2, `${n2} vs ${await mark()}`);
   done();
   await ctx.close();
 });

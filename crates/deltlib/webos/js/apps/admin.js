@@ -347,9 +347,10 @@ const PAGES = {
       ["admin.setup.backup", !!lastBackup, () => go("backups")],
     ].filter(([, done]) => done != null);
     const todo = steps.filter(([, done]) => !done).length;
-    const needs = needsOf({ status, services: svcList, clock, lastBackup, mayBackUp: holds("backup.manage") })
+    const needsRaw = needsOf({ status, services: svcList, clock, lastBackup, mayBackUp: holds("backup.manage") });
+    const needs = needsRaw
       .map((n) => [t(n.key, n.args.why ? { ...n.args, why: t(n.args.why) } : n.args), n.section]);
-    shownNeeds(needs.length);
+    shownNeeds(needsRaw);
     return [
       head(t("admin.overview")),
       todo ? card(t("admin.setup", { done: steps.length - todo, n: steps.length }),
