@@ -32,12 +32,15 @@ export function openApp(id, arg = null, fromEl = null, forceNew = false) {
  * the box gives for this person (docs/addon-platform.md §9). The tab is
  * opened at once, while the tap still counts, and sent on when the code comes.
  */
-async function openAddon(a) {
+async function openAddon(a, at = "") {
   const tab = window.open("", "_blank");
   try {
     const r = await post(`/apps/${encodeURIComponent(a.addon.id)}/open`);
-    if (tab) { tab.opener = null; tab.location.href = r.url; return; }
-    toast(t("addon.blocked", { name: a.addon.name }), { action: { label: t("addon.open", { name: a.addon.name }), run: () => window.open(r.url, "_blank", "noopener") } });
+    // a place inside the add-on rides along as the fragment, which the
+    // browser keeps across the box's redirect to the add-on's start page
+    const url = r.url + (at.startsWith("#") ? at : "");
+    if (tab) { tab.opener = null; tab.location.href = url; return; }
+    toast(t("addon.blocked", { name: a.addon.name }), { action: { label: t("addon.open", { name: a.addon.name }), run: () => window.open(url, "_blank", "noopener") } });
   } catch (e) {
     tab?.close();
     toast(t("addon.failed", { name: a.addon.name }), { more: e.detail || e.title || "", error: true });
@@ -97,6 +100,7 @@ export function start(root, session) {
   if (session.kiosk) boxScreen();
   watchNeeds();
   watchNotice();
+  watchApps();
 }
 
 // ---------- what needs the admin, wherever they are (webos.md stage 31) ----------
@@ -455,7 +459,26 @@ async function watchNotice() {
   updateBell();
 }
 
-function unread() { return needList.length + (notice && seenNotice() !== notice ? 1 : 0) + (ctx.session.guest && !guestSeen ? 1 : 0); }
+// What is new in the add-ons this person uses (docs/messages.md §2.3): the
+// box asks each one that takes part, as this person, every minute while the
+// page is in front and whenever the bell is opened.
+const APPS_EVERY_MS = 60000;
+let appNotes = [];
+async function checkApps() {
+  if (document.hidden || ctx.session?.guest) return;
+  try { appNotes = (await get("/notifications", { quiet401: true }))?.apps || []; } catch { return; }
+  updateBell();
+  if (!$("#notes")?.hidden) renderNotes(false);
+}
+function watchApps() {
+  if (ctx.session?.guest) return;
+  checkApps();
+  setInterval(checkApps, APPS_EVERY_MS);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) checkApps(); });
+}
+const appCount = () => appNotes.reduce((n, a) => n + (a.count || 0), 0);
+
+function unread() { return appCount() + needList.length + (notice && seenNotice() !== notice ? 1 : 0) + (ctx.session.guest && !guestSeen ? 1 : 0); }
 let guestSeen = false;
 
 function updateBell() {
@@ -469,16 +492,25 @@ function updateBell() {
   $("#noteBtn").classList.toggle("warn", needList.length > 0);
 }
 
-function renderNotes() {
+function renderNotes(ask = true) {
+  if (ask) checkApps();
   const sec = (title, kids) => kids.length ? h("section", h("h3", title), h("div.rows", kids)) : null;
   const needs = needList.map((n) => h("button.row.need", { type: "button", onclick: () => { closePanels(); openApp("admin", n.section); } },
     h("span.lico.warn", icon("warn")),
     h("div.tx", h("b", t(n.key, n.args.why ? { ...n.args, why: t(n.args.why) } : n.args)), h("small", t("notes.open"))), icon("fwd")));
+  const fromApps = appNotes.filter((a) => a.count > 0).map((a) => {
+    const app = byId["addon:" + a.id];
+    const go = (at) => { closePanels(); if (app) openAddon(app, at); };
+    return sec(t("notes.app", { name: a.name, n: a.count }), a.items.map((it) =>
+      h("button.row", { type: "button", onclick: () => go(it.open.replace(/^\/(?=#)/, "")) },
+        h("span.lico", icon("chat")),
+        h("div.tx", h("b", it.title), h("p", it.body), h("small", agoText(it.at))), icon("fwd"))));
+  });
   const fromAdmin = notice ? [h("div.row.static", h("span.lico", icon("note")), h("div.tx", h("p", notice)))] : [];
   const guest = ctx.session.guest ? [h("div.row.static", h("span.lico", icon("info")), h("div.tx", h("b", t("home.guest")), h("p", t("home.guest.more"))))] : [];
   const earlier = said.map((x) => h("div.row.static", h("span.lico" + (x.error ? ".warn" : ""), icon(x.error ? "warn" : "info")),
     h("div.tx", h("b", x.text), h("small", [x.more, agoText(x.at)].filter(Boolean).join(" · ")))));
-  const parts = [sec(t("notes.box"), needs), sec(t("notes.fromAdmin"), fromAdmin), sec(t("notes.guest"), guest), sec(t("notes.earlier"), earlier)].filter(Boolean);
+  const parts = [sec(t("notes.box"), needs), ...fromApps, sec(t("notes.fromAdmin"), fromAdmin), sec(t("notes.guest"), guest), sec(t("notes.earlier"), earlier)].filter(Boolean);
   fill($("#notes"), h("div.notes-in", h("h2", t("notes")), parts.length ? parts : h("p.muted.none", t("notes.none"))));
   // opened: the notice and the guest note are read; what needs the admin stays until it is dealt with
   if (notice) { try { localStorage.setItem(SEEN_KEY, notice); } catch { /* this browser keeps nothing */ } }

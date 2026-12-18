@@ -347,6 +347,21 @@ await step("laptop", async () => {
   await shot(tab, "42-addon-open.png");
   await tab.close();
 
+  // the bell asks the add-ons that take part what is new for this person,
+  // and opens the add-on at the place an item names (docs/messages.md §2.3)
+  fs.writeFileSync(path.join(DIR, "addon-news"), "");
+  await page.click("#noteBtn");
+  await page.waitForSelector("#notes h3:has-text('Class notes')");
+  const appNews = await page.textContent("#notes");
+  check("the bell shows what is new in an add-on, as the add-on said it", appNews.includes("Class notes: 2 new") && appNews.includes("Bring your notes on rivers") && appNews.includes("Trip forms by Friday"), appNews);
+  check("and counts it on the bell", (await page.getAttribute("#noteBtn", "aria-label")).includes("2"), await page.getAttribute("#noteBtn", "aria-label"));
+  await shot(page, "43-bell-addon.png");
+  const [news] = await Promise.all([ctx.waitForEvent("page"), page.locator("#notes .row", { hasText: "Bring your notes" }).click()]);
+  await news.waitForSelector("#who");
+  check("an item opens the add-on in a new tab at the place it names", news.url() === "http://notes.deltos.lan/#/c/7", news.url());
+  await news.close();
+  fs.unlinkSync(path.join(DIR, "addon-news"));
+
   // sign out shuts this person's pack addresses in this browser
   const packUrl = fr.url();
   await page.click("#brandBtn");

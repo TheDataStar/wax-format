@@ -357,3 +357,13 @@ The QR check needs a QR reader: Python with `zxing-cpp` and `Pillow`, named by `
     `GET /notifications` for the bell (`docs/addon-platform.md` §19). Its
     bundle (`system/addons/messages/build.sh`) is installed, used through
     `deltd` and measured on the emulated box. The page itself is stage 51.
+51. **Messages, the page, and the bell** (2026-12-18): the Messages page
+    (`crates/deltos-messages/web/`): conversations beside the open one (one
+    at a time on a phone), bubbles, replies quoted, links, changed and
+    removed messages, "Seen", groups made and run, blocking, reports and
+    moderators' Reports over HTTPS, all live by long poll
+    (`docs/messages.md` §12). The bell asks the box what is new in the
+    add-ons that take part (every minute while in front and when opened),
+    counts it, lists each add-on's newest items, and opens the add-on at
+    the item's place through its one-time code (the place rides as the
+    address's fragment). Browser check 188/188.

@@ -181,6 +181,7 @@ button.row:hover { border-color: var(--line-strong); }
 .notes-in h2 { margin: 2px 4px 10px; font: 600 15px/1.3 var(--ui); }
 .notes-in h3, .libtop h3 { margin: 12px 4px 8px; font: 600 12px/1.3 var(--ui); color: var(--ink-2); }
 .notes-in .none { margin: 8px 4px 12px; }
+.notes-in .tx p { margin: 2px 0; }
 .row.static p { margin: 2px 0 0; white-space: pre-wrap; font-size: 13px; }
 .row.static small { white-space: normal; }
 .menu-panel { left: 8px; top: calc(var(--top) + 4px); width: 280px; padding: 6px; }
