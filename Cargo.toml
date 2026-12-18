@@ -21,6 +21,7 @@ members = [
     "crates/deltos-books",
     "crates/deltos-files",
     "crates/deltos-messages",
+    "crates/deltos-mail",
 ]
 exclude = ["fuzz", "crates/delt-desktop-app", "crates/wss-desktop-app"]
 resolver = "2"

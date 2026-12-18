@@ -180,18 +180,20 @@ fn profile_arch_and_gpu_are_compared() {
     );
     assert!(matches!(f.blockers[0], Blocker::Profile { .. }), "{f:#?}");
 
-    let mail = addon("mail.toml");
+    // an add-on that asks for a community hub, on the minimum box
+    let mut big = addon("mail.toml");
+    big.min_profile = deltos_apps::manifest::Profile::CommunityHub;
     let f = check(
         &min_spec(),
         &measured_base(1 << 20),
-        &[addon("platform.toml"), mail],
+        &[addon("platform.toml"), big],
         20 * GIB,
     );
     assert!(
         f.blockers
             .iter()
             .any(|b| matches!(b, Blocker::Profile { app, .. } if app == "mail")),
-        "mail needs community_hub"
+        "an add-on for a community hub does not fit a classroom box"
     );
 
     let mut x86 = addon("platform.toml");

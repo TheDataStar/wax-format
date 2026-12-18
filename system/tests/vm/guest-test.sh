@@ -827,6 +827,101 @@ import json,sys; r=json.load(sys.stdin)['reports']; assert len(r)==1 and r[0]['m
   rm -f /tmp/m-wait.json /tmp/m-wait.ms /tmp/m.out
   umount /run/deltos/drives/usb6 2>/dev/null; rmdir /run/deltos/drives/usb6 2>/dev/null
 fi
+# Email (docs/mail.md): DeltOS's own app, from a bundle built by
+# system/addons/mail/build.sh, signed here with a throwaway key. Only when
+# run.sh was given --mail.
+EB=$(ls $S/mail/mail-*.deltos-addon 2>/dev/null | head -1)
+if [ -n "$EB" ]; then
+  EV=$(basename "$EB" .deltos-addon); EV=${EV#mail-}
+  $S/bin/vm_test_addon /root/vm-addon-7 /bin/busybox arm64 --sign "$EB"
+  install -m 0644 /root/vm-addon-7/addon.pub /etc/deltos-vm-test/addon.pub
+  systemctl restart deltos-shelld; until_t 20 test -S /run/deltos/shelld/shelld.sock >/dev/null || true; sleep 1
+  mkdir -p /run/deltos/drives/usb7 && mount --bind -o ro $S/mail /run/deltos/drives/usb7
+  JOBW() { local id i=0 j; id=$(echo "$1" | python3 -c 'import json,sys; print(json.load(sys.stdin)["ok"]["job"])') || return 1
+    while [ $i -lt "$2" ]; do j=$(SA "{\"call\":\"job\",\"job\":\"$id\",\"session\":\"$ADMIN_COOKIE\",\"over_https\":true}")
+      echo "$j" | grep -q finished_at && { echo "$j"; return 0; }; i=$((i+5)); sleep 5; done; return 1; }
+  EU=deltos-addon-mail-mail.service
+  t0=$(date +%s)
+  j=$(JOBW "$(ACTC install_addon "{\"source\":\"drive-usb7/mail-$EV.deltos-addon\",\"id\":\"mail\",\"version\":\"$EV\",\"accept_unmeasured\":true}")" 1800); echo "# $j" >> "$OUT"
+  info "install_addon of Email took $(( $(date +%s) - t0 )) s"
+  check "Email installs from its signed bundle and runs" bash -c "echo '$j' | grep -q '\"state\":\"done\"' && podman image exists localhost/deltos/mail/mail:$EV && systemctl is-active --quiet $EU"
+  [ "$(echo "$j" | grep -c '"state":"done"')" = 1 ] || { journalctl -u $EU --no-pager | tail -60 >> "$OUT"; }
+  check "Email's permissions join the roles: students write, teachers write to anyone and moderate" bash -c "[ \"\$(G $J/admin https /roles)\" = 200 ] && python3 -c \"
+import json; v={r['name']:r['permissions'] for r in json.load(open('$J/admin.out'))['items']}
+assert 'mail.use' in v['student'] and 'mail.anyone' not in v['student'] and 'mail.moderate' not in v['student'], v
+assert all(p in v['teacher'] for p in ('mail.use','mail.anyone','mail.moderate')), v\""
+  # a classmate for the student, and a student of another class
+  code=$(W $J/admin https POST /profiles '{"display_name":"Dina","kind":"passwordless","class_or_group":"5a","roles":[{"role":"student"}]}'); DINA=$(jf $J/admin.out "['profile_id']")
+  code2=$(W $J/admin https POST /profiles '{"display_name":"Eko","kind":"passwordless","class_or_group":"6c","roles":[{"role":"student"}]}'); EKO=$(jf $J/admin.out "['profile_id']")
+  check "the admin adds a classmate (5a) and a student of another class (6c) for Email" bash -c "[ $code = 201 ] && [ $code2 = 201 ]"
+  EPORT=$(python3 -c "import json; print([a for a in json.load(open('/etc/deltos/addon-routes.json'))['apps'] if a['id']=='mail'][0]['port'])")
+  until_t 90 bash -c "curl -s --max-time 5 http://127.0.0.1:$EPORT/.deltos/directory | grep -q '\"digest\":\"[0-9a-f]\{64\}\"'"
+  check "deltd sends Email the box's people, and it holds them" bash -c "curl -s --max-time 5 http://127.0.0.1:$EPORT/.deltos/directory | grep -q '\"digest\":\"[0-9a-f]\{64\}\"'"
+  check "a browser cannot reach Email's /.deltos/ paths through deltd" bash -c "[ \"\$($P curl -s -o /dev/null -w %{http_code} --max-time 10 http://mail.deltos.lan/.deltos/directory)\" != 200 ]"
+  esignin() { local who=$1 jar=$2 door=$3 card url
+    W $J/admin https POST "/classes/5a/members/$who/sign-in-card" '' >/dev/null; card=$(jf $J/admin.out "['code']")
+    # a new card replaces the student's earlier one, which later checks use
+    [ "$who" = "$STUDENT" ] && CARD=$card
+    rm -f "${J:?}/${jar:?}" "${J:?}/${jar:?}.csrf"; W $J/$jar http POST /session "{\"sign_in_code\":\"$card\"}" >/dev/null
+    W $J/$jar http POST /apps/mail/open >/dev/null; url=$(jf $J/$jar.out "['url']")
+    rm -f "${J:?}/${door:?}"; $P curl -s --max-time 60 -c $J/$door -b $J/$door -L "$url" -D /tmp/e-$jar.head -o /tmp/e-$jar.html; }
+  esignin "$STUDENT" eama edoora
+  esignin "$DINA" edina edoorb
+  check "a student opens Email from DeltOS over plain HTTP and lands on its page" bash -c "grep -q '<title>Email</title>' /tmp/e-eama.html && grep -qi \"^content-security-policy: default-src 'none'; script-src 'self'\" /tmp/e-eama.head"
+  EA() { $P curl -s --max-time 60 -b $J/edoora "$@"; }
+  EB_() { $P curl -s --max-time 60 -b $J/edoorb "$@"; }
+  EAJ() { EA -o /tmp/e.out -w %{http_code} -H 'Origin: http://mail.deltos.lan' -H 'Content-Type: application/json' "$@"; }
+  EBJ() { EB_ -o /tmp/e.out -w %{http_code} -H 'Origin: http://mail.deltos.lan' -H 'Content-Type: application/json' "$@"; }
+  export -f EA EB_ EAJ EBJ
+  check "the student may write to her classmate and the admin, not to a student of another class" bash -c "EA http://mail.deltos.lan/api/people | python3 -c \"
+import json,sys; v=json.load(sys.stdin); p=[x['profile'] for x in v['people']]
+assert '$DINA' in p and '$EKO' not in p and v['classes']==[], v\""
+  code=$(EAJ -X POST -d "{\"to\":[\"$EKO\"],\"subject\":\"hi\"}" http://mail.deltos.lan/api/drafts); ED=$(jf /tmp/e.out "['id']")
+  check "sending to a student of another class is refused (403)" bash -c "[ \"\$(EAJ -X POST http://mail.deltos.lan/api/drafts/$ED/send)\" = 403 ] && [ \"\$(EAJ -X DELETE http://mail.deltos.lan/api/drafts/$ED)\" = 200 ]"
+  # a letter with a file, as the page sends it
+  head -c 300000 /dev/urandom > /tmp/e-file.bin
+  code=$(EAJ -X POST -d "{\"to\":[\"$DINA\"],\"subject\":\"Our river project ✓\",\"body\":\"Here are my notes.\"}" http://mail.deltos.lan/api/drafts); ED=$(jf /tmp/e.out "['id']")
+  code2=$(EA -o /tmp/e.out -w %{http_code} -H 'Origin: http://mail.deltos.lan' -H 'Content-Type: application/octet-stream' --data-binary @/tmp/e-file.bin "http://mail.deltos.lan/api/drafts/$ED/files?name=river%20notes.bin")
+  ESEQ=$(EB_ "http://mail.deltos.lan/api/events?after=0" | python3 -c 'import json,sys; print(json.load(sys.stdin)["seq"])')
+  ( t=$(date +%s%N); EB_ "http://mail.deltos.lan/api/events?after=$ESEQ" > /tmp/e-wait.json; echo $(( ($(date +%s%N) - t) / 1000000 )) > /tmp/e-wait.ms ) &
+  EWAIT=$!; sleep 2
+  code3=$(EAJ -X POST http://mail.deltos.lan/api/drafts/$ED/send); EL=$(jf /tmp/e.out "['id']")
+  wait $EWAIT
+  check "the student sends her classmate a letter with a 300 KB file, and it arrives at once" bash -c "[ $code = 200 ] && [ $code2 = 200 ] && [ $code3 = 200 ] && python3 -c \"import json; assert json.load(open('/tmp/e-wait.json'))['changed']\" && [ \$(cat /tmp/e-wait.ms) -lt 10000 ]"
+  info "a waiting Email /api/events answered in $(cat /tmp/e-wait.ms) ms"
+  check "the bell: deltd counts the unread letter from Email" bash -c "[ \"\$(G $J/edina http /notifications)\" = 200 ] && python3 -c \"
+import json; a=json.load(open('$J/edina.out'))['apps']; m=[x for x in a if x['id']=='mail'][0]
+assert m['count']==1 and m['items'][0]['title']=='Amara' and m['items'][0]['body']=='Our river project ✓' and m['host']=='mail.deltos.lan', a\""
+  check "the classmate reads the letter, word for word, and its file comes back whole" bash -c "EB_ http://mail.deltos.lan/api/mail/$EL | python3 -c \"import json,sys; v=json.load(sys.stdin); assert v['body']=='Here are my notes.' and v['files'][0]['name']=='river notes.bin', v\" && EB_ -o /tmp/e-back.bin http://mail.deltos.lan/api/mail/$EL/files/1 && cmp -s /tmp/e-file.bin /tmp/e-back.bin"
+  check "a student may not write to a whole class (403)" bash -c "[ \"\$(EAJ -X POST -d '{\"to\":[\"class:5a\"],\"subject\":\"x\"}' http://mail.deltos.lan/api/drafts)\" = 200 ] && [ \"\$(EAJ -X POST http://mail.deltos.lan/api/drafts/\$(python3 -c \"import json; print(json.load(open('/tmp/e.out'))['id'])\")/send)\" = 403 ]"
+  code=$(W $J/admin https POST /apps/mail/open); EURL=$(jf $J/admin.out "['url']")
+  rm -f "${J:?}/edoorx"; $P curl -s --max-time 60 --cacert $CA -c $J/edoorx -b $J/edoorx -L "$EURL" -o /dev/null
+  EX() { $P curl -s --max-time 60 --cacert $CA -b $J/edoorx "$@"; }
+  EXJ() { EX -o /tmp/e.out -w %{http_code} -H 'Origin: https://mail.deltos.lan' -H 'Content-Type: application/json' "$@"; }
+  export -f EX EXJ
+  code=$(EXJ -X POST -d '{"to":["class:5a"],"subject":"Trip forms","body":"By Friday, please."}' https://mail.deltos.lan/api/drafts); ED=$(jf /tmp/e.out "['id']")
+  check "the admin writes to class 5a, and both students get it" bash -c "[ \"\$(EXJ -X POST https://mail.deltos.lan/api/drafts/$ED/send)\" = 200 ] && EA 'http://mail.deltos.lan/api/mail?folder=inbox' | grep -q 'Trip forms' && EB_ 'http://mail.deltos.lan/api/mail?folder=inbox' | python3 -c \"import json,sys; l=json.load(sys.stdin)['letters']; assert l[0]['subject']=='Trip forms' and l[0]['to']==['Class 5a'], l\""
+  check "the classmate reports the letter" bash -c "[ \"\$(EBJ -X POST -d '{\"reason\":\"checking\"}' http://mail.deltos.lan/api/mail/$EL/report)\" = 200 ]"
+  check "the admin over HTTPS sees that one letter, and cannot open it in anyone's mailbox" bash -c "EX https://mail.deltos.lan/api/reports | python3 -c \"
+import json,sys; r=json.load(sys.stdin)['reports']; assert len(r)==1 and r[0]['letter']==$EL and r[0]['files']==['river notes.bin'], r\" && [ \"\$(EX -o /dev/null -w %{http_code} https://mail.deltos.lan/api/mail/$EL)\" = 404 ]"
+  ERID=$(EX https://mail.deltos.lan/api/reports | python3 -c 'import json,sys; print(json.load(sys.stdin)["reports"][0]["id"])')
+  check "the admin removes it: gone from the classmate's mailbox, the sender's copy marked" bash -c "[ \"\$(EXJ -X POST -d '{\"action\":\"remove\"}' https://mail.deltos.lan/api/reports/$ERID)\" = 200 ] && [ \"\$(EB_ -o /dev/null -w %{http_code} http://mail.deltos.lan/api/mail/$EL)\" = 404 ] && EA http://mail.deltos.lan/api/mail/$EL | grep -q '\"removed\":\"moderator\"'"
+  systemctl restart $EU; until_t 120 bash -c "systemctl is-active --quiet $EU && EA http://mail.deltos.lan/api/me | grep -q unread"
+  check "after Email restarts, the letters are still there and the people come back" bash -c "EB_ 'http://mail.deltos.lan/api/mail?folder=inbox' | grep -q 'Trip forms' && EA http://mail.deltos.lan/api/me | grep -q '\"ready\":true'"
+  EPID=$(podman inspect -f '{{.State.Pid}}' deltos-mail-mail 2>/dev/null)
+  { echo "mail_app_rss_kib=$(ps -o rss= --ppid $EPID | awk '{s+=$1} END {print s+0}')"
+    echo "mail_unit_memory_bytes=$(systemctl show -p MemoryCurrent --value $EU)"
+    echo "mail_data_kib=$(du -sk /var/lib/deltos/apps/mail/data 2>/dev/null | cut -f1)"
+    echo "mail_programs_kib=$(du -sk /usr/lib/deltos/apps/mail 2>/dev/null | cut -f1)"
+    echo "mail_bundle_bytes=$(stat -c %s "$EB")"; } >> $M
+  grep '^mail_' $M | sed 's/^/# /' >> "$OUT"
+  check "Email runs as an unprivileged user from the containers' range, with no capabilities" bash -c "[ \"\$(stat -c %u /proc/$EPID)\" -ge 2147483647 ] && grep -q '^CapEff:[[:space:]]*0000000000000000' /proc/$EPID/status"
+  check "Email has no network but its loopback port: nothing listens for SMTP" bash -c "! ss -ltn | grep -qE ':(25|465|587)[[:space:]]'"
+  r=$(ACTC remove_addon '{"id":"mail","keep_data":false}'); j=$(echo "$r" | grep -q '"job"' && JOBW "$r" 900 || echo "$r"); echo "# $j" >> "$OUT"
+  until_t 600 bash -c "! systemctl is-active --quiet $EU && [ ! -e /usr/lib/deltos/apps/mail ] && [ ! -e /var/lib/deltos/apps/mail ]" || true
+  check "removing Email takes its unit, its image and its data" bash -c "! systemctl is-active --quiet $EU && ! podman image exists localhost/deltos/mail/mail:$EV && [ ! -e /usr/lib/deltos/apps/mail ] && [ ! -e /var/lib/deltos/apps/mail ]"
+  umount /run/deltos/drives/usb7 2>/dev/null; rmdir /run/deltos/drives/usb7 2>/dev/null
+fi
 r=$(ACTC remove_addon '{"id":"platform","keep_data":false}'); j=$(echo "$r" | grep -q '"job"' && JOBL "$r" || echo "$r"); echo "# $j" >> "$OUT"
 check "its permission leaves the role editor's list and every role with it" bash -c "[ \"\$(G $J/admin https /roles)\" = 200 ] && ! grep -q vmweb.use $J/admin.out"
 check "and then the platform add-on" bash -c "[ ! -e /usr/lib/deltos/apps/platform ]"

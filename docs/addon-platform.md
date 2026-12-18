@@ -448,6 +448,16 @@ What stage 34 built, and the small choices made while building it
   stand-in `podman`, a throwaway add-on key and the VM's three signed test
   bundles on its stick: install the platform and the add-on (asked
   plainly, then the password), update, go back, remove.
+- **Seen once, not yet fixed (2026-12-18):** on a very slow emulated box an
+  update restarted the add-on's unit while `podman run` was still creating
+  the old version's container (88 s). systemd's stop timed out, `conmon` was
+  killed, and something left behind kept the add-on's loopback port, so the
+  new version and every later add-on on that port failed with "address
+  already in use" until the box restarted. The next run passed. The fix to
+  look at: the unit's start should clear a port left held by a container
+  podman no longer lists (or the add-on's units use `--cgroups=split` so the
+  container dies with its unit). Recorded rather than guessed at, because
+  it needs the slow box to show it again (`docs/mail.md` §11).
 
 ## 18. As built: stage 46 (2026-12-11), key paths and app keys
 
@@ -487,3 +497,6 @@ one (contract §15.2):
   characters, `open` only a path on the add-on's own host (anything else
   becomes `/`). Guest gets an empty list. The routes file carries
   `directory` and `notifications` for each add-on (`deltos-apps::routes`).
+
+Email (`docs/mail.md`, stage 52) is the second add-on to use all three,
+with a manifest alone: no change to `deltd`, `identityd` or shelld.

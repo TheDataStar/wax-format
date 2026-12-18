@@ -3,10 +3,9 @@ id = "mail"
 name = "Email"
 version = "0.1.0"
 kind = "addon"
-summary = "Email between people on this box (and other paired boxes), read in the browser."
-licence = "GPL-3.0-only"
-upstream = "Maddy (mail server) + Roundcube (webmail)"
-min_profile = "community_hub"
+summary = "Letters between the hub's people: subjects, files, folders and drafts. No internet mail."
+licence = "Apache-2.0"
+min_profile = "classroom"
 depends = ["platform"]
 
 [resources]
@@ -19,10 +18,7 @@ evidence = "open"
 [run]
 form = "compose"
 entry = "compose.yaml"
-listens = [
-  { port = 8025, proto = "tcp", bind = "loopback" },
-  { port = 8080, proto = "tcp", bind = "loopback" },
-]
+listens = [{ port = 8101, proto = "tcp", bind = "loopback" }]
 
 [launcher]
 group = "talk"
@@ -34,18 +30,35 @@ requires = ["mail.use"]
 
 [[defines]]
 name = "mail.use"
-summary = "Send and read email on the box"
+summary = "Send and read letters with your class and your teachers"
 seed_bundles = ["teacher", "student"]
 
+[[defines]]
+name = "mail.anyone"
+summary = "Write to anyone on the hub who uses Email, and to a whole class"
+seed_bundles = ["teacher"]
+
+[[defines]]
+name = "mail.moderate"
+summary = "See reported letters and remove them"
+secure_only = true
+seed_bundles = ["teacher"]
+
 [sign_in]
-method = "adapter_api"
+# who is asking comes from deltd's checked X-DeltOS-* headers only
+method = "forward_auth"
+# deltd sends it the box's people who may open it (docs/mail.md §3)
+directory = true
 
 [health]
 probe = "compose"
-target = "roundcube"
+target = "mail"
 
 [backup]
-paths = ["/var/lib/deltos/apps/mail/"]
+# every letter, mailbox, draft and attached file (docs/mail.md §9)
+paths = ["/var/lib/deltos/apps/mail/data/data/"]
 
 [participates]
+search = false
 notifications = true
+progress = false

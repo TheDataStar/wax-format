@@ -889,6 +889,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "deltos-mail"
+version = "0.1.0"
+dependencies = [
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "libc",
+ "percent-encoding",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "deltos-media"
 version = "0.1.0"
 dependencies = [

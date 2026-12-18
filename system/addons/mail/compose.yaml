@@ -1,0 +1,17 @@
+# Email (docs/mail.md): DeltOS's own app, one static program. deltd
+# reaches it on loopback and sends it the box's people; letters, mailboxes and
+# drafts are one SQLite file, attached files a folder, in its data volume.
+services:
+  mail:
+    image: mail
+    command: ["/deltos-mail", "--listen", "0.0.0.0:8101", "--data", "/data"]
+    ports: ["8101"]
+    volumes: ["data:/data"]
+    healthcheck:
+      test: ["CMD", "/deltos-mail", "check", "127.0.0.1:8101"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+volumes:
+  data:
