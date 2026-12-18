@@ -208,11 +208,12 @@ mkdir -p "$DIR/health"
 # stand-in on loopback; on a box deltos-shelld writes this file from what it
 # installed. "notes" needs a permission students already hold, so no role
 # changes for the check; "vault" only over HTTPS, for admins.
-python3 -I "$HERE/addon.py" 30000 >"$DIR/addon.log" 2>&1 & echo $! > "$DIR/addon.pid"
+rm -f "$DIR/addon-news"
+python3 -I "$HERE/addon.py" 30000 "$DIR/addon-news" >"$DIR/addon.log" 2>&1 & echo $! > "$DIR/addon.pid"
 cat > "$DIR/addon-routes.json" <<'ROUTES'
 {"schema":1,"apps":[
  {"id":"notes","name":"Class notes","summary":"Notes the class writes together.","host":"notes","port":30000,
-  "requires":["progress.view.self"],"secure_only":false,"permissions":["progress.view.self"],"sign_in":"forward_auth","running":true},
+  "requires":["progress.view.self"],"secure_only":false,"permissions":["progress.view.self"],"sign_in":"forward_auth","running":true,"notifications":true},
  {"id":"vault","name":"Staff vault","summary":"Files for staff only.","host":"vault","port":30000,
   "requires":["admin.console"],"secure_only":true,"permissions":["admin.console"],"sign_in":"forward_auth","running":true}
 ]}

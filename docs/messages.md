@@ -206,7 +206,7 @@ over HTTP, a removal, a restart with everything kept, unprivileged, removed.
 | Stage | What |
 |---|---|
 | 50 | This design; the platform's directory, class header and notifications; `deltos-messages` built and tested; the bundle and the emulated box |
-| 51 | The Messages page, and the bell counting messages |
+| 51 | The Messages page, and the bell counting messages (§12, built) |
 | later | Pictures and files from Files; messages between paired boxes; read receipts in groups; voice and video calls (Track H's H10) |
 
 ## 11. As built (stage 50, 2026-12-18)
@@ -238,8 +238,7 @@ like Files. Settled while building, under delegation:
   the newest message of up to five conversations with unread ones, titled by
   its writer ("Ana in 7B" for a group or class), cut to 140 characters,
   opening `/#/c/<id>`.
-- The page at `/` is a first one only (who you are, your conversations and
-  their unread counts); the full page is stage 51.
+- The page at `/` was a first one only at stage 50; the full page is §12.
 
 ### Measured on the emulated box (2026-12-18)
 
@@ -252,3 +251,50 @@ conversation itself), and everything is kept across a restart. About
 3.1 MiB resident (3,208 KiB), unit memory 944 KiB, data 516 KiB, programs
 4,600 KiB. All of these passed; the second run also showed the removal check
 could run before shelld had finished under emulation, so it now waits for it.
+
+## 12. The page and the bell (stage 51, 2026-12-18)
+
+**The page** (`web/`, built into the program; no build step, no inline script
+or style, every word anyone wrote put on the page as text):
+
+- Conversations on the left (newest first, unread counted, the tab's title
+  carrying the total), the open one beside them; on a phone one at a time,
+  with a Back button. Dark, like the WebOS, whatever the device prefers
+  (decided: an add-on page that turned light on its own would not match the
+  screen that opened it; the WebOS's own setting is not visible to an add-on).
+- A conversation: messages as bubbles (mine on the right), the writer's
+  name in groups and class conversations, an answered message quoted above
+  the answer, web addresses as links that open in a new tab, "changed",
+  "Seen" under my last message between two people, earlier messages 50 at a
+  time. Enter sends, Shift+Enter starts a new line.
+- Reply, Change and Remove on my messages; Reply and Report on others'
+  (Report says exactly what a moderator will see). Groups: Rename, Add
+  people, Take someone out (their maker), Leave. Between two people: Block.
+  Blocked lists and unblocks.
+- New conversation: one person, or several and a group name, picked from
+  the people this person may write to (§3), searched by name.
+- What the person may not do is said in the place they would try it: read
+  only after the other person left the hub, paused by a moderator (until
+  when), teachers only in a class conversation.
+- Reports (`messages.moderate` over HTTPS only; said so over HTTP): each
+  report with the reporter's words and the message with the five before it,
+  Remove the message, Pause 1 hour / 1 day / 7 days (not between two
+  people), Nothing wrong; and what moderators did. A class conversation's
+  head has Teachers only / Let everyone write for a moderator.
+- Live by `/api/events` (§7); "Reconnecting…" while the box cannot be
+  reached; read places moved only while the page is in front.
+
+**The bell:** the WebOS asks `GET /api/v1/notifications` when it starts,
+every 60 s while it is in front, when it comes back to the front and
+whenever the bell is opened, and adds each add-on's count to the bell's.
+Each add-on with something new is its own section ("Messages: 2 new"), its
+items as rows that open the add-on in a new tab through its one-time code,
+at the item's place: `open` is `/#/…`, and the fragment rides along on the
+code's address, which the browser keeps across the box's redirect, so
+`deltd` needed no change.
+
+Checked: a browser check of the page against the real program with `deltd`'s
+headers (two students, a direct conversation and the class's, live answers,
+quote, change, Seen, a report and a pause by a teacher over HTTPS, refused
+over HTTP, a phone's one pane at a time; 22 checks, no page errors), and the
+WebOS browser check's bell with a stand-in add-on that takes part (188/188).

@@ -98,6 +98,8 @@ export default {
   "notes.new.other": "Notifications: {n} new",
   "notes.none": "Nothing new. What the box tells you shows up here.",
   "notes.box": "The box needs you",
+  "notes.app.one": "{name}: {n} new",
+  "notes.app.other": "{name}: {n} new",
   "notes.open": "Open in Box settings",
   "notes.fromAdmin": "From your box's admin",
   "notes.guest": "About this visit",
