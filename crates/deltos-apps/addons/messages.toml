@@ -1,0 +1,64 @@
+schema = 1
+id = "messages"
+name = "Messages"
+version = "0.1.0"
+kind = "addon"
+summary = "Conversations between the hub's people: two people, a group, or a class."
+licence = "Apache-2.0"
+min_profile = "classroom"
+depends = ["platform"]
+
+[resources]
+evidence = "open"
+arch = "any"
+
+[load]
+evidence = "open"
+
+[run]
+form = "compose"
+entry = "compose.yaml"
+listens = [{ port = 8100, proto = "tcp", bind = "loopback" }]
+
+[launcher]
+group = "talk"
+icon = "icon.svg"
+
+[reach]
+host = "chat"
+requires = ["messages.use"]
+
+[[defines]]
+name = "messages.use"
+summary = "Write to your class, your teachers and the groups you are in"
+seed_bundles = ["teacher", "student"]
+
+[[defines]]
+name = "messages.anyone"
+summary = "Start a conversation with anyone on the hub who uses Messages"
+seed_bundles = ["teacher"]
+
+[[defines]]
+name = "messages.moderate"
+summary = "See reported messages, remove them, pause someone in a group, and make a class conversation teachers only"
+secure_only = true
+seed_bundles = ["teacher"]
+
+[sign_in]
+# who is asking comes from deltd's checked X-DeltOS-* headers only
+method = "forward_auth"
+# deltd sends it the box's people who may open it (docs/messages.md §2.1)
+directory = true
+
+[health]
+probe = "compose"
+target = "messages"
+
+[backup]
+# every conversation, message, block and report (docs/messages.md §8)
+paths = ["/var/lib/deltos/apps/messages/data/data/"]
+
+[participates]
+search = false
+notifications = true
+progress = false

@@ -55,6 +55,10 @@ impl Identity for Ident {
         let s = self.0 .0.lock().unwrap().values().find(|s| s.profile_id == profile_id).cloned()?;
         Some(Session { secure: false, csrf: String::new(), browser_id: String::new(), ..s })
     }
+    fn directory(&self) -> Option<Vec<Session>> {
+        let all: Vec<Session> = self.0 .0.lock().unwrap().values().filter(|s| !s.guest).cloned().collect();
+        Some(all.into_iter().map(|s| Session { secure: false, csrf: String::new(), browser_id: String::new(), ..s }).collect())
+    }
 }
 
 /// An add-on: answers every request with what it was sent, as JSON; on a
@@ -299,6 +303,7 @@ async fn a_person_opens_an_add_on_with_a_one_time_code() {
     assert_eq!(h["x-deltos-name"], vec!["Ana%20L%C3%AD%20p%2Dana"]);
     assert_eq!(h["x-deltos-permissions"], vec!["notes.read"]);
     assert_eq!(h["x-deltos-secure"], vec!["0"]);
+    assert_eq!(h["x-deltos-class"], vec![""], "no class: the header is there, empty");
     assert_eq!(h["x-forwarded-for"], vec!["127.0.0.1"]);
     assert_eq!(h["x-forwarded-proto"], vec!["http"]);
     assert_eq!(h["x-forwarded-host"], vec!["notes.deltos.lan"]);
@@ -431,4 +436,129 @@ async fn an_e_reader_app_reaches_a_key_path_with_an_app_key() {
         assert_eq!(send(r.port, "POST", "notes.deltos.lan", "/.deltos/keys", &post, b"{}").await.status, 201);
     }
     assert_eq!(send(r.port, "POST", "notes.deltos.lan", "/.deltos/keys", &post, b"{}").await.status, 409);
+}
+
+/// An add-on that asked for the directory and takes part in notifications:
+/// keeps the directory it is sent (answering its digest) and answers what is
+/// new with the person's name and class; `slow` waits past deltd's limit.
+async fn bridge_upstream(slow: bool, held: Arc<Mutex<(String, usize)>>) -> u16 {
+    use sha2::Digest;
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let (mut s, _) = l.accept().await.unwrap();
+            let held = Arc::clone(&held);
+            tokio::spawn(async move {
+                let (head, rest) = read_head(&mut s).await;
+                let mut lines = head.split("\r\n");
+                let first = lines.next().unwrap_or("").to_string();
+                let headers: Vec<(String, String)> = lines
+                    .filter_map(|l| l.split_once(':').map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_string())))
+                    .collect();
+                let get = |k: &str| headers.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).unwrap_or_default();
+                let len: usize = get("content-length").parse().unwrap_or(0);
+                let mut body = rest;
+                while body.len() < len {
+                    let mut b = vec![0u8; 65536];
+                    let n = s.read(&mut b).await.unwrap();
+                    body.extend_from_slice(&b[..n]);
+                }
+                let answer = if first.starts_with("GET /.deltos/directory ") {
+                    json!({ "digest": held.lock().unwrap().0 })
+                } else if first.starts_with("PUT /.deltos/directory ") {
+                    let mut h = held.lock().unwrap();
+                    h.0 = sha2::Sha256::digest(&body).iter().map(|b| format!("{b:02x}")).collect();
+                    h.1 += 1;
+                    json!({ "people": serde_json::from_slice::<Value>(&body).unwrap()["people"].as_array().unwrap().len() })
+                } else if first.starts_with("GET /.deltos/notifications ") {
+                    if slow {
+                        tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+                    }
+                    json!({ "count": 2, "items": [
+                        { "title": get("x-deltos-name"), "body": get("x-deltos-class"), "at": 7, "open": "/#/c/1" },
+                        { "title": "x", "body": "y", "at": 8, "open": "https://elsewhere.example/" }
+                    ]})
+                } else {
+                    json!({ "line": first })
+                };
+                let text = answer.to_string();
+                let resp = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}", text.len());
+                let _ = s.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+    port
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_box_tells_add_ons_its_people_and_asks_them_what_is_new() {
+    let dir = tempfile::tempdir().unwrap();
+    let packs = dir.path().join("packs");
+    std::fs::create_dir(&packs).unwrap();
+    let lib = Arc::new(Library::new(&packs, Catalog::in_memory().unwrap(), 2));
+    let people = Arc::new(People::default());
+    people.put("ana", "p-ana", &["chat.use"], false);
+    people.put("bo", "p-bo", &["library.read"], false);
+    people.put("tess", "p-tess", &["chat.use", "chat.anyone", "chat.moderate", "packs.manage"], false);
+    {
+        let mut all = people.0.lock().unwrap();
+        all.get_mut("ana").unwrap().class_or_group = Some("7B Ñ".into());
+        let mut g = all["bo"].clone();
+        g.guest = true;
+        g.profile_id = "guest".into();
+        g.permissions = ["chat.use".to_string()].into();
+        all.insert("guest".into(), g);
+    }
+    let held = Arc::new(Mutex::new((String::new(), 0usize)));
+    let quick = bridge_upstream(false, Arc::clone(&held)).await;
+    let slow = bridge_upstream(true, Arc::new(Mutex::new((String::new(), 0)))).await;
+    let app = |id: &str, host: &str, port: u16, directory: bool| json!({
+        "id": id, "name": id.to_uppercase(), "summary": "", "host": host, "port": port,
+        "requires": ["chat.use"], "secure_only": false, "permissions": ["chat.use", "chat.anyone", "chat.moderate"],
+        "secure_permissions": ["chat.moderate"], "sign_in": "forward_auth", "running": true,
+        "directory": directory, "notifications": true });
+    let routes_path = dir.path().join("addon-routes.json");
+    std::fs::write(&routes_path, json!({ "schema": 1, "apps": [app("chat", "chat", quick, true), app("slow", "slow", slow, false)] }).to_string()).unwrap();
+    let addons = Arc::new(Addons::new(Some(routes_path)));
+    let ident: Arc<dyn Identity> = Arc::new(Ident(Arc::clone(&people)));
+    let app = router(AppState::new(lib, Arc::clone(&ident), WEBOS).with_addons(Arc::clone(&addons)));
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    tokio::spawn(deltlib::tls::serve(l, app, None));
+
+    // the directory: sent to the add-on that asked, then not again until it changes
+    assert_eq!(deltlib::addonbridge::sync_directories(&addons, Arc::clone(&ident), WEBOS).await, vec!["chat"]);
+    assert_eq!(held.lock().unwrap().1, 1);
+    assert!(deltlib::addonbridge::sync_directories(&addons, Arc::clone(&ident), WEBOS).await.is_empty(), "the add-on holds it already");
+    people.put("bo", "p-bo", &["chat.use"], false);
+    assert_eq!(deltlib::addonbridge::sync_directories(&addons, Arc::clone(&ident), WEBOS).await, vec!["chat"], "a person joined");
+    // what it holds now is exactly what deltd would send: everyone who may open it, never Guest
+    let people_now = ident.directory().unwrap();
+    let route = addons.routes().by_id("chat").unwrap().clone();
+    let d = deltlib::addonbridge::directory_for(&route, &people_now);
+    assert_eq!(held.lock().unwrap().0, deltlib::addonbridge::digest(&serde_json::to_vec(&d).unwrap()));
+    let ids: Vec<&str> = d["people"].as_array().unwrap().iter().map(|p| p["profile"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["p-ana", "p-bo", "p-tess"]);
+    assert_eq!(d["people"][2]["permissions"], json!(["chat.use", "chat.anyone"]), "never a secure-only one");
+
+    // what is new: asked as the person, kept to shape; a slow add-on is left out
+    let started = std::time::Instant::now();
+    let n = send(port, "GET", WEBOS, "/api/v1/notifications", &[("cookie", "delt_session=ana")], b"").await;
+    assert!(started.elapsed() < std::time::Duration::from_millis(3500), "not waited for past its limit");
+    assert_eq!(n.status, 200, "{}", n.text());
+    assert_eq!(n.header("cache-control"), Some("no-store"));
+    let apps = n.json()["apps"].as_array().unwrap().clone();
+    assert_eq!(apps.len(), 1, "{apps:?}");
+    assert_eq!(apps[0]["id"], "chat");
+    assert_eq!(apps[0]["host"], "chat.deltos.lan");
+    assert_eq!(apps[0]["count"], 2);
+    assert_eq!(apps[0]["items"][0]["title"], "Ana%20L%C3%AD%20p%2Dana");
+    assert_eq!(apps[0]["items"][0]["body"], "7B%20%C3%91", "the class header, percent-encoded");
+    assert_eq!(apps[0]["items"][1]["open"], "/", "only a path on its own host");
+    // someone who may not open it, Guest, and nobody
+    people.put("bo", "p-bo", &["library.read"], false);
+    assert_eq!(send(port, "GET", WEBOS, "/api/v1/notifications", &[("cookie", "delt_session=bo")], b"").await.json()["apps"], json!([]));
+    assert_eq!(send(port, "GET", WEBOS, "/api/v1/notifications", &[("cookie", "delt_session=guest")], b"").await.json()["apps"], json!([]));
+    assert_eq!(send(port, "GET", WEBOS, "/api/v1/notifications", &[], b"").await.status, 401);
 }

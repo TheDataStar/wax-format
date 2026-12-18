@@ -172,6 +172,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
+    // the box's people for add-ons that asked for them (docs/messages.md §2.1)
+    let addons = Arc::new(deltlib::addonproxy::Addons::new(Some(a.addon_routes.clone())));
+    tokio::spawn(deltlib::addonbridge::keep_directories(Arc::clone(&addons), Arc::clone(&ident), a.webos_host.clone()));
+
     let app = router(
         AppState::new(lib, ident, &a.webos_host)
             .with_connectivity_checks(a.answer_connectivity_checks)
@@ -183,7 +187,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .with_capability(Some(a.capability.clone()))
             .with_health(Some(a.health_db.clone()))
             .with_backup_stamp(Some(a.backup_stamp.clone()))
-            .with_addons(Arc::new(deltlib::addonproxy::Addons::new(Some(a.addon_routes.clone()))))
+            .with_addons(addons)
             .with_ca_cert(a.tls_cert_dir.as_ref().map(|d| d.join("ca.crt"))),
     );
     let listener = tokio::net::TcpListener::bind(a.listen).await?;

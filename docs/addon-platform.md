@@ -459,3 +459,31 @@ forwarded); `deltd` keeps only their hashes in its personal data and, on
 every request on a key path, checks the key, asks `identityd` what its
 person may do now (`access`), checks `requires`, and forwards as for the
 door, never as a secure session and without the key. `docs/books.md` §9.
+
+## 19. As built: stage 50 (2026-12-18), the people, the class and the bell
+
+Three things the platform gives any add-on that asks in its manifest, built
+for Messages (`docs/messages.md` §2) and changing no core code for the next
+one (contract §15.2):
+
+- **The directory** (`sign_in.directory = true`): `deltd` asks `identityd`'s
+  new `directory` call (everyone but Guest, as `access` gives them) and sends
+  each running add-on that asked for it the people who hold everything its
+  `reach.requires` names, each with profile id, name, class and only the
+  add-on's own plain permissions they hold, sorted by profile id:
+  `PUT /.deltos/directory` on its loopback port. Every 30 s `deltd` asks
+  `GET /.deltos/directory` for the SHA-256 of the bytes it last took in and
+  sends the list again only when that differs, so a change and a restarted
+  add-on are both caught within 30 s (`crates/deltlib/src/addonbridge.rs`).
+  A browser never reaches these paths (§18).
+- **`X-DeltOS-Class`** beside the other headers: the person's class or
+  group, percent-encoded as UTF-8, empty when none.
+- **Notifications** (`participates.notifications = true`):
+  `GET /api/v1/notifications` on the WebOS asks every running add-on that
+  takes part, which the person may open, `GET /.deltos/notifications` with
+  that person's headers, all at once, waiting at most 2 s for each (one that
+  does not answer is left out). An answer is kept to its shape: a count, at
+  most five items, each title and body cut to 200 characters with no control
+  characters, `open` only a path on the add-on's own host (anything else
+  becomes `/`). Guest gets an empty list. The routes file carries
+  `directory` and `notifications` for each add-on (`deltos-apps::routes`).

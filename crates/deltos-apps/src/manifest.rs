@@ -336,6 +336,10 @@ pub struct Permission {
 #[serde(deny_unknown_fields)]
 pub struct SignIn {
     pub method: SignInMethod,
+    /// Track H §2's identity bridge for a `forward_auth` add-on: `deltd`
+    /// sends it the people who may open it (`docs/messages.md` §2.1).
+    #[serde(default)]
+    pub directory: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]

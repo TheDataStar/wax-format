@@ -2159,6 +2159,28 @@ impl Register {
     }
 }
 
+impl Register {
+    /// Everyone but Guest, as [`access`](Register::access) gives each one:
+    /// what `deltd` hands an add-on that asked for the box's people
+    /// (`docs/messages.md` §2.1, Track H §2's identity bridge). Plain
+    /// permissions only; `deltd` passes on only the add-on's own.
+    pub fn directory(&self) -> Result<Vec<Access>> {
+        let ids: Vec<String> = {
+            let c = self.db();
+            let mut st = c.prepare("SELECT profile_id FROM profiles WHERE kind <> 'guest' ORDER BY display_name COLLATE NOCASE")?;
+            let rows = st.query_map([], |r| r.get(0))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        let mut out = Vec::with_capacity(ids.len());
+        for id in ids {
+            if let Some(a) = self.access(&id)? {
+                out.push(a);
+            }
+        }
+        Ok(out)
+    }
+}
+
 fn holds_secure_only(c: &Connection, pid: &str) -> Result<bool> {
     let (all, perms) = effective(c, pid)?;
     Ok(all || perms.iter().any(|h| policy::is_secure_only(&h.permission)))

@@ -46,6 +46,13 @@ pub struct Route {
     /// (`manifest::Reach::key_paths`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub key_paths: Vec<String>,
+    /// `deltd` sends it the box's people (`manifest::SignIn::directory`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub directory: bool,
+    /// `deltd` asks it what is new for a person (contract §15.1
+    /// participation, `docs/messages.md` §2.3).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub notifications: bool,
 }
 
 impl Route {
@@ -89,6 +96,8 @@ pub fn route_of(m: &AppManifest, loopback_port: u16, running: bool) -> Option<Ro
         sign_in: m.sign_in.method,
         running,
         key_paths: reach.key_paths.clone(),
+        directory: m.sign_in.directory,
+        notifications: m.participates.notifications,
     })
 }
 

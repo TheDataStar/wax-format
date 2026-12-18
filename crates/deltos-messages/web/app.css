@@ -1,0 +1,15 @@
+/* Messages (docs/messages.md). A first page only; the full one is stage 51.
+   The WebOS's tokens: dark by default, text 4.5:1 or more. */
+:root {
+  --bg: #1C1B19; --surface: #252320; --line: #3A3732; --ink: #EDE8DF; --ink-2: #B5AEA2; --accent: #D9773C;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif; }
+.bar { padding: 12px 16px; background: var(--surface); border-bottom: 1px solid var(--line); }
+.bar h1 { font-size: 17px; margin: 0; }
+main { max-width: 720px; margin: 0 auto; padding: 16px; }
+.muted { color: var(--ink-2); }
+.rows { list-style: none; margin: 0; padding: 0; }
+.rows li { display: flex; justify-content: space-between; gap: 12px; padding: 12px 4px; border-bottom: 1px solid var(--line); }
+.count { min-width: 24px; padding: 0 8px; border-radius: 12px; background: var(--accent); color: var(--bg); font-weight: 600; text-align: center; }

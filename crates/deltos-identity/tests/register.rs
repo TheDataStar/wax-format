@@ -872,3 +872,17 @@ fn access_answers_what_a_person_may_do_with_no_session_and_never_secure() {
     assert!(b.reg.access(&admin).unwrap().unwrap().all_permissions);
     assert_eq!(b.reg.access("no-such-person").unwrap(), None);
 }
+
+#[test]
+fn the_directory_is_everyone_but_guest_as_access_gives_them() {
+    let b = Box_::new();
+    let ta = b.teacher("Okafor", "5a");
+    let amara = b.student(&ta, "Amara", "5a");
+    let d = b.reg.directory().unwrap();
+    assert!(d.iter().all(|a| !a.guest));
+    let a = d.iter().find(|a| a.profile_id == amara).expect("Amara is in it");
+    assert_eq!(a.class_or_group.as_deref(), Some("5a"));
+    assert_eq!(Some(a), b.reg.access(&amara).unwrap().as_ref());
+    assert!(d.iter().all(|a| a.permissions.iter().all(|h| !policy::is_secure_only(&h.permission))));
+    assert!(d.len() >= 3, "the admin, the teacher and Amara: {d:?}");
+}
