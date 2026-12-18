@@ -379,3 +379,10 @@ The QR check needs a QR reader: Python with `zxing-cpp` and `Pillow`, named by `
     counts against them (512 MiB), at most 60 letters an hour. It uses the
     platform pieces Messages added (directory, class header, bell) and
     changed no core code. The page is stage 53.
+53. **Email, the page** (2026-12-18): folders, the letters in one and the
+    open letter side by side (on a phone one at a time), search, reading
+    with files opened safely or downloaded, writing with name chips for
+    To, Cc and Bcc, files attached, a draft kept on the box as it is typed,
+    replies, forwards, starring, archiving, the Bin, blocking and
+    reporting, and moderators' Reports over HTTPS, live by long poll
+    (`docs/mail.md` §12). The bell already counts new letters (stage 51).
