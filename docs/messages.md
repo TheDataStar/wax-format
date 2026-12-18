@@ -240,3 +240,15 @@ like Files. Settled while building, under delegation:
   opening `/#/c/<id>`.
 - The page at `/` is a first one only (who you are, your conversations and
   their unread counts); the full page is stage 51.
+
+### Measured on the emulated box (2026-12-18)
+
+`run.sh --messages` on the emulated 2 GB ARM64 box: the bundle (4,689,920
+bytes) installs in about 160 s, `deltd` hands it the people within 30 s, a
+student finds her classmate and the admin but not a student of another class,
+a message waited for on `/api/events` arrives at once, the bell counts it,
+a report is seen and acted on by the admin over HTTPS (who cannot open the
+conversation itself), and everything is kept across a restart. About
+3.1 MiB resident (3,208 KiB), unit memory 944 KiB, data 516 KiB, programs
+4,600 KiB. All of these passed; the second run also showed the removal check
+could run before shelld had finished under emulation, so it now waits for it.

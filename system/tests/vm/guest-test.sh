@@ -821,6 +821,8 @@ import json,sys; r=json.load(sys.stdin)['reports']; assert len(r)==1 and r[0]['m
   grep '^messages_' $M | sed 's/^/# /' >> "$OUT"
   check "Messages runs as an unprivileged user from the containers' range, with no capabilities" bash -c "[ \"\$(stat -c %u /proc/$MPID)\" -ge 2147483647 ] && grep -q '^CapEff:[[:space:]]*0000000000000000' /proc/$MPID/status"
   r=$(ACTC remove_addon '{"id":"messages","keep_data":false}'); j=$(echo "$r" | grep -q '"job"' && JOBW "$r" 900 || echo "$r"); echo "# $j" >> "$OUT"
+  # under emulation the answer can come back before shelld has finished taking it away
+  until_t 600 bash -c "! systemctl is-active --quiet $MU && [ ! -e /usr/lib/deltos/apps/messages ] && [ ! -e /var/lib/deltos/apps/messages ]" || true
   check "removing Messages takes its unit, its image and its data" bash -c "! systemctl is-active --quiet $MU && ! podman image exists localhost/deltos/messages/messages:$MV && [ ! -e /usr/lib/deltos/apps/messages ] && [ ! -e /var/lib/deltos/apps/messages ]"
   rm -f /tmp/m-wait.json /tmp/m-wait.ms /tmp/m.out
   umount /run/deltos/drives/usb6 2>/dev/null; rmdir /run/deltos/drives/usb6 2>/dev/null
