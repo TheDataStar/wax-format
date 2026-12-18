@@ -152,4 +152,32 @@ the sender's room, search, blocking, a report and a removal, people going;
 
 ## 11. As built (stage 52)
 
-Filled in below as measured.
+On the emulated 2 GB ARM64 box (`run.sh --mail`, 2026-12-18), every Email
+check passed: the signed bundle (4,771,840 bytes) installed in 156 s; its
+permissions joined the roles; `deltd` pushed the box's people; a student
+opened it from DeltOS over plain HTTP, could write to her classmate and the
+admin but not to another class (`403`) nor to a whole class; a letter with a
+300 KB file arrived and came back whole; the bell counted it; the admin's
+class letter reached both students; a report showed the admin that one
+letter only, and removing it took it from the reader and marked the sender's
+copy; letters and people survived a restart; it ran unprivileged with no
+capabilities, no network but its loopback port and **nothing listening for
+SMTP**; removing it took its unit, image and data.
+
+| Measured | Value |
+|---|---|
+| Resident, the program (under `catatonit`) | 3,540 KiB |
+| The unit's memory (`MemoryCurrent`) | 958,464 bytes |
+| Installed programs | 4,680 KiB |
+| Data after the checks | 760 KiB |
+| A waiting `/api/events` answered after a letter | 1,587 ms (emulated) |
+
+Like the other figures from the emulated box, provisional until a real board.
+
+The first run of that day failed every add-on check after the test add-on's
+update: the emulated box was so slow that the update restarted the add-on's
+unit while `podman run` was still creating its container, systemd killed
+`conmon`, and a process left behind kept the add-on's loopback port, so every
+later add-on failed with "address already in use". That is the platform under
+extreme slowness, not Email; the second run passed. Noted in
+`docs/addon-platform.md` §17 for the platform.
