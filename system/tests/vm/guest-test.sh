@@ -768,6 +768,8 @@ assert all(p in v['teacher'] for p in ('messages.use','messages.anyone','message
   # Amara and Bea each sign in with a card and open Messages
   msignin() { local who=$1 jar=$2 door=$3 card url
     W $J/admin https POST "/classes/5a/members/$who/sign-in-card" '' >/dev/null; card=$(jf $J/admin.out "['code']")
+    # a new card replaces the student's earlier one, which later checks use
+    [ "$who" = "$STUDENT" ] && CARD=$card
     rm -f "${J:?}/${jar:?}" "${J:?}/${jar:?}.csrf"; W $J/$jar http POST /session "{\"sign_in_code\":\"$card\"}" >/dev/null
     W $J/$jar http POST /apps/messages/open >/dev/null; url=$(jf $J/$jar.out "['url']")
     rm -f "${J:?}/${door:?}"; $P curl -s --max-time 60 -c $J/$door -b $J/$door -L "$url" -D /tmp/m-$jar.head -o /tmp/m-$jar.html; }
