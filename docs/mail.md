@@ -179,5 +179,5 @@ update: the emulated box was so slow that the update restarted the add-on's
 unit while `podman run` was still creating its container, systemd killed
 `conmon`, and a process left behind kept the add-on's loopback port, so every
 later add-on failed with "address already in use". That is the platform under
-extreme slowness, not Email; the second run passed. Noted in
+extreme slowness, not Email; the second run passed (360 of 360). Noted in
 `docs/addon-platform.md` §17 for the platform.
