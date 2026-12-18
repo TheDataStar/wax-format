@@ -12,4 +12,4 @@ signed (§7).
 | `media-hub.toml` | H2 Video and music (DeltOS's own app, `crates/deltos-media`): **the first real add-on's manifest**, carried by `system/addons/media-hub/build.sh` | measured on the emulated box, provisional (`docs/media-hub.md` §5) |
 | `books.toml` | H11 Books (DeltOS's own app, `crates/deltos-books`), carried by `system/addons/books/build.sh`; reads drive folders given as books (`run.folders`) | open until measured on the emulated box (`docs/books.md` §7) |
 | `wiki.toml` | H6 Wiki (DeltOS's own app, `crates/deltos-wiki`), carried by `system/addons/wiki/build.sh` | open until measured on the emulated box (`docs/wiki.md` §5) |
-| `mail.toml` | H9 Email (Maddy + Roundcube) | open (Track H §12, contract §13.2) |
+| `mail.toml` | H9 Email (DeltOS's own app, `crates/deltos-mail`; hub mail only, no SMTP), carried by `system/addons/mail/build.sh` | open until measured on the emulated box (`docs/mail.md` §11) |

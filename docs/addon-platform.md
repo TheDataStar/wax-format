@@ -487,3 +487,6 @@ one (contract §15.2):
   characters, `open` only a path on the add-on's own host (anything else
   becomes `/`). Guest gets an empty list. The routes file carries
   `directory` and `notifications` for each add-on (`deltos-apps::routes`).
+
+Email (`docs/mail.md`, stage 52) is the second add-on to use all three,
+with a manifest alone: no change to `deltd`, `identityd` or shelld.

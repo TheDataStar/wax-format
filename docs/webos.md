@@ -367,3 +367,15 @@ The QR check needs a QR reader: Python with `zxing-cpp` and `Pillow`, named by `
     counts it, lists each add-on's newest items, and opens the add-on at
     the item's place through its one-time code (the place rides as the
     address's fragment). Browser check 188/188.
+52. **Email, the back end** (2026-12-18): the sixth add-on of our own
+    (`crates/deltos-mail`, Track H's H9, `docs/mail.md`) at
+    `mail.deltos.lan`, replacing the Maddy and Roundcube draft: letters
+    between the hub's people with subjects, To, Cc and Bcc, a whole class
+    for teachers, up to ten attached files, each person's own folders
+    (Inbox, Sent, Archive, Bin emptied after 30 days, starred), drafts kept
+    on the box, replies and forwards, search, blocking, and reports removed
+    by moderators over HTTPS. **No SMTP at all**, so no letter can leave the
+    box (Track H §12's boundary, by construction). What a person sends
+    counts against them (512 MiB), at most 60 letters an hour. It uses the
+    platform pieces Messages added (directory, class header, bell) and
+    changed no core code. The page is stage 53.
