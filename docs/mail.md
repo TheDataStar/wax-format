@@ -153,3 +153,48 @@ the sender's room, search, blocking, a report and a removal, people going;
 ## 11. As built (stage 52)
 
 Filled in below as measured.
+
+## 12. The page (stage 53, 2026-12-18)
+
+The page (`web/`, built into the program; no build step, no inline script or
+style, every word anyone wrote put on the page as text), dark like the WebOS
+and Messages whatever the device prefers (the same reason as
+`docs/messages.md` §12):
+
+- Three panes side by side: the folders (Inbox with its unread count, Starred,
+  Sent, Drafts, Archive, Bin; then Blocked, and Reports for a moderator; the
+  room used), the letters in the open one, newest first (unread in bold with
+  a dot, starred and files marked, 50 at a time), and the open letter. Under
+  1,000 px the folders become a strip above the letters; on a phone one pane
+  at a time, with a Back button. The tab's title carries the unread count.
+- Search across every folder from the top bar (§4's FTS5 search).
+- A letter: its subject, who sent it and when, To, Cc, and Bcc for its
+  sender only, the words as written (line breaks kept, nothing laid out as
+  HTML), its files with Open (pictures, PDF, plain text, in a new tab,
+  under the program's sandbox policy) and Download, and the other letters of
+  its conversation. Reply, Reply all, Forward, Star, Archive or Move to
+  Inbox, Bin; in the Bin Put back and Delete for good; on someone else's
+  letter Report (saying exactly what a moderator sees) and Block (saying
+  they are not told).
+- Writing: every letter is a draft on the box from its first keystroke
+  (saved 1.5 s after the last change, "Saving…" then "Saved"), so a closed
+  tab or a flat battery loses nothing. To, Cc and Bcc are name chips picked
+  from the people this person may write to (§3) as they type; a class
+  appears for `mail.anyone` holders only; Backspace in an empty field takes
+  the last chip off. Files attached up to 8 MB each, a bigger one refused
+  before it is sent with a pointer to Files. Reply quotes the letter below
+  with `> `; Reply all keeps the others in Cc (leaving classes out for a
+  student); Forward carries the letter and its files. Ctrl or Cmd + Enter
+  sends.
+- Reports (`mail.moderate` over HTTPS only; said so over HTTP): each with
+  the reporter's words and the one letter reported, Remove the letter or
+  Nothing wrong, and what moderators did.
+- New letters arrive live by long poll (§8 `/api/events`); a draft being
+  written is never redrawn under the writer.
+
+Checked in Chromium against the real program with `deltd`'s headers (a
+student writing with chips, Cc and a file; another reading, replying to all
+with Ctrl+Enter; star, search, report; a teacher moderating over HTTPS and
+told why not over HTTP; a phone one pane at a time): 26 of 26 (scratch
+check, not in the repository; the WebOS's own check covers the bell).
+
