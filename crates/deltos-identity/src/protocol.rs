@@ -115,6 +115,7 @@ pub const DELTD_CALLS: &[&str] = &[
     "holds",
     "class_progress",
     "access",
+    "directory",
 ];
 
 /// `deltos-shelld`'s second check (privilege boundary §5 step 6) and the
@@ -235,6 +236,7 @@ fn dispatch(r: &Register, call: &str, q: &Value) -> Result<Value, Error> {
             to(r.issue_ticket(&ctx(q)?, &s("token")?, &s("password")?, &s("action")?, &s("args_digest")?)?)
         }
         "access" => to(r.access(&s("profile_id")?)?),
+        "directory" => to(r.directory()?),
         "holds" => to(r.holds(&s("token")?, &s("permission")?, arg::<Option<String>>(q, "scope")?.as_deref())?),
         "class_progress" => {
             to(r.class_progress(&ctx(q)?, &s("token")?, &s("class")?, &arg::<Vec<ProgressItem>>(q, "items")?)?)

@@ -183,7 +183,7 @@ pub fn may_open(r: &Route, s: &Session, https: bool) -> bool {
 
 /// The add-on's own permissions the person holds here, as `deltd` tells
 /// it: a secure-only one only over HTTPS with a secure session.
-fn held(r: &Route, s: &Session, https: bool) -> Vec<String> {
+pub(crate) fn held(r: &Route, s: &Session, https: bool) -> Vec<String> {
     r.permissions
         .iter()
         .filter(|p| s.permissions.contains("*") || s.permissions.contains(*p))
@@ -210,11 +210,15 @@ fn port_suffix(headers: &HeaderMap, https: bool) -> String {
 // --- the WebOS's side: the launcher's list, and a code to open one -----------
 
 impl crate::api::Api {
-    /// `GET /launcher` and `POST /apps/{id}/open`; `None` for any other path.
+    /// `GET /launcher`, `GET /notifications` and `POST /apps/{id}/open`; `None` for any other path.
     pub(crate) async fn addon_doors(&self, method: &Method, segs: &[&str], headers: &HeaderMap, conn: &ConnInfo) -> Option<Response<Body>> {
         match segs {
             ["launcher"] => Some(match *method {
                 Method::GET | Method::HEAD => self.launcher(headers, conn).unwrap_or_else(Problem::response),
+                _ => allow("GET"),
+            }),
+            ["notifications"] => Some(match *method {
+                Method::GET | Method::HEAD => self.notifications(headers, conn).await.unwrap_or_else(Problem::response),
                 _ => allow("GET"),
             }),
             ["apps", id, "open"] => Some(match *method {
@@ -534,6 +538,32 @@ fn is_websocket(h: &HeaderMap) -> bool {
 }
 
 /// Forward a checked request to the add-on and its answer back.
+fn set_header(h: &mut HeaderMap, k: &'static str, v: &str) {
+    if let Ok(v) = HeaderValue::from_str(v) {
+        h.insert(k, v);
+    }
+}
+
+/// A name or class may be any language: sent as UTF-8, percent-encoded.
+fn encoded(v: &str) -> String {
+    percent_encoding::utf8_percent_encode(v, percent_encoding::NON_ALPHANUMERIC).to_string()
+}
+
+/// The box's own headers telling an add-on who is asking
+/// (docs/addon-platform.md §15, `docs/messages.md` §2.2).
+pub(crate) fn box_headers(h: &mut HeaderMap, route: &Route, s: &Session, host: &str, conn: ConnInfo, secure: bool) {
+    set_header(h, "x-deltos-profile", &s.profile_id);
+    set_header(h, "x-deltos-name", &encoded(&s.display_name));
+    set_header(h, "x-deltos-class", &encoded(s.class_or_group.as_deref().unwrap_or("")));
+    set_header(h, "x-deltos-permissions", &held(route, s, secure).join(","));
+    set_header(h, "x-deltos-secure", if secure { "1" } else { "0" });
+    if let Some(p) = conn.peer {
+        set_header(h, "x-forwarded-for", &p.to_canonical().to_string());
+    }
+    set_header(h, "x-forwarded-proto", if conn.https { "https" } else { "http" });
+    set_header(h, "x-forwarded-host", host);
+}
+
 async fn forward(upstream: IpAddr, route: &Route, s: &Session, host: &str, conn: ConnInfo, req: Request) -> Result<Response<Body>, String> {
     forward_as(upstream, route, s, host, conn, true, req).await
 }
@@ -572,22 +602,7 @@ async fn forward_as(upstream: IpAddr, route: &Route, s: &Session, host: &str, co
     if !cookies.is_empty() {
         h.insert(header::COOKIE, HeaderValue::from_str(&cookies.join("; ")).map_err(|e| e.to_string())?);
     }
-    let set = |h: &mut HeaderMap, k: &'static str, v: &str| {
-        if let Ok(v) = HeaderValue::from_str(v) {
-            h.insert(k, v);
-        }
-    };
-    set(h, "x-deltos-profile", &s.profile_id);
-    // a name may be any language: sent as UTF-8, percent-encoded
-    set(h, "x-deltos-name", &percent_encoding::utf8_percent_encode(&s.display_name, percent_encoding::NON_ALPHANUMERIC).to_string());
-    let secure = may_be_secure && conn.https && s.secure;
-    set(h, "x-deltos-permissions", &held(route, s, secure).join(","));
-    set(h, "x-deltos-secure", if secure { "1" } else { "0" });
-    if let Some(p) = conn.peer {
-        set(h, "x-forwarded-for", &p.to_canonical().to_string());
-    }
-    set(h, "x-forwarded-proto", if conn.https { "https" } else { "http" });
-    set(h, "x-forwarded-host", host);
+    box_headers(h, route, s, host, conn, may_be_secure && conn.https && s.secure);
     if websocket {
         h.insert(header::CONNECTION, HeaderValue::from_static("upgrade"));
         h.insert(header::UPGRADE, HeaderValue::from_static("websocket"));

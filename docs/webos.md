@@ -342,3 +342,18 @@ The QR check needs a QR reader: Python with `zxing-cpp` and `Pillow`, named by `
     limit as the admin over HTTPS and refuses the next upload before a byte
     is sent, restarts and measures it (`docs/files.md` §8; about 2.9 MiB
     resident).
+50. **Messages, the back end** (2026-12-18, Commander: the messaging back
+    end first, then its page): the fifth add-on of our own
+    (`crates/deltos-messages`, Track H's chat, `docs/messages.md`) at
+    `chat.deltos.lan`: conversations between two people, groups of up to
+    50 and one per class; a student writes to their own class and to
+    teachers only, a teacher to anyone; plain text, changed or removed by its
+    writer, read places and "seen" between two people, blocking, new
+    messages by long poll (25 s, no WebSocket), reports carrying the message
+    and the five before it, and moderators over HTTPS removing, muting or
+    dismissing, each recorded. The platform gained the box's people for an
+    add-on that asks (`identityd` `directory`, `deltd`'s
+    `/.deltos/directory`), the `X-DeltOS-Class` header and
+    `GET /notifications` for the bell (`docs/addon-platform.md` §19). Its
+    bundle (`system/addons/messages/build.sh`) is installed, used through
+    `deltd` and measured on the emulated box. The page itself is stage 51.

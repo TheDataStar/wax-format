@@ -1,0 +1,17 @@
+# Messages (docs/messages.md): DeltOS's own app, one static program. deltd
+# reaches it on loopback and sends it the box's people; conversations and
+# messages are one SQLite file in its data volume.
+services:
+  messages:
+    image: messages
+    command: ["/deltos-messages", "--listen", "0.0.0.0:8100", "--data", "/data"]
+    ports: ["8100"]
+    volumes: ["data:/data"]
+    healthcheck:
+      test: ["CMD", "/deltos-messages", "check", "127.0.0.1:8100"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+volumes:
+  data:

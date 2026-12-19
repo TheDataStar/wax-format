@@ -69,6 +69,14 @@ pub trait Identity: Send + Sync {
         let v = self.call(&serde_json::json!({ "call": "access", "profile_id": profile_id })).ok()?;
         access_session(&v)
     }
+
+    /// Everyone but Guest, each as [`access`](Identity::access) gives them:
+    /// the box's people for add-ons that asked (`docs/messages.md` §2.1).
+    /// `None` when `identityd` cannot say.
+    fn directory(&self) -> Option<Vec<Session>> {
+        let v = self.call(&serde_json::json!({ "call": "directory" })).ok()?;
+        Some(v.as_array()?.iter().filter_map(access_session).collect())
+    }
 }
 
 /// identityd's `access` answer as a [`Session`] that is not secure.
@@ -120,7 +128,7 @@ impl IdentitydLink {
     /// `record_progress` writes, but changes no session, so it keeps the cache
     /// too (it runs on every page read).
     const READS: &'static [&'static str] =
-        &["session", "session_for_partition", "tap_list", "password_allowed", "list_devices", "list_members", "list_profiles", "catalogue", "list_roles", "guest_access", "list_classes", "list_secure_sessions", "record_progress", "holds", "class_progress", "access"];
+        &["session", "session_for_partition", "tap_list", "password_allowed", "list_devices", "list_members", "list_profiles", "catalogue", "list_roles", "guest_access", "list_classes", "list_secure_sessions", "record_progress", "holds", "class_progress", "access", "directory"];
 
     pub fn new(socket: impl Into<std::path::PathBuf>) -> Self {
         IdentitydLink { client: deltos_identity::Client::new(socket), cache: Default::default() }
@@ -321,6 +329,16 @@ impl Identity for StaticIdentity {
     fn access(&self, profile_id: &str) -> Option<Session> {
         let (s, _) = self.by_token.values().find(|(s, _)| s.profile_id == profile_id && !s.guest)?;
         Some(Session { profile_id: s.profile_id.clone(), secure: false, permissions: s.permissions.clone(), class_or_group: s.class_or_group.clone(), display_name: s.display_name.clone(), ..Session::default() })
+    }
+    /// Everyone in the table but Guest, once each, made plain (tests).
+    fn directory(&self) -> Option<Vec<Session>> {
+        let mut seen = std::collections::BTreeMap::new();
+        for (s, _) in self.by_token.values() {
+            if !s.guest {
+                seen.entry(s.profile_id.clone()).or_insert_with(|| self.access(&s.profile_id));
+            }
+        }
+        Some(seen.into_values().flatten().collect())
     }
     /// Only `record_progress`, with identityd's rules for whose it is: the
     /// live session named, never Guest; repeats of an event id ignored.

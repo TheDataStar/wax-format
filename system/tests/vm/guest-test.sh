@@ -733,6 +733,100 @@ assert 'files.use' in v['teacher'] and 'files.use' in v['student'] and 'files.ma
   rm -f /tmp/f-big.bin /tmp/f-p1 /tmp/f-p2
   umount /run/deltos/drives/usb5 2>/dev/null; rmdir /run/deltos/drives/usb5 2>/dev/null
 fi
+# Messages (docs/messages.md): DeltOS's own app, from a bundle built by
+# system/addons/messages/build.sh, signed here with a throwaway key. Only
+# when run.sh was given --messages.
+MB=$(ls $S/messages/messages-*.deltos-addon 2>/dev/null | head -1)
+if [ -n "$MB" ]; then
+  MV=$(basename "$MB" .deltos-addon); MV=${MV#messages-}
+  $S/bin/vm_test_addon /root/vm-addon-6 /bin/busybox arm64 --sign "$MB"
+  install -m 0644 /root/vm-addon-6/addon.pub /etc/deltos-vm-test/addon.pub
+  systemctl restart deltos-shelld; until_t 20 test -S /run/deltos/shelld/shelld.sock >/dev/null || true; sleep 1
+  mkdir -p /run/deltos/drives/usb6 && mount --bind -o ro $S/messages /run/deltos/drives/usb6
+  JOBW() { local id i=0 j; id=$(echo "$1" | python3 -c 'import json,sys; print(json.load(sys.stdin)["ok"]["job"])') || return 1
+    while [ $i -lt "$2" ]; do j=$(SA "{\"call\":\"job\",\"job\":\"$id\",\"session\":\"$ADMIN_COOKIE\",\"over_https\":true}")
+      echo "$j" | grep -q finished_at && { echo "$j"; return 0; }; i=$((i+5)); sleep 5; done; return 1; }
+  MU=deltos-addon-messages-messages.service
+  t0=$(date +%s)
+  j=$(JOBW "$(ACTC install_addon "{\"source\":\"drive-usb6/messages-$MV.deltos-addon\",\"id\":\"messages\",\"version\":\"$MV\",\"accept_unmeasured\":true}")" 1800); echo "# $j" >> "$OUT"
+  info "install_addon of Messages took $(( $(date +%s) - t0 )) s"
+  check "Messages installs from its signed bundle and runs" bash -c "echo '$j' | grep -q '\"state\":\"done\"' && podman image exists localhost/deltos/messages/messages:$MV && systemctl is-active --quiet $MU"
+  [ "$(echo "$j" | grep -c '"state":"done"')" = 1 ] || { journalctl -u $MU --no-pager | tail -60 >> "$OUT"; }
+  check "its permissions join the roles: students write, teachers write to anyone and moderate" bash -c "[ \"\$(G $J/admin https /roles)\" = 200 ] && python3 -c \"
+import json; v={r['name']:r['permissions'] for r in json.load(open('$J/admin.out'))['items']}
+assert 'messages.use' in v['student'] and 'messages.anyone' not in v['student'] and 'messages.moderate' not in v['student'], v
+assert all(p in v['teacher'] for p in ('messages.use','messages.anyone','messages.moderate')), v\""
+  # a classmate for the student, and a student of another class
+  code=$(W $J/admin https POST /profiles '{"display_name":"Bea","kind":"passwordless","class_or_group":"5a","roles":[{"role":"student"}]}'); BEA=$(jf $J/admin.out "['profile_id']")
+  code2=$(W $J/admin https POST /profiles '{"display_name":"Cal","kind":"passwordless","class_or_group":"6c","roles":[{"role":"student"}]}'); CAL=$(jf $J/admin.out "['profile_id']")
+  check "the admin adds a classmate (5a) and a student of another class (6c)" bash -c "[ $code = 201 ] && [ $code2 = 201 ]"
+  MPORT=$(python3 -c "import json; print([a for a in json.load(open('/etc/deltos/addon-routes.json'))['apps'] if a['id']=='messages'][0]['port'])")
+  # deltd sends the people within 30 s of the add-on running (docs/messages.md 2.1)
+  until_t 90 bash -c "curl -s --max-time 5 http://127.0.0.1:$MPORT/.deltos/directory | grep -q '\"digest\":\"[0-9a-f]\{64\}\"'"
+  check "deltd sends Messages the box's people, and it holds them" bash -c "curl -s --max-time 5 http://127.0.0.1:$MPORT/.deltos/directory | grep -q '\"digest\":\"[0-9a-f]\{64\}\"'"
+  check "a browser cannot reach the add-on's /.deltos/ paths through deltd" bash -c "[ \"\$($P curl -s -o /dev/null -w %{http_code} --max-time 10 http://chat.deltos.lan/.deltos/directory)\" != 200 ]"
+  # Amara and Bea each sign in with a card and open Messages
+  msignin() { local who=$1 jar=$2 door=$3 card url
+    W $J/admin https POST "/classes/5a/members/$who/sign-in-card" '' >/dev/null; card=$(jf $J/admin.out "['code']")
+    # a new card replaces the student's earlier one, which later checks use
+    [ "$who" = "$STUDENT" ] && CARD=$card
+    rm -f "${J:?}/${jar:?}" "${J:?}/${jar:?}.csrf"; W $J/$jar http POST /session "{\"sign_in_code\":\"$card\"}" >/dev/null
+    W $J/$jar http POST /apps/messages/open >/dev/null; url=$(jf $J/$jar.out "['url']")
+    rm -f "${J:?}/${door:?}"; $P curl -s --max-time 60 -c $J/$door -b $J/$door -L "$url" -D /tmp/m-$jar.head -o /tmp/m-$jar.html; }
+  msignin "$STUDENT" mama mdoora
+  msignin "$BEA" mbea mdoorb
+  check "a student opens Messages from DeltOS over plain HTTP and lands on its page" bash -c "grep -q '<title>Messages</title>' /tmp/m-mama.html && grep -qi \"^content-security-policy: default-src 'none'; script-src 'self'\" /tmp/m-mama.head"
+  MA() { $P curl -s --max-time 60 -b $J/mdoora "$@"; }
+  MB_() { $P curl -s --max-time 60 -b $J/mdoorb "$@"; }
+  MAJ() { MA -o /tmp/m.out -w %{http_code} -H 'Origin: http://chat.deltos.lan' -H 'Content-Type: application/json' "$@"; }
+  MBJ() { MB_ -o /tmp/m.out -w %{http_code} -H 'Origin: http://chat.deltos.lan' -H 'Content-Type: application/json' "$@"; }
+  export -f MA MB_ MAJ MBJ
+  check "the student finds her classmate and the admin, not a student of another class" bash -c "MA http://chat.deltos.lan/api/people | python3 -c \"
+import json,sys; p=[x['profile'] for x in json.load(sys.stdin)['people']]
+assert '$BEA' in p and '$CAL' not in p and any(x for x in p if x not in ('$BEA','$CAL')), p\""
+  check "writing to a student of another class is refused (403)" bash -c "[ \"\$(MAJ -X POST -d '{\"with\":[\"$CAL\"]}' http://chat.deltos.lan/api/conversations)\" = 403 ]"
+  code=$(MAJ -X POST -d "{\"with\":[\"$BEA\"]}" http://chat.deltos.lan/api/conversations); MCONV=$(jf /tmp/m.out "['id']")
+  check "the student starts a conversation with her classmate" bash -c "[ $code = 200 ] && [ -n '$MCONV' ]"
+  # Bea waits for something new; Amara writes; it arrives at once
+  MSEQ=$(MB_ "http://chat.deltos.lan/api/events?after=0" | python3 -c 'import json,sys; print(json.load(sys.stdin)["seq"])')
+  ( t=$(date +%s%N); MB_ "http://chat.deltos.lan/api/events?after=$MSEQ" > /tmp/m-wait.json; echo $(( ($(date +%s%N) - t) / 1000000 )) > /tmp/m-wait.ms ) &
+  MWAIT=$!; sleep 2
+  code=$(MAJ -X POST -d '{"text":"Are you coming to the library? ✓"}' "http://chat.deltos.lan/api/conversations/$MCONV/messages"); MMSG=$(jf /tmp/m.out "['id']")
+  wait $MWAIT
+  check "a message waiting on /api/events arrives at once" bash -c "[ $code = 200 ] && python3 -c \"import json; v=json.load(open('/tmp/m-wait.json')); assert $MCONV in v['conversations'], v\" && [ \$(cat /tmp/m-wait.ms) -lt 10000 ]"
+  info "a waiting /api/events answered in $(cat /tmp/m-wait.ms) ms"
+  check "the bell: deltd counts the classmate's unread message from Messages" bash -c "[ \"\$(G $J/mbea http /notifications)\" = 200 ] && python3 -c \"
+import json; a=json.load(open('$J/mbea.out'))['apps']; m=[x for x in a if x['id']=='messages'][0]
+assert m['count']==1 and m['items'][0]['title']=='Amara' and m['host']=='chat.deltos.lan', a\""
+  check "the classmate reads the message, word for word" bash -c "MB_ http://chat.deltos.lan/api/conversations/$MCONV | python3 -c \"import json,sys; v=json.load(sys.stdin); assert v['messages'][-1]['text']=='Are you coming to the library? ✓', v\""
+  check "a student may not see reports (403)" bash -c "[ \"\$(MA -o /dev/null -w %{http_code} http://chat.deltos.lan/api/reports)\" = 403 ]"
+  check "the classmate reports the message" bash -c "[ \"\$(MBJ -X POST -d '{\"reason\":\"checking\"}' http://chat.deltos.lan/api/messages/$MMSG/report)\" = 200 ]"
+  code=$(W $J/admin https POST /apps/messages/open); MURL=$(jf $J/admin.out "['url']")
+  rm -f "${J:?}/mdoorx"; $P curl -s --max-time 60 --cacert $CA -c $J/mdoorx -b $J/mdoorx -L "$MURL" -o /dev/null
+  MX() { $P curl -s --max-time 60 --cacert $CA -b $J/mdoorx "$@"; }
+  export -f MX
+  check "the admin over HTTPS moderates, sees the report with what came before, and cannot read the conversation itself" bash -c "MX https://chat.deltos.lan/api/me | grep -q '\"moderate\":true' && MX https://chat.deltos.lan/api/reports | python3 -c \"
+import json,sys; r=json.load(sys.stdin)['reports']; assert len(r)==1 and r[0]['message']==$MMSG and r[0]['context'][-1]['text'].startswith('Are you'), r\" && [ \"\$(MX -o /dev/null -w %{http_code} https://chat.deltos.lan/api/conversations/$MCONV)\" = 404 ]"
+  MRID=$(MX https://chat.deltos.lan/api/reports | python3 -c 'import json,sys; print(json.load(sys.stdin)["reports"][0]["id"])')
+  check "the admin removes it, and its words are gone for the classmate" bash -c "[ \"\$(MX -o /dev/null -w %{http_code} -X POST -H 'Origin: https://chat.deltos.lan' -H 'Content-Type: application/json' -d '{\"action\":\"remove\"}' https://chat.deltos.lan/api/reports/$MRID)\" = 200 ] && MB_ http://chat.deltos.lan/api/conversations/$MCONV | python3 -c \"import json,sys; m=json.load(sys.stdin)['messages'][-1]; assert m['removed']=='moderator' and m['text'] is None, m\""
+  MAJ -X POST -d '{"text":"Kept after a restart"}' "http://chat.deltos.lan/api/conversations/$MCONV/messages" >/dev/null
+  systemctl restart $MU; until_t 120 bash -c "systemctl is-active --quiet $MU && MA http://chat.deltos.lan/api/me | grep -q unread"
+  check "after Messages restarts, the conversation is still there and the people come back" bash -c "MB_ http://chat.deltos.lan/api/conversations/$MCONV | grep -q 'Kept after a restart' && MA http://chat.deltos.lan/api/me | grep -q '\"ready\":true'"
+  MPID=$(podman inspect -f '{{.State.Pid}}' deltos-messages-messages 2>/dev/null)
+  { echo "messages_app_rss_kib=$(ps -o rss= --ppid $MPID | awk '{s+=$1} END {print s+0}')"
+    echo "messages_unit_memory_bytes=$(systemctl show -p MemoryCurrent --value $MU)"
+    echo "messages_data_kib=$(du -sk /var/lib/deltos/apps/messages/data 2>/dev/null | cut -f1)"
+    echo "messages_programs_kib=$(du -sk /usr/lib/deltos/apps/messages 2>/dev/null | cut -f1)"
+    echo "messages_bundle_bytes=$(stat -c %s "$MB")"; } >> $M
+  grep '^messages_' $M | sed 's/^/# /' >> "$OUT"
+  check "Messages runs as an unprivileged user from the containers' range, with no capabilities" bash -c "[ \"\$(stat -c %u /proc/$MPID)\" -ge 2147483647 ] && grep -q '^CapEff:[[:space:]]*0000000000000000' /proc/$MPID/status"
+  r=$(ACTC remove_addon '{"id":"messages","keep_data":false}'); j=$(echo "$r" | grep -q '"job"' && JOBW "$r" 900 || echo "$r"); echo "# $j" >> "$OUT"
+  # under emulation the answer can come back before shelld has finished taking it away
+  until_t 600 bash -c "! systemctl is-active --quiet $MU && [ ! -e /usr/lib/deltos/apps/messages ] && [ ! -e /var/lib/deltos/apps/messages ]" || true
+  check "removing Messages takes its unit, its image and its data" bash -c "! systemctl is-active --quiet $MU && ! podman image exists localhost/deltos/messages/messages:$MV && [ ! -e /usr/lib/deltos/apps/messages ] && [ ! -e /var/lib/deltos/apps/messages ]"
+  rm -f /tmp/m-wait.json /tmp/m-wait.ms /tmp/m.out
+  umount /run/deltos/drives/usb6 2>/dev/null; rmdir /run/deltos/drives/usb6 2>/dev/null
+fi
 r=$(ACTC remove_addon '{"id":"platform","keep_data":false}'); j=$(echo "$r" | grep -q '"job"' && JOBL "$r" || echo "$r"); echo "# $j" >> "$OUT"
 check "its permission leaves the role editor's list and every role with it" bash -c "[ \"\$(G $J/admin https /roles)\" = 200 ] && ! grep -q vmweb.use $J/admin.out"
 check "and then the platform add-on" bash -c "[ ! -e /usr/lib/deltos/apps/platform ]"

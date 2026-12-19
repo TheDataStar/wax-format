@@ -4,7 +4,7 @@
 # virtual phone that everything came up on its own. No real Pi, no real
 # radio (Commander's hold on hardware testing, 2026-11-20).
 #
-#   system/tests/vm/run.sh --image IMG --debs DIR --bin-dir DIR --pack FILE --more-packs DIR [--media-hub FILE] [--wiki FILE] [--books FILE] [--files FILE] [--work DIR]
+#   system/tests/vm/run.sh --image IMG --debs DIR --bin-dir DIR --pack FILE --more-packs DIR [--media-hub FILE] [--wiki FILE] [--books FILE] [--files FILE] [--messages FILE] [--work DIR]
 #
 # IMG      Ubuntu 24.04 arm64 cloud image (ubuntu-24.04-server-cloudimg-arm64.img)
 # --debs   arm64 .debs the image lacks: linux-modules-extra-<its kernel>
@@ -35,6 +35,9 @@
 # --files  optional: an unsigned arm64 Files bundle
 #          (system/addons/files/build.sh arm64 DIR), installed and checked
 #          the same way (docs/files.md)
+# --messages optional: an unsigned arm64 Messages bundle
+#          (system/addons/messages/build.sh arm64 DIR), installed and checked
+#          the same way (docs/messages.md)
 #
 # Needs qemu-system-aarch64, AAVMF/QEMU_EFI firmware, qemu-img,
 # cloud-localds and mkfs.ext4/debugfs. Without KVM it runs under TCG
@@ -42,7 +45,7 @@
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 SYSTEM=$(cd "$HERE/../.." && pwd)
-IMG=""; DEBS=""; BIN=""; PACK=""; MORE=""; WORK=""; MEDIA=""; WIKI=""; BOOKS=""; FILES=""
+IMG=""; DEBS=""; BIN=""; PACK=""; MORE=""; WORK=""; MEDIA=""; WIKI=""; BOOKS=""; FILES=""; MESSAGES=""
 while [ $# -gt 0 ]; do
     case "$1" in
     --image) IMG=$2; shift 2 ;;
@@ -54,6 +57,7 @@ while [ $# -gt 0 ]; do
     --wiki) WIKI=$2; shift 2 ;;
     --books) BOOKS=$2; shift 2 ;;
     --files) FILES=$2; shift 2 ;;
+    --messages) MESSAGES=$2; shift 2 ;;
     --work) WORK=$2; shift 2 ;;
     *) echo "run.sh: unknown argument $1" >&2; exit 2 ;;
     esac
@@ -108,6 +112,7 @@ rm -f "$WORK/share.img"
 SHARE_MB=1024
 [ -n "$WIKI" ] && { mkdir -p "$SH/wiki"; cp "$WIKI" "$SH/wiki/"; }
 [ -n "$FILES" ] && { mkdir -p "$SH/files"; cp "$FILES" "$SH/files/"; }
+[ -n "$MESSAGES" ] && { mkdir -p "$SH/messages"; cp "$MESSAGES" "$SH/messages/"; }
 if [ -n "$BOOKS" ]; then
     mkdir -p "$SH/books"; cp "$BOOKS" "$SH/books/"
     [ -d "$(dirname "$BOOKS")/library" ] && cp -r "$(dirname "$BOOKS")/library" "$SH/books/"
