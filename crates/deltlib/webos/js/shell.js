@@ -7,7 +7,7 @@
 // cannot do.
 import { h, $, $$, fill, hueOf, initials } from "./dom.js";
 import { icon } from "./icons.js";
-import { t, timeText, dateText, agoText } from "./i18n.js";
+import { t, timeText, dateText, agoText, addStrings } from "./i18n.js";
 import { get, all, q, post } from "./api.js";
 import * as prefs from "./prefs.js";
 import { APPS, GROUPS, byId, appName, appDesc, launchable, available, DEFAULT_PINS } from "./apps.js";
@@ -76,7 +76,8 @@ export function start(root, session) {
     tabs(),
     h("div.panel.glass.launcher#launcher", { hidden: true, role: "dialog", "aria-label": t("launcher") }),
     h("div.panel.glass.spot#spot", { hidden: true, role: "dialog", "aria-label": t("search.everything") }),
-    h("div.panel.glass.qs#qs", { hidden: true, role: "dialog", "aria-label": t("qs") }),
+    h("div.panel.glass.qs#qs", { hidden: true, role: "dialog", "aria-label": t("me.panel") }),
+    h("div.panel.glass.notes#notes", { hidden: true, role: "dialog", "aria-label": t("notes") }),
     h("div.panel.glass.menu-panel#brandmenu", { hidden: true, role: "menu", "aria-label": t("brand.menu") }),
     h("div.toasts#toasts", { "aria-live": "polite" }),
     h("div.ov#ov", { hidden: true, role: "dialog", "aria-label": t("ov") }),
@@ -85,7 +86,7 @@ export function start(root, session) {
   wm.init($("#wins"));
   wm.onChange(() => { renderShelf(); renderTop(); syncTabs(); });
   wm.setWindowMenu(winMenu);
-  prefs.onChange(() => { if (!$("#qs").hidden) renderQS(); renderShelf(); });
+  prefs.onChange(() => renderShelf());
   bindGlobal();
   tick();
   setInterval(tick, 15000);
@@ -95,6 +96,7 @@ export function start(root, session) {
   loadPacks().then(renderHome);
   if (session.kiosk) boxScreen();
   watchNeeds();
+  watchNotice();
 }
 
 // ---------- what needs the admin, wherever they are (webos.md stage 31) ----------
@@ -104,16 +106,16 @@ export function start(root, session) {
 // shelld. Only for someone who may run the box, over HTTPS.
 const NEEDS_EVERY_MS = 120000;
 let needsTimer = null;
+let needList = [], adminWords = false;
 
-export function shownNeeds(n) {
-  const b = $("#needsBtn");
-  if (!b) return;
-  b.hidden = !n;
-  if (!n) return;
-  const label = t("needs.top", { n });
-  b.title = label;
-  b.setAttribute("aria-label", label);
-  fill(b, icon("warn"), h("span", String(n)));
+export async function shownNeeds(list) {
+  needList = Array.isArray(list) ? list : [];
+  // what needs the admin is written in Box settings' own words
+  if (needList.length && !adminWords) {
+    try { addStrings("en", (await import("./strings-en-admin.js")).default); adminWords = true; } catch { /* shown by key */ }
+  }
+  updateBell();
+  if (!$("#notes")?.hidden) renderNotes();
 }
 
 async function checkNeeds() {
@@ -133,7 +135,7 @@ async function checkNeeds() {
       const log = (await get("/audit", { quiet401: true }).catch(() => ({}))).entries || [];
       lastBackup = log.find((e) => e.action === "start_backup" && e.result === "ok") || null;
     }
-    shownNeeds(needsOf({ status, services, clock, lastBackup, mayBackUp }).length);
+    shownNeeds(needsOf({ status, services, clock, lastBackup, mayBackUp }));
   } catch {
     // signed out or the box is restarting: ask again next time
   }
@@ -164,10 +166,11 @@ function topBar() {
       icon("logo", 2), h("span", "DeltOS")),
     h("span.front#frontName"),
     h("span.sp"),
-    h("button.needs#needsBtn", { type: "button", hidden: true, onclick: () => openApp("admin", "overview") }),
+    h("button.bell#noteBtn", { type: "button", "aria-label": t("notes"), "aria-expanded": "false", "data-tip": t("notes"), onclick: () => toggle("notes") },
+      icon("bell"), h("span.badge#noteCount", { hidden: true })),
     h("span.chip#connChip"),
     h("span.clock#clock"),
-    h("button.me#meBtn", { type: "button", "aria-label": t("qs"), onclick: () => toggle("qs") }));
+    h("button.me#meBtn", { type: "button", "aria-label": t("me.panel"), "aria-haspopup": "dialog", "aria-expanded": "false", onclick: () => toggle("qs") }));
 }
 
 function renderTop() {
@@ -205,9 +208,7 @@ function shelf() {
       icon("search"), h("span.lbl", t("search.everything")), h("kbd", navigator.platform?.startsWith("Mac") ? "⌘ K" : "Ctrl K")),
     h("button.sbtn#ovBtn", { type: "button", "data-tip": t("ov"), "aria-label": t("ov"), onclick: overview }, icon("wins")),
     h("span.sep"),
-    h("div.shelfapps#shelfApps"),
-    h("span.sep"),
-    h("button.sbtn#qsBtn", { type: "button", "data-tip": t("qs"), "aria-label": t("qs"), "aria-expanded": "false", onclick: () => toggle("qs") }, icon("sliders")));
+    h("div.shelfapps#shelfApps"));
 }
 
 const pinned = () => (prefs.prefs().pinned || DEFAULT_PINS).filter((id) => available(byId[id]));
@@ -275,7 +276,7 @@ function syncTabs() {
 
 // ---------- panels ----------
 
-const panels = { launcher: "launchBtn", spot: "searchBtn", qs: "qsBtn", brandmenu: "brandBtn" };
+const panels = { launcher: "launchBtn", spot: "searchBtn", qs: "meBtn", brandmenu: "brandBtn", notes: "noteBtn" };
 
 export function closePanels(except) {
   for (const [p, b] of Object.entries(panels)) if (p !== except) { $("#" + p).hidden = true; $("#" + b)?.setAttribute("aria-expanded", "false"); }
@@ -288,7 +289,7 @@ function toggle(p) {
   closePanels(p);
   el.hidden = !open;
   $("#" + panels[p])?.setAttribute("aria-expanded", String(open));
-  if (open) ({ launcher: renderLauncher, spot: openSpot, qs: renderQS, brandmenu: renderBrandMenu })[p]();
+  if (open) ({ launcher: renderLauncher, spot: openSpot, qs: renderQS, brandmenu: renderBrandMenu, notes: renderNotes })[p]();
   syncTabs();
 }
 
@@ -363,8 +364,8 @@ function openSpot() {
 function actions() {
   const p = prefs.prefs();
   return [
-    { k: "actions", t: t(p.theme === "light" ? "act.dark" : "act.light"), s: t("qs"), ic: p.theme === "light" ? "moon" : "sun", run: () => prefs.set("theme", p.theme === "light" ? "dark" : "light") },
-    { k: "actions", t: t(p.text === "large" ? "act.textNormal" : "act.textLarge"), s: t("qs"), ic: "text", run: () => prefs.set("text", p.text === "large" ? "normal" : "large") },
+    { k: "actions", t: t(p.theme === "light" ? "act.dark" : "act.light"), s: t("app.settings"), ic: p.theme === "light" ? "moon" : "sun", run: () => prefs.set("theme", p.theme === "light" ? "dark" : "light") },
+    { k: "actions", t: t(p.text === "large" ? "act.textNormal" : "act.textLarge"), s: t("app.settings"), ic: "text", run: () => prefs.set("text", p.text === "large" ? "normal" : "large") },
     { k: "actions", t: t("ov"), s: t("shelf"), ic: "wins", run: overview },
     { k: "actions", t: t("brand.about"), s: t("app.about"), ic: "info", run: () => openApp("about") },
     { k: "actions", t: t("signout"), s: ctx.session.display_name, ic: "out", run: () => ctx.signOut() },
@@ -423,27 +424,66 @@ function runResult(r) {
   else if (r.pack) openPage(r.pack, r.path || null);
 }
 
-// ---------- quick settings ----------
+// ---------- your account (the name at the top right) ----------
 
+// Only the person and their account: how this device looks is in Settings.
 function renderQS() {
-  const p = prefs.prefs();
-  const tile = (k, ic, name, on, run) => h("button.tile", { type: "button", "aria-pressed": String(on), onclick: run },
-    icon(ic), h("span", name, h("small", t(on ? "on" : "off"))));
   const s = ctx.session;
+  const cls = s.class_or_group ? t("me.class", { c: s.class_or_group }) : null;
   fill($("#qs"),
-    h("div.tiles",
-      tile("dark", "moon", t("qs.dark"), p.theme !== "light", () => prefs.set("theme", p.theme === "light" ? "dark" : "light")),
-      tile("large", "text", t("qs.large"), p.text === "large", () => prefs.set("text", p.text === "large" ? "normal" : "large")),
-      tile("cb", "eye", t("qs.cb"), !!p.colourblind, () => prefs.set("colourblind", !p.colourblind)),
-      tile("still", "still", t("qs.still"), !!p.still, () => prefs.set("still", !p.still)),
-      wm.S.mode !== "phone" ? tile("tablet", "grid", t("qs.tablet"), wm.S.mode === "tablet", () => { wm.S.forceTablet = wm.S.mode !== "tablet"; wm.computeMode(); renderQS(); }) : null,
-      tile("flat", "box", t("qs.flat"), !!p.flat, () => prefs.set("flat", !p.flat))),
-    h("div.qsfoot",
-      h("div.who", h("span.avatar", { style: { "--c": s.guest ? "#666" : hueOf(s.profile_id) } }, initials(s.display_name)),
-        h("div", { style: { "min-width": "0" } }, h("b", s.display_name), h("div.muted", t(s.guest ? "who.guest" : s.secure ? "who.secure" : "who.plain"))))),
-    h("div.qsfoot",
-      h("button.pill", { type: "button", onclick: () => openApp("settings") }, icon("gear"), t("app.settings")),
-      h("button.pill", { type: "button", onclick: () => ctx.signOut() }, icon("out"), t("signout"))));
+    h("div.who.big", h("span.avatar", { style: { "--c": s.guest ? "#666" : hueOf(s.profile_id) } }, initials(s.display_name)),
+      h("div", { style: { "min-width": "0" } }, h("b", s.display_name),
+        h("div.muted", t(s.guest ? "who.guest" : s.secure ? "who.secure" : "who.plain")), cls ? h("div.muted", cls) : null)),
+    h("div.menu-in",
+      s.guest ? null : h("button", { type: "button", onclick: () => { closePanels(); openApp("settings", "account"); } }, icon("user"), h("span", t("me.account"))),
+      s.guest ? null : h("button", { type: "button", onclick: () => { closePanels(); openApp("saved"); } }, icon("bookmarks"), h("span", t("me.saved"))),
+      h("button", { type: "button", onclick: () => { closePanels(); ctx.signOut(); } }, icon("out"), h("span", t("signout")))));
+}
+
+// ---------- notifications ----------
+
+// One place for what the box tells this person: what needs the admin (Box
+// settings' "Needs you"), the admin's notice to everyone, and what this
+// screen said a moment ago. Box settings is where the admin acts on them.
+let notice = null;
+const said = [];
+const SEEN_KEY = "deltos.notice.seen";
+const seenNotice = () => { try { return localStorage.getItem(SEEN_KEY) || ""; } catch { return ""; } };
+
+async function watchNotice() {
+  try { notice = (await get("/home")).notice?.text || null; } catch { notice = null; }
+  updateBell();
+}
+
+function unread() { return needList.length + (notice && seenNotice() !== notice ? 1 : 0) + (ctx.session.guest && !guestSeen ? 1 : 0); }
+let guestSeen = false;
+
+function updateBell() {
+  const n = unread(), c = $("#noteCount");
+  if (!c) return;
+  c.hidden = !n;
+  c.textContent = n > 9 ? "9+" : String(n);
+  const label = n ? t("notes.new", { n }) : t("notes");
+  $("#noteBtn").setAttribute("aria-label", label);
+  $("#noteBtn").dataset.tip = label;
+  $("#noteBtn").classList.toggle("warn", needList.length > 0);
+}
+
+function renderNotes() {
+  const sec = (title, kids) => kids.length ? h("section", h("h3", title), h("div.rows", kids)) : null;
+  const needs = needList.map((n) => h("button.row.need", { type: "button", onclick: () => { closePanels(); openApp("admin", n.section); } },
+    h("span.lico.warn", icon("warn")),
+    h("div.tx", h("b", t(n.key, n.args.why ? { ...n.args, why: t(n.args.why) } : n.args)), h("small", t("notes.open"))), icon("fwd")));
+  const fromAdmin = notice ? [h("div.row.static", h("span.lico", icon("note")), h("div.tx", h("p", notice)))] : [];
+  const guest = ctx.session.guest ? [h("div.row.static", h("span.lico", icon("info")), h("div.tx", h("b", t("home.guest")), h("p", t("home.guest.more"))))] : [];
+  const earlier = said.map((x) => h("div.row.static", h("span.lico" + (x.error ? ".warn" : ""), icon(x.error ? "warn" : "info")),
+    h("div.tx", h("b", x.text), h("small", [x.more, agoText(x.at)].filter(Boolean).join(" · ")))));
+  const parts = [sec(t("notes.box"), needs), sec(t("notes.fromAdmin"), fromAdmin), sec(t("notes.guest"), guest), sec(t("notes.earlier"), earlier)].filter(Boolean);
+  fill($("#notes"), h("div.notes-in", h("h2", t("notes")), parts.length ? parts : h("p.muted.none", t("notes.none"))));
+  // opened: the notice and the guest note are read; what needs the admin stays until it is dealt with
+  if (notice) { try { localStorage.setItem(SEEN_KEY, notice); } catch { /* this browser keeps nothing */ } }
+  guestSeen = true;
+  updateBell();
 }
 
 // ---------- menus ----------
@@ -491,6 +531,8 @@ export function toast(text, { more = "", error = false, action = null } = {}) {
       action ? h("div", { style: { "margin-top": "8px" } }, h("button.btn", { type: "button", onclick: () => { el.remove(); action.run(); } }, action.label)) : null),
     h("button.ibtn", { type: "button", "aria-label": t("dismiss"), onclick: () => el.remove() }, icon("x")));
   $("#toasts").append(el);
+  said.unshift({ text, more, error, at: Date.now() / 1000 });
+  said.length = Math.min(said.length, 20);
   // three at most: older news gives way (Miller's law, and a phone's height)
   while ($("#toasts").children.length > 3) $("#toasts").firstElementChild.remove();
   setTimeout(() => el.remove(), error ? 10000 : 6000);
@@ -584,56 +626,12 @@ function bindGlobal() {
 
 // ---------- home screen ----------
 
-export async function renderHome() {
-  const s = ctx.session;
+// The desktop is the wallpaper: apps open from the shelf, the launcher and
+// search, and nothing is fixed to it. A phone shows its apps there, as a
+// phone's home screen does (hidden on a desktop and a tablet by the style).
+export function renderHome() {
   const homein = $("#homein");
-  if (!homein) return;
-  const hello = h("div.hello",
-    h("div", h("div.t#bigclock"), h("div.d#bigdate")),
-    h("div.status.glass", h("span.dot"), h("span", t("home.status", { n: ctx.packs.length }))));
-  const pins = h("div.widget.glass", h("h2", t("home.apps"), h("button.link", { type: "button", onclick: () => toggle("launcher") }, t("home.allApps"))),
-    h("div.pins", launchable().map(appTile)));
-  const lib = h("div.widget.glass", h("h2", t("home.library"), h("button.link", { type: "button", onclick: () => openApp("library") }, t("home.openLibrary"))),
-    ctx.packs.length
-      ? h("div.rows", ctx.packs.slice(0, 4).map((p) => h("button.row", { type: "button", onclick: (e) => openPage(p.archive_uuid, null, e.currentTarget) },
-        wm.appIcon(byId.reader, { label: initials(p.name), colour: packColour(p.archive_uuid) }),
-        h("span.tx", h("b", p.name), h("small", t("pack.pages", { n: p.live_entry_count || 0 }))))))
-      : h("p.muted", t("library.empty.more")));
-  const kids = [hello];
-  if (s.guest) kids.push(h("div.widget.glass", h("h2", t("home.guest")), h("p", { style: { margin: "0" } }, t("home.guest.more"))));
-  const cont = s.guest ? null : h("div.widget.glass", h("h2", t("home.continue")), h("div.rows", h("div.skel", { style: { "min-height": "56px" } })));
-  if (cont) kids.push(cont);
-  // what the admin put first for everyone (Box settings, Home screen)
-  // added only once there is something to show, so the screen never holds an empty card
-  const notice = h("div.widget.glass.notice", { role: "status" });
-  const featured = h("div.widget.glass.featured");
-  kids.push(lib, pins);
-  fill(homein, kids);
-  tick();
-  get("/home").then((r) => {
-    if (r.notice?.text) {
-      fill(notice, icon("note"), h("p", r.notice.text));
-      hello.after(notice);
-    }
-    const packs = (r.featured || []).map((id) => ctx.packs.find((p) => p.archive_uuid === id)).filter(Boolean);
-    if (packs.length) {
-      fill(featured, h("h2", t("home.featured")), h("div.rows", packs.map((p) => h("button.row", { type: "button", onclick: (e) => openPage(p.archive_uuid, null, e.currentTarget) },
-        wm.appIcon(byId.reader, { label: initials(p.name), colour: packColour(p.archive_uuid) }),
-        h("span.tx", h("b", p.name), h("small", t("pack.pages", { n: p.live_entry_count || 0 })))))));
-      lib.before(featured);
-    }
-  }, () => {});
-  if (cont) {
-    try {
-      const r = await get("/me/history?limit=3");
-      const items = r.items || [];
-      fill(cont.querySelector(".rows"), items.length
-        ? items.map((v) => h("button.row", { type: "button", onclick: (e) => openPage(v.pack, v.path, e.currentTarget) },
-          wm.appIcon(byId.reader, { label: initials(packName(v.pack)), colour: packColour(v.pack) }),
-          h("span.tx", h("b", v.title || v.path), h("small", `${packName(v.pack)} · ${agoText(v.visited_at / 1000)}`))))
-        : h("p.muted", { style: { margin: "0" } }, t("home.continue.none")));
-    } catch { cont.remove(); }
-  }
+  if (homein) fill(homein, h("div.homeapps", launchable().map(appTile)));
 }
 
 export { APPS };
